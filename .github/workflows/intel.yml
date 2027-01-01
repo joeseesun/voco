@@ -1,6 +1,6 @@
 # [INPUT]: 读取本仓库已签名的发行附件及预期摘要。
 # [OUTPUT]: 检查 Intel 安装包和启动状态。
-# [POS]: 手动验收候选文件。只读访问发行附件。
+# [POS]: 手动验收候选文件。凭据仅传给附件下载步骤。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Intel Mac verification
 on:
@@ -14,14 +14,16 @@ on:
         description: Expected SHA-256
         type: string
         required: true
-permissions:
-  contents: read
+permissions: {}
 jobs:
   intel:
+    # GitHub 要求草稿附件下载者拥有写权限。流程只发 GET 请求。
+    permissions:
+      contents: write
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
-      - name: Download and verify the exact release image
+      - name: Download the release asset
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET: ${{ inputs.asset }}
@@ -30,6 +32,11 @@ jobs:
           set -euo pipefail
           [[ "$ASSET" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H "Accept: application/octet-stream" > Voco.dmg
+      - name: Verify the exact release image
+        env:
+          SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
           echo "$SHA  Voco.dmg" | shasum -a 256 -c -
           codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "BRCU3DPFH4"' Voco.dmg
           xcrun stapler validate Voco.dmg
