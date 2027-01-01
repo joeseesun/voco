@@ -1,0 +1,102 @@
+// [INPUT]: 读取主动收纳的文本、面板操作与本机收纳文件。
+// [OUTPUT]: 维护按时间追加的收纳篮，向平台发送完整快照。
+// [POS]: 与最近输入分离。收纳文件不受最近输入保留开关影响。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(std.Json)
+pub struct Shelf {
+    pub entries: Vec<str> = []
+}
+
+pub enum ShelfEdit {
+    Add(str)
+    Remove(u64)
+    Clear(u64)
+}
+
+fn edit_shelf(mut shelf: Shelf, move edit: ShelfEdit) -> bool {
+    match move edit {
+        .Add(text) => {
+            if text.trim().is_empty() { return false }
+            shelf.entries.push(move text)
+        }
+        .Remove(index) => {
+            if index >= shelf.entries.len() { return false }
+            let kept: Vec<str> = []
+            for i in 0..shelf.entries.len() {
+                if i != index { kept.push(shelf.entries[i].clone()) }
+            }
+            shelf.entries = move kept
+        }
+        .Clear(count) => {
+            if count != shelf.entries.len() { return false }
+            shelf.entries = []
+        }
+    }
+    true
+}
+
+fn shelf_path() -> str needs { std.sys.Env } {
+    "${voco.config.config_dir()}/shelf.json"
+}
+
+fn read_shelf() -> Option<Shelf> needs { std.sys.Env, std.sys.Fs } {
+    let path = shelf_path()
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .None }
+    if !exists { return .Some(Shelf {}) }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    let shelf = std.json.decode<Shelf>(raw) catch { std.json.Bad { .. } => return .None }
+    .Some(move shelf)
+}
+
+fn present_shelf(s: AppState, change: i32) needs { voco.bridge.VocoMac, std.sys.Env } {
+    let json = std.json.encode_pretty(s.shelf)
+    let path = if s.shelf_readable { shelf_path() } else { "" }
+    voco.bridge.with_cstr(path) { pc =>
+        voco.bridge.with_cstr(json) { jc =>
+            voco.bridge.VocoMac.shelf_sync(pc, jc, change)
+        }
+    }
+}
+
+fn change_shelf(mut s: AppState, move edit: ShelfEdit) needs { voco.bridge.VocoMac, std.sys.Env } {
+    let change = if edit is .Add(_) { 1i32 } else { 2i32 }
+    if edit_shelf(mut s.shelf, move edit) { present_shelf(s, change) }
+}
+
+fn toggle_collection(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.cfg.collect_to_shelf = !s.cfg.collect_to_shelf
+    let _ = voco.config.save(s.cfg)
+    sync_native(s)
+}
+
+test "按说话顺序收纳，保留换行、重复句和标点" {
+    let shelf = Shelf {}
+    assert(!edit_shelf(mut shelf, .Add("   ")))
+    assert(edit_shelf(mut shelf, .Add("甲\n乙")))
+    assert(edit_shelf(mut shelf, .Add("好的！")))
+    assert(edit_shelf(mut shelf, .Add("好的！")))
+    let restored = std.json.decode<Shelf>(std.json.encode_pretty(shelf))?
+    assert(std.text.join(restored.entries, "\n\n") == "甲\n乙\n\n好的！\n\n好的！")
+    assert(edit_shelf(mut shelf, .Remove(1)))
+    assert(!edit_shelf(mut shelf, .Remove(2)))
+    assert(shelf.entries.len() == 2 && shelf.entries[1] == "好的！")
+    assert(!edit_shelf(mut shelf, .Clear(1)))
+    assert(edit_shelf(mut shelf, .Clear(2)))
+    assert(shelf.entries.is_empty())
+}
+
+test "连续收纳与粘贴偏好互相独立，双击偏好仍可保存" {
+    let cfg = voco.config.default_config()
+    assert(cfg.hotkey_lock_mode == "single" && !cfg.collect_to_shelf)
+    cfg.paste_mode = "click"
+    cfg.collect_to_shelf = true
+    cfg.hotkey_lock_mode = "double"
+    let parsed = voco.config.decode_json(voco.config.encode_json(cfg))
+    assert(parsed.collect_to_shelf && parsed.paste_mode == "click")
+    assert(parsed.hotkey_lock_mode == "double")
+}

@@ -1,0 +1,33 @@
+#!/bin/bash
+# [INPUT]: 读取应用与内嵌朗读运行库。
+# [OUTPUT]: 由内向外签名，最后验证整包。
+# [POS]: 复用本机 Developer ID，缺失时使用临时签名。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+set -euo pipefail
+app="${1:?usage: local-sign.sh <path-to-Voco.app>}"
+dev_id="Developer ID Application: xiangyang qiao (BRCU3DPFH4)"
+
+ent="$(mktemp "${TMPDIR:-/tmp}/voco-ent.XXXXXX.plist")"
+trap 'rm -f "$ent"' EXIT
+cat > "$ent" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>
+PLIST
+
+if security find-identity -v -p codesigning 2>/dev/null | grep -F "$dev_id" >/dev/null 2>&1; then
+  echo "Signing with $dev_id"
+  for lib in "$app"/Contents/Frameworks/*.dylib; do
+    codesign --force --options runtime --timestamp --sign "$dev_id" "$lib"
+  done
+  codesign --force --options runtime --timestamp --entitlements "$ent" --sign "$dev_id" "$app"
+else
+  echo "Developer ID not found; ad-hoc signing $app"
+  for lib in "$app"/Contents/Frameworks/*.dylib; do codesign --force --sign - "$lib"; done
+  codesign --force --entitlements "$ent" --sign - "$app"
+fi
+codesign --verify --deep --strict "$app"

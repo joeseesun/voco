@@ -1,0 +1,733 @@
+// [INPUT]: 内置服务商协议、模型和默认地址。
+// [OUTPUT]: 提供语音、语言模型、朗读和 23 款本机工具预设。Antigravity 从本机读取模型。
+// [POS]: 让设置界面和请求构造共用服务定义。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.presets
+
+@derive(Copy, Eq, Show)
+pub enum DictationLang {
+    Mandarin
+    English
+    Japanese
+    Korean
+    Spanish
+    French
+    German
+    Italian
+    Portuguese
+}
+
+pub fn all_langs() -> Vec<DictationLang> {
+    [
+        .Mandarin,
+        .English,
+        .Japanese,
+        .Korean,
+        .Spanish,
+        .French,
+        .German,
+        .Italian,
+        .Portuguese,
+    ]
+}
+
+pub fn DictationLang.code(l: DictationLang) -> str {
+    match l {
+        .Mandarin => "zh"
+        .English => "en"
+        .Japanese => "ja"
+        .Korean => "ko"
+        .Spanish => "es"
+        .French => "fr"
+        .German => "de"
+        .Italian => "it"
+        .Portuguese => "pt"
+    }
+}
+
+pub fn DictationLang.label(l: DictationLang) -> str {
+    match l {
+        .Mandarin => "中文"
+        .English => "English"
+        .Japanese => "日本語"
+        .Korean => "한국어"
+        .Spanish => "Español"
+        .French => "Français"
+        .German => "Deutsch"
+        .Italian => "Italiano"
+        .Portuguese => "Português"
+    }
+}
+
+pub fn DictationLang.locale(l: DictationLang) -> str {
+    match l {
+        .Mandarin => "zh-CN"
+        .English => "en-US"
+        .Japanese => "ja-JP"
+        .Korean => "ko-KR"
+        .Spanish => "es-ES"
+        .French => "fr-FR"
+        .German => "de-DE"
+        .Italian => "it-IT"
+        .Portuguese => "pt-BR"
+    }
+}
+
+pub fn DictationLang.supports_sensevoice(l: DictationLang) -> bool {
+    l is .Mandarin || l is .English || l is .Japanese || l is .Korean
+}
+
+pub fn lang_from_code(code: str) -> DictationLang {
+    match code {
+        "en" | "English" => .English
+        "ja" | "Japanese" => .Japanese
+        "ko" | "Korean" => .Korean
+        "es" | "Spanish" => .Spanish
+        "fr" | "French" => .French
+        "de" | "German" => .German
+        "it" | "Italian" => .Italian
+        "pt" | "Portuguese" => .Portuguese
+        _ => .Mandarin
+    }
+}
+
+pub struct ProviderPreset {
+    pub id: str
+    pub name: str
+    pub group: str
+    pub blurb: str
+    pub protocol: str
+    pub base_url: str
+    pub model: str
+    pub needs_key: bool
+    pub models: Vec<str>
+}
+
+/// Mirror of Sip's latest LLM provider catalog.
+pub fn llm_presets() -> Vec<ProviderPreset> {
+    [
+        ProviderPreset {
+            id: "deepseek"
+            name: "DeepSeek"
+            group: "cn"
+            blurb: "DeepSeek 官方服务"
+            protocol: "openai"
+            base_url: "https://api.deepseek.com/v1"
+            model: "deepseek-flash"
+            needs_key: true
+            models: ["deepseek-flash", "deepseek-v4-pro"]
+        },
+        ProviderPreset {
+            id: "anthropic"
+            name: "Claude"
+            group: "global"
+            blurb: "Anthropic 官方"
+            protocol: "anthropic"
+            base_url: "https://api.anthropic.com"
+            model: "claude-sonnet-5-5"
+            needs_key: true
+            models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        },
+        ProviderPreset {
+            id: "openai"
+            name: "OpenAI"
+            group: "global"
+            blurb: "GPT-5.6 系列"
+            protocol: "openai"
+            base_url: "https://api.openai.com/v1"
+            model: "gpt-5.6-luna"
+            needs_key: true
+            models: ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]
+        },
+        ProviderPreset {
+            id: "google-gemini"
+            name: "Gemini"
+            group: "global"
+            blurb: "Google AI Studio"
+            protocol: "openai"
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+            model: "gemini-4-hydrogen"
+            needs_key: true
+            models: []
+        },
+        ProviderPreset {
+            id: "moonshot"
+            name: "Kimi"
+            group: "cn"
+            blurb: "月之暗面"
+            protocol: "openai"
+            base_url: "https://api.moonshot.cn/v1"
+            model: "kimi-k3"
+            needs_key: true
+            models: ["kimi-k3", "kimi-k2.6"]
+        },
+        ProviderPreset {
+            id: "qwen-cn"
+            name: "通义千问"
+            group: "cn"
+            blurb: "阿里云百炼"
+            protocol: "openai"
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            model: "qwen3.8-flash"
+            needs_key: true
+            models: ["qwen3.8-flash", "qwen3.5", "qwen3-max"]
+        },
+        ProviderPreset {
+            id: "zhipu"
+            name: "智谱 GLM"
+            group: "cn"
+            blurb: "智谱开放平台"
+            protocol: "openai"
+            base_url: "https://open.bigmodel.cn/api/paas/v4"
+            model: "glm-5.3-flash"
+            needs_key: true
+            models: ["glm-5.3-flash", "glm-5"]
+        },
+        ProviderPreset {
+            id: "doubao"
+            name: "豆包"
+            group: "cn"
+            blurb: "火山方舟"
+            protocol: "openai"
+            base_url: "https://ark.cn-beijing.volces.com/api/v3"
+            model: "doubao-seed-2.0"
+            needs_key: true
+            models: ["doubao-seed-2.0", "doubao-seed-1-6"]
+        },
+        ProviderPreset {
+            id: "minimax-cn"
+            name: "MiniMax"
+            group: "cn"
+            blurb: "MiniMax 开放平台"
+            protocol: "openai"
+            base_url: "https://api.minimaxi.com/v1"
+            model: "MiniMax-M2.5"
+            needs_key: true
+            models: ["MiniMax-M2.5", "MiniMax-Text-01"]
+        },
+        ProviderPreset {
+            id: "mimo"
+            name: "小米 MiMo"
+            group: "cn"
+            blurb: "小米 MiMo 平台"
+            protocol: "openai"
+            base_url: "https://api.xiaomimimo.com/v1"
+            model: "mimo-v2.6-flash"
+            needs_key: true
+            models: ["mimo-v2.6-flash"]
+        },
+        ProviderPreset {
+            id: "stepfun"
+            name: "阶跃星辰"
+            group: "cn"
+            blurb: "阶跃开放平台"
+            protocol: "openai"
+            base_url: "https://api.stepfun.com/v1"
+            model: "step-3.5-flash"
+            needs_key: true
+            models: ["step-3.5-flash"]
+        },
+        ProviderPreset {
+            id: "siliconflow"
+            name: "硅基流动"
+            group: "relay"
+            blurb: "提供多种开源模型"
+            protocol: "openai"
+            base_url: "https://api.siliconflow.cn/v1"
+            model: "deepseek-ai/deepseek-v4-flash"
+            needs_key: true
+            models: ["deepseek-ai/deepseek-v4-flash", "deepseek-ai/deepseek-v4-pro"]
+        },
+        ProviderPreset {
+            id: "openrouter"
+            name: "OpenRouter"
+            group: "relay"
+            blurb: "可选多家服务商的模型"
+            protocol: "openai"
+            base_url: "https://openrouter.ai/api/v1"
+            model: "anthropic/claude-sonnet-5.5"
+            needs_key: true
+            models: ["anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4-flash"]
+        },
+        ProviderPreset {
+            id: "tokendance"
+            name: "TokenDance"
+            group: "relay"
+            blurb: "通过一个地址使用多种模型"
+            protocol: "openai"
+            base_url: "https://tokendance.space/gateway/v1"
+            model: "deepseek-v4-flash"
+            needs_key: true
+            models: ["deepseek-v4-flash", "qwen3.8-flash", "kimi-k3"]
+        },
+        ProviderPreset {
+            id: "opencode-go"
+            name: "OpenCode Go"
+            group: "relay"
+            blurb: "提供多种编程模型"
+            protocol: "openai"
+            base_url: "https://opencode.ai/zen/go/v1"
+            model: "deepseek-v4.1-flash"
+            needs_key: true
+            models: ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3", "longcat-2.0", "mimo-v2.6-flash"]
+        },
+        ProviderPreset {
+            id: "groq"
+            name: "Groq"
+            group: "global"
+            blurb: "提供多种开源模型"
+            protocol: "openai"
+            base_url: "https://api.groq.com/openai/v1"
+            model: "llama-3.3-70b-versatile"
+            needs_key: true
+            models: ["llama-3.3-70b-versatile"]
+        },
+        ProviderPreset {
+            id: "xai"
+            name: "xAI"
+            group: "global"
+            blurb: "Grok 系列"
+            protocol: "openai"
+            base_url: "https://api.x.ai/v1"
+            model: "grok-4.5"
+            needs_key: true
+            models: ["grok-4.5", "grok-4.3"]
+        },
+        ProviderPreset {
+            id: "ollama"
+            name: "Ollama"
+            group: "local"
+            blurb: "本机开源模型"
+            protocol: "openai"
+            base_url: "http://127.0.0.1:11434/v1"
+            model: "qwen3.5"
+            needs_key: false
+            models: ["qwen3.5", "gemma4", "gpt-oss:20b"]
+        },
+        ProviderPreset {
+            id: "lmstudio"
+            name: "LM Studio"
+            group: "local"
+            blurb: "本机桌面服务"
+            protocol: "openai"
+            base_url: "http://127.0.0.1:1234/v1"
+            model: ""
+            needs_key: false
+            models: []
+        },
+        ProviderPreset {
+            id: "magpie"
+            name: "Magpie"
+            group: "local"
+            blurb: "连接本机的 AI 工具"
+            protocol: "openai"
+            base_url: "http://127.0.0.1:3425/v1"
+            model: ""
+            needs_key: false
+            models: []
+        },
+        ProviderPreset {
+            id: "custom"
+            name: "自定义接口"
+            group: "custom"
+            blurb: "OpenAI / Anthropic"
+            protocol: "openai"
+            base_url: ""
+            model: ""
+            needs_key: true
+            models: []
+        },
+    ]
+}
+
+pub fn find_llm_preset(id: str) -> Option<ProviderPreset> {
+    let list = llm_presets()
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let p = list[i]
+            let models: Vec<str> = []
+            for j in 0..p.models.len() { models.push(p.models[j].clone()) }
+            return .Some(ProviderPreset {
+                id: p.id.clone()
+                name: p.name.clone()
+                group: p.group.clone()
+                blurb: p.blurb.clone()
+                protocol: p.protocol.clone()
+                base_url: p.base_url.clone()
+                model: p.model.clone()
+                needs_key: p.needs_key
+                models: move models
+            })
+        }
+    }
+    .None
+}
+
+pub struct AgentPreset {
+    pub id: str
+    pub name: str
+    pub exe: str
+    pub login_cmd: str
+    pub install_cmd: str
+    pub docs_url: str
+    pub summary: str
+    pub models: Vec<str>
+    pub efforts: Vec<str>
+}
+
+// ==== 工具预设。支持实时查询的工具由设置页读取模型。 ====
+pub fn agent_presets() -> Vec<AgentPreset> {
+    [
+        AgentPreset { id: "cli-claude", name: "Claude Code", exe: "claude", login_cmd: "claude", install_cmd: "npm i -g @anthropic-ai/claude-code", docs_url: "https://docs.anthropic.com/en/docs/claude-code", summary: "Anthropic 官方编程助手", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], efforts: ["low", "medium", "high"] },
+        AgentPreset { id: "cli-codex", name: "Codex CLI", exe: "codex", login_cmd: "codex login", install_cmd: "npm i -g @openai/codex", docs_url: "https://github.com/openai/codex", summary: "OpenAI Codex CLI", models: ["gpt-5.6-codex", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh"] },
+        AgentPreset { id: "cli-antigravity", name: "Antigravity", exe: "agy", login_cmd: "agy login", install_cmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash", docs_url: "https://antigravity.google/docs/cli/", summary: "Google Antigravity CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-qwen", name: "Qwen Code", exe: "qwen", login_cmd: "qwen", install_cmd: "npm i -g @qwen-code/qwen-code", docs_url: "https://github.com/QwenLM/qwen-code", summary: "阿里通义 Qwen Code CLI", models: ["qwen3.8-flash", "qwen3.5", "qwen3-max"], efforts: [] },
+        AgentPreset { id: "cli-kimi", name: "Kimi Code", exe: "kimi", login_cmd: "kimi", install_cmd: "npm i -g @moonshot-ai/kimi-cli", docs_url: "https://platform.moonshot.cn", summary: "月之暗面 Kimi Code CLI", models: ["kimi-k3", "kimi-k2.6"], efforts: [] },
+        AgentPreset { id: "cli-opencode", name: "OpenCode", exe: "opencode", login_cmd: "opencode auth login", install_cmd: "brew install anomalyco/tap/opencode", docs_url: "https://opencode.ai", summary: "开源多模型编程助手", models: ["deepseek/deepseek-flash", "anthropic/claude-sonnet-5.5", "openai/gpt-5.6-luna"], efforts: [] },
+        AgentPreset { id: "cli-copilot", name: "Copilot CLI", exe: "copilot", login_cmd: "gh auth login", install_cmd: "npm i -g @github/copilot", docs_url: "https://github.com/features/copilot", summary: "GitHub Copilot CLI", models: ["claude-sonnet-5.5", "gpt-5.6-luna"], efforts: [] },
+        AgentPreset { id: "cli-cursor", name: "Cursor CLI", exe: "cursor-agent", login_cmd: "cursor-agent login", install_cmd: "curl https://cursor.com/install -fsS | bash", docs_url: "https://cursor.com", summary: "Cursor Agent CLI", models: ["auto", "claude-sonnet-5.5", "gpt-5.6-codex"], efforts: [] },
+        AgentPreset { id: "cli-grok", name: "Grok CLI", exe: "grok", login_cmd: "grok login", install_cmd: "npm i -g @xai-official/grok", docs_url: "https://x.ai", summary: "xAI Grok CLI", models: ["grok-4.5", "grok-4.3"], efforts: [] },
+        AgentPreset { id: "cli-dsh", name: "DeepSeek Harness", exe: "dsh", login_cmd: "dsh login", install_cmd: "npm i -g @deepseek-ai/dsh", docs_url: "https://deepseek.com", summary: "DeepSeek Harness CLI", models: ["deepseek-flash", "deepseek-v4-pro"], efforts: [] },
+        AgentPreset { id: "cli-codebuddy", name: "CodeBuddy", exe: "codebuddy", login_cmd: "codebuddy login", install_cmd: "npm i -g @tencent-ai/codebuddy-code", docs_url: "https://copilot.tencent.com", summary: "腾讯 CodeBuddy CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-kilo", name: "Kilocode", exe: "kilo", login_cmd: "kilo auth login", install_cmd: "npm i -g @kilocode/cli", docs_url: "https://kilocode.ai", summary: "Kilocode CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-mimo", name: "MiMo Code", exe: "mimo", login_cmd: "mimo login", install_cmd: "npm i -g @xiaomimimo/mimo-cli", docs_url: "https://mimo.mi.com", summary: "小米 MiMo Code CLI", models: ["mimo-v2.6-flash"], efforts: [] },
+        AgentPreset { id: "cli-goose", name: "Goose", exe: "goose", login_cmd: "goose configure", install_cmd: "brew install block-goose-cli", docs_url: "https://block.github.io/goose", summary: "Block Goose Agent CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-kiro", name: "Kiro CLI", exe: "kiro-cli", login_cmd: "kiro-cli login", install_cmd: "brew install kiro-cli", docs_url: "https://kiro.dev", summary: "Kiro CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-auggie", name: "Auggie", exe: "auggie", login_cmd: "auggie login", install_cmd: "npm i -g @augmentcode/auggie", docs_url: "https://augmentcode.com", summary: "Augment Auggie CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-droid", name: "Droid", exe: "droid", login_cmd: "droid login", install_cmd: "curl -fsSL https://app.factory.ai/cli | sh", docs_url: "https://factory.ai", summary: "Factory Droid CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-cline", name: "Cline CLI", exe: "cline", login_cmd: "cline auth", install_cmd: "npm i -g cline", docs_url: "https://cline.bot", summary: "Cline 本地 CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-hermes", name: "Hermes", exe: "hermes", login_cmd: "hermes login", install_cmd: "pip install hermes-agent", docs_url: "https://nousresearch.com", summary: "NousResearch Hermes CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-devin", name: "Devin CLI", exe: "devin", login_cmd: "devin login", install_cmd: "curl -fsSL https://cli.devin.ai/install | sh", docs_url: "https://devin.ai", summary: "Devin CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-omp", name: "Oh My Pi", exe: "omp", login_cmd: "omp login", install_cmd: "npm i -g oh-my-pi", docs_url: "https://github.com", summary: "OMP 编码代理 CLI", models: [], efforts: [] },
+        AgentPreset { id: "cli-qodercn", name: "Qoder CLI", exe: "qoderclicn", login_cmd: "qoderclicn login", install_cmd: "npm i -g @qoder/cli", docs_url: "https://qoder.com", summary: "Qoder CLI（含中国版）", models: [], efforts: [] },
+        AgentPreset { id: "cli-doubao", name: "豆包 CLI", exe: "doubao", login_cmd: "doubao login", install_cmd: "npm i -g @bytedance/doubao-cli", docs_url: "https://www.doubao.com", summary: "字节官方豆包 CLI", models: ["doubao-seed-2.0"], efforts: [] },
+    ]
+}
+
+pub fn find_agent_preset(id: str) -> Option<AgentPreset> {
+    let list = agent_presets()
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let a = list[i]
+            let models: Vec<str> = []
+            for j in 0..a.models.len() { models.push(a.models[j].clone()) }
+            let efforts: Vec<str> = []
+            for j in 0..a.efforts.len() { efforts.push(a.efforts[j].clone()) }
+            return .Some(AgentPreset {
+                id: a.id.clone()
+                name: a.name.clone()
+                exe: a.exe.clone()
+                login_cmd: a.login_cmd.clone()
+                install_cmd: a.install_cmd.clone()
+                docs_url: a.docs_url.clone()
+                summary: a.summary.clone()
+                models: move models
+                efforts: move efforts
+            })
+        }
+    }
+    .None
+}
+
+pub struct AsrPreset {
+    pub id: str
+    pub name: str
+    pub protocol: str
+    pub base_url: str
+    pub model: str
+    pub needs_key: bool
+    pub models: Vec<str>
+}
+
+/// 沿用 Sip 的识别预设。保留通义账户名，停录后使用文件识别。
+pub fn asr_presets() -> Vec<AsrPreset> {
+    [
+        AsrPreset { id: "local", name: "本机离线", protocol: "local", base_url: "", model: "sensevoice-small", needs_key: false, models: ["sensevoice-small"] },
+        AsrPreset { id: "doubao", name: "豆包语音", protocol: "doubao", base_url: "https://openspeech.bytedance.com/api/v3", model: "bigmodel", needs_key: true, models: ["bigmodel"] },
+        AsrPreset { id: "deepseek", name: "DeepSeek", protocol: "deepseek", base_url: "https://api.deepseek.com", model: "asr", needs_key: true, models: ["asr"] },
+        AsrPreset { id: "qwen-live", name: "通义千问", protocol: "qwen-asr", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen3-asr-flash", needs_key: true, models: ["qwen3-asr-flash"] },
+        AsrPreset { id: "siliconflow", name: "硅基流动", protocol: "openai", base_url: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-ASR-1.7B", needs_key: true, models: ["Qwen/Qwen3-ASR-1.7B", "FunAudioLLM/SenseVoiceSmall"] },
+        AsrPreset { id: "groq", name: "Groq", protocol: "openai", base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", needs_key: true, models: ["whisper-large-v3-turbo", "whisper-large-v3"] },
+        AsrPreset { id: "openai", name: "OpenAI", protocol: "openai", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini-transcribe", needs_key: true, models: ["gpt-4o-mini-transcribe", "whisper-1", "gpt-4o-transcribe"] },
+        AsrPreset { id: "glm", name: "智谱 GLM-ASR", protocol: "openai", base_url: "https://open.bigmodel.cn/api/paas/v4", model: "glm-asr-2512", needs_key: true, models: ["glm-asr-2512"] },
+        AsrPreset { id: "stepfun", name: "阶跃星辰", protocol: "openai", base_url: "https://api.stepfun.com/v1", model: "stepaudio-2.5-asr", needs_key: true, models: ["stepaudio-2.5-asr", "step-asr"] },
+        AsrPreset { id: "local-server", name: "本机识别服务", protocol: "openai", base_url: "http://127.0.0.1:8765/v1", model: "Qwen/Qwen3-ASR-0.6B", needs_key: false, models: ["Qwen/Qwen3-ASR-0.6B", "whisper-1"] },
+    ]
+}
+
+pub fn asr_key_url(id: str) -> str {
+    match id {
+        "doubao" => "https://console.volcengine.com/speech/new/setting/apikeys?ResourceID=volc.seedicl.default&projectName=default"
+        "deepseek" => "https://platform.deepseek.com/api_keys"
+        "qwen-live" => "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
+        "siliconflow" => "https://cloud.siliconflow.cn/account/ak"
+        "groq" => "https://console.groq.com/keys"
+        "openai" => "https://platform.openai.com/api-keys"
+        "glm" => "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys"
+        "stepfun" => "https://platform.stepfun.com/interface-key"
+        _ => ""
+    }
+}
+
+pub fn asr_model_for(p: AsrPreset, provider: str, saved: str) -> str {
+    if provider == p.id {
+        for m in p.models {
+            if saved == m { return m.clone() }
+        }
+    }
+    p.model.clone()
+}
+
+pub fn find_asr_preset(id: str) -> Option<AsrPreset> {
+    let list = asr_presets()
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let p = list[i]
+            let models: Vec<str> = []
+            for j in 0..p.models.len() { models.push(p.models[j].clone()) }
+            return .Some(AsrPreset {
+                id: p.id.clone()
+                name: p.name.clone()
+                protocol: p.protocol.clone()
+                base_url: p.base_url.clone()
+                model: p.model.clone()
+                needs_key: p.needs_key
+                models: move models
+            })
+        }
+    }
+    .None
+}
+
+pub struct VoiceOption {
+    pub id: str
+    pub label: str
+}
+
+pub struct TtsPreset {
+    pub id: str
+    pub name: str
+    pub protocol: str
+    pub base_url: str
+    pub model: str
+    pub default_voice: str
+    pub needs_key: bool
+    pub voices: Vec<VoiceOption>
+}
+
+/// Mirror of Sip's TTS presets and curated Chinese/English voices.
+pub fn tts_presets() -> Vec<TtsPreset> {
+    [
+        TtsPreset {
+            id: "neutts"
+            name: "NeuTTS Mini 1"
+            protocol: "local"
+            base_url: ""
+            model: "mini-1"
+            default_voice: "mei"
+            needs_key: false
+            voices: [
+                VoiceOption { id: "mei", label: "Mei · 女声" },
+                VoiceOption { id: "wei", label: "Wei · 男声" },
+                VoiceOption { id: "hao", label: "Hao · 男声" },
+            ]
+        },
+        TtsPreset {
+            id: "pokka"
+            name: "Pokka Mini"
+            protocol: "local"
+            base_url: ""
+            model: "mini-web"
+            default_voice: "en-us-f"
+            needs_key: false
+            voices: [
+                VoiceOption { id: "en-us-f", label: "中文 + 英文女声" },
+                VoiceOption { id: "en-us-m", label: "中文 + 英文男声" },
+            ]
+        },
+        TtsPreset {
+            id: "doubao"
+            name: "豆包语音"
+            protocol: "doubao"
+            base_url: "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+            model: "seed-tts-2.0"
+            default_voice: "zh_female_vv_uranus_bigtts"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "zh_female_vv_uranus_bigtts", label: "Vivi 2.0" },
+                VoiceOption { id: "zh_female_xiaohe_uranus_bigtts", label: "小何 2.0" },
+                VoiceOption { id: "zh_male_taocheng_uranus_bigtts", label: "小天 2.0" },
+                VoiceOption { id: "zh_male_m191_uranus_bigtts", label: "云舟 2.0" },
+                VoiceOption { id: "zh_male_ruyayichen_uranus_bigtts", label: "儒雅逸辰" },
+                VoiceOption { id: "zh_male_shenyeboke_uranus_bigtts", label: "深夜播客" },
+            ]
+        },
+        TtsPreset {
+            id: "deepseek"
+            name: "DeepSeek"
+            protocol: "deepseek"
+            base_url: "https://api.deepseek.com"
+            model: ""
+            default_voice: "stella"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "stella", label: "Stella（女声）" },
+                VoiceOption { id: "tide", label: "Tide（男声）" },
+            ]
+        },
+        TtsPreset {
+            id: "qwen"
+            name: "通义 TTS"
+            protocol: "qwen"
+            base_url: "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
+            model: "qwen3-tts-flash"
+            default_voice: "Cherry"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "Cherry", label: "芊悦 Cherry" },
+                VoiceOption { id: "Ethan", label: "晨煦 Ethan" },
+                VoiceOption { id: "Serena", label: "Serena" },
+                VoiceOption { id: "Vivian", label: "Vivian" },
+                VoiceOption { id: "Dylan", label: "Dylan（北京话）" },
+                VoiceOption { id: "Sunny", label: "Sunny（四川话）" },
+            ]
+        },
+        TtsPreset {
+            id: "openai"
+            name: "OpenAI"
+            protocol: "openai"
+            base_url: "https://api.openai.com/v1"
+            model: "gpt-4o-mini-tts"
+            default_voice: "alloy"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "alloy", label: "Alloy" },
+                VoiceOption { id: "ash", label: "Ash" },
+                VoiceOption { id: "coral", label: "Coral" },
+                VoiceOption { id: "echo", label: "Echo" },
+                VoiceOption { id: "nova", label: "Nova" },
+                VoiceOption { id: "sage", label: "Sage" },
+            ]
+        },
+        TtsPreset {
+            id: "mimo"
+            name: "小米 MiMo"
+            protocol: "mimo"
+            base_url: "https://api.xiaomimimo.com/v1"
+            model: "mimo-v2.5-tts"
+            default_voice: "mimo_default"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "mimo_default", label: "默认音色" },
+                VoiceOption { id: "冰糖", label: "冰糖（女）" },
+                VoiceOption { id: "茉莉", label: "茉莉（女）" },
+                VoiceOption { id: "苏打", label: "苏打（男）" },
+                VoiceOption { id: "白桦", label: "白桦（男）" },
+            ]
+        },
+        TtsPreset {
+            id: "siliconflow"
+            name: "硅基流动"
+            protocol: "openai"
+            base_url: "https://api.siliconflow.cn/v1"
+            model: "FunAudioLLM/CosyVoice2-0.5B"
+            default_voice: "anna"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "anna", label: "Anna" },
+                VoiceOption { id: "alex", label: "Alex" },
+                VoiceOption { id: "claire", label: "Claire" },
+                VoiceOption { id: "benjamin", label: "Benjamin" },
+            ]
+        },
+        TtsPreset {
+            id: "minimax"
+            name: "MiniMax"
+            protocol: "minimax"
+            base_url: "https://api.minimaxi.com/v1"
+            model: "speech-02-hd"
+            default_voice: "male-qn-qingse"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "male-qn-qingse", label: "青涩青年" },
+                VoiceOption { id: "male-qn-jingying", label: "精英青年" },
+                VoiceOption { id: "female-shaonv", label: "少女" },
+                VoiceOption { id: "female-yujie", label: "御姐" },
+            ]
+        },
+        TtsPreset {
+            id: "elevenlabs"
+            name: "ElevenLabs"
+            protocol: "elevenlabs"
+            base_url: "https://api.elevenlabs.io/v1"
+            model: "eleven_multilingual_v2"
+            default_voice: "6WwXjDDEMyNmFG95zycZ"
+            needs_key: true
+            voices: [
+                VoiceOption { id: "6WwXjDDEMyNmFG95zycZ", label: "Eldrin" },
+                VoiceOption { id: "OZ0L6eISlOejga3XjDFt", label: "Talia" },
+                VoiceOption { id: "jSuBIjxMKhqIfb0wCK1F", label: "Baxter" },
+            ]
+        },
+        TtsPreset {
+            id: "custom"
+            name: "自定义"
+            protocol: "openai"
+            base_url: "http://127.0.0.1:8880/v1"
+            model: "tts-1"
+            default_voice: "alloy"
+            needs_key: false
+            voices: [
+                VoiceOption { id: "alloy", label: "Alloy" },
+                VoiceOption { id: "nova", label: "Nova" },
+            ]
+        },
+    ]
+}
+
+pub fn find_tts_preset(id: str) -> Option<TtsPreset> {
+    let list = tts_presets()
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let p = list[i]
+            let voices: Vec<VoiceOption> = []
+            for j in 0..p.voices.len() {
+                voices.push(VoiceOption { id: p.voices[j].id.clone(), label: p.voices[j].label.clone() })
+            }
+            return .Some(TtsPreset {
+                id: p.id.clone()
+                name: p.name.clone()
+                protocol: p.protocol.clone()
+                base_url: p.base_url.clone()
+                model: p.model.clone()
+                default_voice: p.default_voice.clone()
+                needs_key: p.needs_key
+                voices: move voices
+            })
+        }
+    }
+    .None
+}
+
+pub fn preview_sample_text(voice_id: str) -> str {
+    if voice_id.starts_with("en-") || voice_id == "alloy" || voice_id == "nova" || voice_id == "ash" || voice_id == "echo" || voice_id == "sage" || voice_id == "coral" || voice_id == "6WwXjDDEMyNmFG95zycZ" || voice_id == "OZ0L6eISlOejga3XjDFt" || voice_id == "jSuBIjxMKhqIfb0wCK1F" {
+        "Hello, this is Voco. Hold a key and speak."
+    } else {
+        "你好，我是 Voco，按住快捷键即可开始听写。"
+    }
+}
+
+test "本机目录移除 gemini 命令，保留 Antigravity 与云端 Gemini" {
+    assert(llm_presets().len() == 21)
+    assert(agent_presets().len() == 23)
+    for tool in agent_presets() { assert(tool.exe != "gemini") }
+    assert(find_agent_preset("cli-antigravity") is .Some(_))
+    assert(find_llm_preset("google-gemini") is .Some(_))
+    assert(asr_presets().len() == 10)
+    assert(tts_presets().len() == 11)
+    assert(all_langs().len() == 9)
+    assert(find_llm_preset("deepseek") is .Some(_))
+    assert(find_agent_preset("cli-claude") is .Some(_))
+    assert(find_asr_preset("doubao") is .Some(_))
+    assert(find_tts_preset("system") is .None)
+}

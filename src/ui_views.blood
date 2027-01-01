@@ -1,0 +1,554 @@
+// [INPUT]: 读取 AppState 和 Blood UI 样式。
+// [OUTPUT]: 区分 Antigravity 与云端 Gemini 的标记。提供设置页的灰阶样式、字标和共用控件。输入框可用次要文字色显示示例。
+// [POS]: 供 settings 和分区视图复用。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+struct Palette {
+    toolbar_bg: ui.Color
+    toolbar_border: ui.Color
+    toolbar_active_bg: ui.Color
+    toolbar_active_fg: ui.Color
+    bg: ui.Color
+    card: ui.Color
+    surface: ui.Color
+    surface_hover: ui.Color
+    surface_press: ui.Color
+    border: ui.Color
+    border_hover: ui.Color
+    border_hi: ui.Color
+    divider: ui.Color
+    text: ui.Color
+    secondary: ui.Color
+    muted: ui.Color
+    primary_bg: ui.Color
+    primary_hover: ui.Color
+    primary_press: ui.Color
+    primary_fg: ui.Color
+    switch_on_bg: ui.Color
+    switch_off_bg: ui.Color
+    switch_thumb: ui.Color
+    radio_off: ui.Color
+    ok_fg: ui.Color
+    ok_bg: ui.Color
+    warn_fg: ui.Color
+    warn_bg: ui.Color
+    danger_fg: ui.Color
+    seg_bg: ui.Color
+    seg_active: ui.Color
+    seg_border: ui.Color
+    qr_bg: ui.Color
+}
+
+// ==== 灰阶值从 0 到 255。每个控件同时定义浅色与深色。 ====
+fn gray(dark: bool, day: u32, night: u32) -> ui.Color {
+    let level = if dark { night } else { day }
+    ui.Color.from_rgb(level * 0x010101u32, 1.0)
+}
+
+fn palette(is_dark: bool) -> Palette {
+    Palette {
+        toolbar_bg: gray(is_dark, 255, 10)
+        toolbar_border: gray(is_dark, 234, 38)
+        toolbar_active_bg: gray(is_dark, 234, 44)
+        toolbar_active_fg: gray(is_dark, 17, 255)
+        bg: gray(is_dark, 250, 16)
+        card: gray(is_dark, 255, 17)
+        surface: gray(is_dark, 245, 26)
+        surface_hover: gray(is_dark, 240, 34)
+        surface_press: gray(is_dark, 228, 48)
+        border: gray(is_dark, 226, 46)
+        border_hover: gray(is_dark, 198, 69)
+        border_hi: gray(is_dark, 23, 245)
+        divider: gray(is_dark, 237, 37)
+        text: gray(is_dark, 23, 237)
+        secondary: gray(is_dark, 69, 196)
+        muted: gray(is_dark, 98, 161)
+        primary_bg: gray(is_dark, 23, 245)
+        primary_hover: gray(is_dark, 45, 229)
+        primary_press: gray(is_dark, 69, 211)
+        primary_fg: gray(is_dark, 255, 10)
+        switch_on_bg: gray(is_dark, 23, 245)
+        switch_off_bg: gray(is_dark, 204, 64)
+        switch_thumb: gray(is_dark, 255, 17)
+        radio_off: gray(is_dark, 153, 112)
+        ok_fg: gray(is_dark, 23, 242)
+        ok_bg: gray(is_dark, 245, 37)
+        warn_fg: gray(is_dark, 34, 245)
+        warn_bg: gray(is_dark, 244, 39)
+        danger_fg: gray(is_dark, 17, 255)
+        seg_bg: gray(is_dark, 242, 27)
+        seg_active: gray(is_dark, 255, 53)
+        seg_border: gray(is_dark, 220, 72)
+        qr_bg: gray(is_dark, 255, 255)
+    }
+}
+
+fn draw_wordmark(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, height: f32) {
+    let mark = s.icons.wordmark.pick(s.cfg.theme == "dark")
+    if ui.ImageId.is_none(mark) {
+        let style = st_page_title(p, mut v)
+        v.text(key, "Voco", style)
+    } else {
+        v.image(key, ui.Size { w: height * 3.3, h: height }, mark)
+        v.describe_image("Voco")
+    }
+}
+
+fn st_page_title(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+}
+
+fn st_group(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+}
+
+fn st_label(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: .Some(p.text) })
+}
+
+fn st_body(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+}
+
+fn st_secondary(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.secondary) })
+}
+
+fn st_muted(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+}
+
+fn st_ok(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.ok_fg) })
+}
+
+fn st_warn(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn_fg) })
+}
+
+fn st_status(p: Palette, mut v: ui.View<voco.Msg>, text: str) -> ui.StyleId {
+    let col = if text.starts_with("✓") {
+        p.ok_fg
+    } else if text.starts_with("正在") {
+        p.muted
+    } else {
+        p.danger_fg
+    }
+    v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(col) })
+}
+
+fn st_card(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.card)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: ui.Insets.all(14.0)
+    })
+}
+
+fn st_card_grouped(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.card)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 2.0)
+    })
+}
+
+fn st_field(p: Palette, mut v: ui.View<voco.Msg>, hint: bool = false) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.card)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        color: .Some(if hint { p.muted } else { p.text })
+    })
+}
+
+fn divider(p: Palette, mut v: ui.View<voco.Msg>, key: str) {
+    let dst = v.style(ui.Style { bg: .Some(p.divider) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: dst }) { _ => () }
+}
+
+fn group_label(p: Palette, mut v: ui.View<voco.Msg>, key: str, text: str) {
+    let sst = st_group(p, mut v)
+    v.row(key, ui.Box { w: .Fill, pad: ui.Insets { left: 2.0, top: 2.0, right: 2.0, bottom: 0.0 } }) { mut v =>
+        v.text("${key}_t", text, sst)
+    }
+}
+
+fn caption(p: Palette, mut v: ui.View<voco.Msg>, key: str, text: str) {
+    let cst = st_muted(p, mut v)
+    v.row(key, ui.Box { w: .Fill, pad: ui.Insets { left: 2.0, top: 0.0, right: 2.0, bottom: 0.0 } }) { mut v =>
+        v.text("${key}_t", text, cst)
+    }
+}
+
+fn toggle_switch_visual(p: Palette, mut v: ui.View<voco.Msg>, key: str, on: bool) {
+    let track_st = v.style(ui.Style {
+        bg: .Some(if on { p.switch_on_bg } else { p.switch_off_bg })
+        radius: 999.0
+        pad: ui.Insets.all(2.0)
+    })
+    let thumb_color = if on {
+        p.switch_thumb
+    } else {
+        ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+    }
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(thumb_color)
+        radius: 999.0
+    })
+    v.row(key, ui.Box { w: .Fixed(38.0), h: .Fixed(22.0), style: track_st, align: .Center }) { mut v =>
+        if on { v.spacer("${key}_l", .Fill, .Fixed(1.0)) }
+        v.row("${key}_th", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: thumb_st }) { _ => () }
+        if !on { v.spacer("${key}_r", .Fill, .Fixed(1.0)) }
+    }
+}
+
+/// Whole-row clickable toggle setting (label + optional subtitle + capsule switch).
+fn toggle_row(p: Palette, mut v: ui.View<voco.Msg>, key: str, title: str, subtitle: str, on: bool, move msg: voco.Msg) {
+    let lbl_st = st_label(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let row_st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface)
+        pressed_bg: .Some(p.surface_press)
+        radius: 7.0
+        pad: ui.Insets.xy(6.0, 11.0)
+    })
+    v.row(key, ui.Box { w: .Fill, gap: 8.0, style: row_st, align: .Center }) { mut v =>
+        if subtitle.is_empty() {
+            v.text("${key}_lbl", title, lbl_st)
+        } else {
+            v.col("${key}_meta", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("${key}_lbl", title, lbl_st)
+                v.text("${key}_sub", subtitle, mut_st)
+            }
+        }
+        v.spacer("${key}_sp", .Fill, .Fixed(1.0))
+        toggle_switch_visual(p, mut v, "${key}_sw", on)
+    }
+    v.on_click(move msg)
+    v.describe_switch(on)
+}
+
+fn radio_dot(p: Palette, mut v: ui.View<voco.Msg>, key: str, on: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        border_w: if on { 5.0 } else { 1.3 }
+        border: .Some(if on { p.text } else { p.radio_off })
+        radius: 999.0
+    })
+    v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: st }) { _ => () }
+}
+
+fn draw_icon(mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, size_pt: f32) {
+    if !ui.ImageId.is_none(img) {
+        v.image(key, ui.Size { w: size_pt, h: size_pt }, img)
+    }
+}
+
+fn ai_brand_icon(s: voco.AppState, id: str, is_dark: bool) -> ui.ImageId {
+    match id {
+        "deepseek" | "cli-dsh" => s.icons.ai_deepseek.pick(is_dark)
+        "anthropic" | "cli-claude" => s.icons.ai_claude.pick(is_dark)
+        "openai" => s.icons.ai_openai.pick(is_dark)
+        "cli-codex" => s.icons.ai_codex.pick(is_dark)
+        "cli-antigravity" => s.icons.ai_antigravity.pick(is_dark)
+        "google-gemini" => s.icons.ai_gemini.pick(is_dark)
+        "moonshot" | "cli-kimi" => s.icons.ai_kimi.pick(is_dark)
+        "qwen-cn" | "cli-qwen" => s.icons.ai_qwen.pick(is_dark)
+        "zhipu" => s.icons.ai_zhipu.pick(is_dark)
+        "doubao" | "cli-doubao" => s.icons.ai_doubao.pick(is_dark)
+        "minimax-cn" => s.icons.ai_minimax.pick(is_dark)
+        "ollama" => s.icons.ai_ollama.pick(is_dark)
+        "openrouter" => s.icons.ai_openrouter.pick(is_dark)
+        "siliconflow" => s.icons.ai_siliconcloud.pick(is_dark)
+        _ => ui.ImageId.none()
+    }
+}
+
+fn mode_card(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageId, fallback_lbl: str, title: str, detail: str, selected: bool, move msg: voco.Msg) {
+    let lbl_st = st_label(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let tag_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
+        color: .Some(if selected { p.text } else { p.muted })
+    })
+    let card_st = if selected {
+        v.style(ui.Style {
+            bg: .Some(p.card)
+            pressed_bg: .Some(p.surface)
+            border_w: 1.5
+            border: .Some(p.border_hi)
+            radius: 10.0
+            pad: ui.Insets.all(13.0)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.card)
+            hover_bg: .Some(p.surface)
+            pressed_bg: .Some(p.surface_press)
+            border_w: 1.0
+            border: .Some(p.border)
+            hover_border: .Some(p.border_hover)
+            pressed_border: .Some(p.border_hi)
+            radius: 10.0
+            pad: ui.Insets.all(13.0)
+        })
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 9.0, style: card_st }) { mut v =>
+        v.row("${key}_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            if !ui.ImageId.is_none(icon) {
+                v.image("${key}_ic", ui.Size { w: 18.0, h: 18.0 }, icon)
+            } else {
+                v.text("${key}_bt", fallback_lbl, tag_st)
+            }
+            v.spacer("${key}_sp", .Fill, .Fixed(1.0))
+            radio_dot(p, mut v, "${key}_dot", selected)
+        }
+        v.col("${key}_meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("${key}_title", title, lbl_st)
+            v.text("${key}_det", detail, mut_st)
+        }
+    }
+    v.on_click(move msg)
+}
+
+fn first_utf8_char(s: str) -> str {
+    if s.is_empty() { return "?" }
+    let b = s.byte(0)
+    let step = if b >= 0xF0u8 { 4u64 }
+        else if b >= 0xE0u8 { 3u64 }
+        else if b >= 0xC0u8 { 2u64 }
+        else { 1u64 }
+    let end = if step < s.len() { step } else { s.len() }
+    s[0..end].clone()
+}
+
+fn brand_mark(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, provider_id: str, name: str) {
+    let is_dark = s.cfg.theme == "dark"
+    let logo = ai_brand_icon(s, provider_id, is_dark)
+    let tile_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+    })
+    let ch_st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        color: .Some(p.text)
+    })
+    v.row(key, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), style: tile_st, align: .Center, justify: .Center }) { mut v =>
+        if !ui.ImageId.is_none(logo) {
+            v.image("${key}_im", ui.Size { w: 17.0, h: 17.0 }, logo)
+        } else {
+            v.text("${key}_ch", first_utf8_char(name), ch_st)
+        }
+    }
+}
+
+fn icon_square_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, fallback: str, icon_pt: f32, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        radius: 7.5
+    })
+    let fb_st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center)
+        color: .Some(p.muted)
+    })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st, align: .Center, justify: .Center }) { mut v =>
+        if !ui.ImageId.is_none(img) {
+            v.image("${key}_ic", ui.Size { w: icon_pt, h: icon_pt }, img)
+        } else {
+            v.text("${key}_fb", fallback, fb_st)
+        }
+    }
+    v.on_click(move msg)
+}
+
+fn icon_quiet_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        radius: 6.0
+        pad: ui.Insets.xy(7.0, 4.0)
+    })
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(p.muted)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.5, style: st, align: .Center }) { mut v =>
+        draw_icon(mut v, "${key}_ic", img, 12.5)
+        v.text("${key}_lbl", label, lbl_st)
+    }
+    v.on_click(move msg)
+}
+
+fn icon_ghost_lbl_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        border_w: 1.0
+        border: .Some(p.border)
+        hover_border: .Some(p.border_hover)
+        radius: 7.0
+        pad: ui.Insets.xy(9.0, 5.0)
+    })
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(p.secondary)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, style: st, align: .Center }) { mut v =>
+        draw_icon(mut v, "${key}_ic", img, 13.0)
+        v.text("${key}_lbl", label, lbl_st)
+    }
+    v.on_click(move msg)
+}
+
+fn pill_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, active: bool, move msg: voco.Msg) {
+    let st = if active {
+        v.style(ui.Style {
+            bg: .Some(p.primary_bg)
+            hover_bg: .Some(p.primary_hover)
+            pressed_bg: .Some(p.primary_press)
+            color: .Some(p.primary_fg)
+            border_w: 1.0
+            border: .Some(p.primary_bg)
+            radius: 7.0
+            pad: ui.Insets.xy(10.0, 5.0)
+            font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.card)
+            hover_bg: .Some(p.surface)
+            pressed_bg: .Some(p.surface_press)
+            color: .Some(p.secondary)
+            hover_color: .Some(p.text)
+            border_w: 1.0
+            border: .Some(p.border)
+            hover_border: .Some(p.border_hover)
+            radius: 7.0
+            pad: ui.Insets.xy(10.0, 5.0)
+            font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        })
+    }
+    v.button_styled(key, label, st, move msg)
+}
+
+fn ghost_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        color: .Some(p.secondary)
+        hover_color: .Some(p.text)
+        border_w: 1.0
+        border: .Some(p.border)
+        hover_border: .Some(p.border_hover)
+        radius: 7.0
+        pad: ui.Insets.xy(9.0, 4.5)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+fn quiet_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        color: .Some(p.muted)
+        hover_color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(7.0, 4.0)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+fn icon_ghost_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface_hover)
+        pressed_bg: .Some(p.surface_press)
+        color: .Some(p.muted)
+        hover_color: .Some(p.text)
+        border_w: 1.0
+        border: .Some(p.border)
+        hover_border: .Some(p.border_hover)
+        radius: 7.0
+        pad: ui.Insets.xy(3.0, 3.0)
+        font: ui.Font.aligned(13.5, ui.FACE_REGULAR, .Center)
+    })
+    v.button_box(key, label, .Fixed(25.0), .Fixed(25.0), st, move msg)
+}
+
+fn primary_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.primary_bg)
+        hover_bg: .Some(p.primary_hover)
+        pressed_bg: .Some(p.primary_press)
+        color: .Some(p.primary_fg)
+        border_w: 1.0
+        border: .Some(p.primary_bg)
+        radius: 7.0
+        pad: ui.Insets.xy(12.0, 5.5)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+fn seg_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, active: bool, move msg: voco.Msg) {
+    let st = if active {
+        v.style(ui.Style {
+            bg: .Some(p.seg_active)
+            pressed_bg: .Some(p.surface)
+            color: .Some(p.text)
+            border_w: 1.0
+            border: .Some(p.seg_border)
+            radius: 6.5
+            pad: ui.Insets.xy(6.0, 4.5)
+            font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+            hover_bg: .Some(p.surface_hover)
+            pressed_bg: .Some(p.surface_press)
+            color: .Some(p.secondary)
+            hover_color: .Some(p.text)
+            radius: 6.5
+            pad: ui.Insets.xy(6.0, 4.5)
+            font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center)
+        })
+    }
+    v.button_box(key, label, .Fill, .Fixed(28.0), st, move msg)
+    v.describe_radio(active)
+}
+
+fn hold_label(ms: u64) -> str {
+    if ms == 250 { "0.25s" }
+    else if ms == 350 { "0.35s" }
+    else if ms == 500 { "0.5s" }
+    else if ms == 800 { "0.8s" }
+    else { "关闭" }
+}
+
+fn is_llm_configured_ui(s: voco.AppState, id: str) -> bool {
+    for i in 0..s.configured_llm_ids.len() {
+        if s.configured_llm_ids[i] == id { return true }
+    }
+    false
+}

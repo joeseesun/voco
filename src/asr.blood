@@ -1,0 +1,224 @@
+// [INPUT]: 读取服务预设、识别草稿、配置与凭据库。
+// [OUTPUT]: 切换识别服务。向原生层提交带会话编号的请求。
+// [POS]: 浏览和编辑只改变草稿。保存后才切换听写引擎。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn cloud_ready(id: str) -> bool needs { voco.bridge.VocoMac } {
+    if id == "local" { return false }
+    if voco.presets.find_asr_preset(id) is .Some(p) {
+        return !p.needs_key || voco.bridge.kc_has("asr.${id}") ||
+            (id == "deepseek" && voco.bridge.kc_has("llm.deepseek"))
+    }
+    false
+}
+
+fn reset_asr_input(mut s: AppState, editing: bool) {
+    s.asr_key_input = ui.TextField { rev: s.asr_key_input.rev + 1 }
+    s.asr_editing = editing
+    s.asr_status = ""
+}
+
+fn load_asr_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
+    let presets = voco.presets.asr_presets()
+    s.selected_asr_idx = if idx > 0 && idx < presets.len() { idx } else { 1u64 }
+    let p = presets[s.selected_asr_idx]
+    reset_asr_input(mut s, false)
+    s.asr_has_key = p.needs_key && voco.bridge.kc_has("asr.${p.id}")
+    s.asr_shared_key = p.id == "deepseek" && voco.bridge.kc_has("llm.deepseek")
+}
+
+fn select_asr_mode(mut s: AppState, cloud: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if cloud {
+        s.browsing_cloud = true
+        return
+    }
+    if s.cfg.asr_mode == "cloud" {
+        s.cfg.asr_mode = "local"
+        if !voco.config.save(s.cfg) {
+            s.cfg.asr_mode = "cloud"
+            s.asr_status = "切换失败，请重试"
+            return
+        }
+        sync_native(s)
+    }
+    s.browsing_cloud = false
+    reset_asr_input(mut s, false)
+}
+
+// 凭据库读取上限为 4095 字节。仅接受可打印的单行密钥。
+fn valid_asr_key(key: str) -> bool {
+    let bytes = std.bytes.of_str(key)
+    if bytes.is_empty() || bytes.len() >= 4096 { return false }
+    for i in 0..bytes.len() {
+        if bytes[i] < 33 || bytes[i] > 126 { return false }
+    }
+    true
+}
+
+// 一个 ASCII 字节对应一个占位符。保留光标、选区与版本号。
+pub fn masked_asr_key(field: ui.TextField) -> ui.TextField {
+    let mask: Vec<u8> = Vec.filled(std.bytes.of_str(field.value).len(), 42)
+    let value = mask.view_of().to_str() catch { std.Malformed { .. } => return ui.TextField { read_only: true } }
+    ui.TextField { value: move value, selection: field.selection, rev: field.rev }
+}
+
+fn edit_asr_key(mut s: AppState, change: ui.FieldChange) {
+    let _ = s.asr_key_input.apply_change(change)
+    s.asr_status = ""
+    if !s.asr_key_input.value.is_empty() && !valid_asr_key(s.asr_key_input.value) {
+        let trimmed = s.asr_key_input.value.trim().clone()
+        paste_asr_key(mut s, trimmed)
+    }
+}
+
+fn paste_asr_key(mut s: AppState, raw: str) {
+    let key = raw.trim().clone()
+    reset_asr_input(mut s, s.asr_editing)
+    if !valid_asr_key(key) {
+        s.asr_status = if key.is_empty() { "请粘贴服务商提供的密钥" } else { "请只粘贴密钥，去掉空格和说明文字" }
+        return
+    }
+    let n = std.bytes.of_str(key).len()
+    s.asr_key_input.value = move key
+    s.asr_key_input.select(n, n)
+}
+
+fn open_asr_key_page(s: AppState) needs { voco.bridge.VocoMac } {
+    let presets = voco.presets.asr_presets()
+    let url = voco.presets.asr_key_url(presets[s.selected_asr_idx].id)
+    if !url.is_empty() {
+        voco.bridge.with_cstr(url) { cs => voco.bridge.VocoMac.open_url(cs) }
+    }
+}
+
+fn save_asr(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if !s.browsing_cloud && s.cfg.asr_mode != "cloud" {
+        s.cfg.asr_terms = s.edit_asr_terms.clone()
+        if voco.config.save(s.cfg) {
+            sync_native(s)
+            s.asr_status = "✓ 已保存"
+        } else { s.asr_status = "保存失败，请重试" }
+        return
+    }
+    let presets = voco.presets.asr_presets()
+    let p = presets[s.selected_asr_idx]
+    if p.needs_key {
+        let key = s.asr_key_input.value.trim().clone()
+        if !key.is_empty() {
+            if !valid_asr_key(key) || !voco.bridge.kc_set("asr.${p.id}", key) {
+                s.asr_status = "密钥保存失败，请重试"
+                return
+            }
+            reset_asr_input(mut s, false)
+            s.asr_has_key = true
+            if p.id == "deepseek" { refresh_configured_llm_ids(mut s) }
+        } else if s.asr_editing || !cloud_ready(p.id) {
+            s.asr_status = "请先填写服务商提供的密钥"
+            return
+        }
+    }
+    let mode = s.cfg.asr_mode.clone()
+    let id = s.cfg.asr_provider.clone()
+    let model = s.cfg.asr_model.clone()
+    s.cfg.asr_mode = "cloud"
+    s.cfg.asr_provider = p.id.clone()
+    s.cfg.asr_model = voco.presets.asr_model_for(p, id, model)
+    if !voco.config.save(s.cfg) {
+        s.cfg.asr_mode = move mode
+        s.cfg.asr_provider = move id
+        s.cfg.asr_model = move model
+        s.asr_status = "设置保存失败，请重试"
+        return
+    }
+    s.browsing_cloud = false
+    sync_native(s)
+    s.asr_status = "✓ 已启用"
+}
+
+fn clear_asr_key(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let presets = voco.presets.asr_presets()
+    let p = presets[s.selected_asr_idx]
+    if !s.asr_has_key || !voco.bridge.kc_del("asr.${p.id}") {
+        s.asr_status = "密钥移除失败"
+        return
+    }
+    load_asr_draft(mut s, s.selected_asr_idx)
+    if p.id == "deepseek" { refresh_configured_llm_ids(mut s) }
+    s.asr_status = "✓ 密钥已移除"
+    if s.cfg.asr_mode == "cloud" && s.cfg.asr_provider == p.id && !s.asr_shared_key {
+        s.cfg.asr_mode = "local"
+        s.browsing_cloud = true
+        s.asr_status = if voco.config.save(s.cfg) { "✓ 已切回离线识别" } else { "本次使用离线识别" }
+    }
+    sync_native(s)
+}
+
+fn start_cloud_asr(s: AppState, session: i32) needs { voco.bridge.VocoMac } {
+    let id = s.cfg.asr_provider
+    if s.cfg.asr_mode == "cloud" && id != "local" {
+        if voco.presets.find_asr_preset(id) is .Some(p) {
+            let key = if p.needs_key { voco.bridge.kc_get("asr.${id}") } else { "" }
+            if key.is_empty() && id == "deepseek" { key = voco.bridge.kc_get("llm.deepseek") }
+            if p.needs_key && !valid_asr_key(key) {
+                voco.bridge.VocoMac.complete_cloud_asr(session, c"", c"请检查语音识别密钥")
+                return
+            }
+            if voco.services.asr_endpoint(p.base_url, p.protocol) is .Ok(url) {
+                let model = voco.presets.asr_model_for(p, id, s.cfg.asr_model)
+                voco.bridge.cloud_asr_async(session, url, p, key, model)
+                return
+            }
+        }
+    }
+    voco.bridge.VocoMac.complete_cloud_asr(session, c"", c"请检查识别服务设置")
+}
+
+test "旧配置中的本机模型不进入云端，保留匹配的服务预设" {
+    let cfg = voco.config.default_config()
+    cfg.asr_mode = "cloud"
+    cfg.asr_provider = "doubao"
+    cfg.asr_model = "SenseVoiceSmall"
+    let migrated = voco.config.decode_json(voco.config.encode_json(cfg))
+    assert(migrated.asr_model == "bigmodel")
+    cfg.asr_provider = "groq"
+    cfg.asr_model = "whisper-large-v3"
+    assert(voco.config.decode_json(voco.config.encode_json(cfg)).asr_model == "whisper-large-v3")
+    let presets = voco.presets.asr_presets()
+    for i in 1..presets.len() {
+        let p = presets[i]
+        assert(voco.presets.asr_model_for(p, "local", "SenseVoiceSmall") == p.model)
+    }
+}
+
+test "密钥从不进入配置，替换与取消会清空草稿" {
+    let s = AppState {}
+    paste_asr_key(mut s, "  abc-1234\n")
+    assert(s.asr_key_input.value == "abc-1234")
+    assert(masked_asr_key(s.asr_key_input).value == "********")
+    assert(!voco.config.encode_json(s.cfg).contains("abc-1234"))
+    reset_asr_input(mut s, false)
+    assert(s.asr_key_input.value.is_empty())
+    assert(!valid_asr_key("") && !valid_asr_key("key\r\nheader:bad") && !valid_asr_key("a b"))
+    paste_asr_key(mut s, "中文")
+    assert(!s.asr_status.is_empty() && s.asr_key_input.value.is_empty())
+}
+
+test "掩码输入框在原始密钥上连续编辑" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<Msg>(760.0, 660.0)
+    let s = AppState { tab: .Voice, browsing_cloud: true }
+    let _ = scene.step_with(s, mut shell, text, voco.ui_views.draw)
+    let id = ui.key("root").child("pane").child("语音识别").child("body_inner").child("voice").child("casr_form").child("asr_krow").child("asr_key")
+    let tape = ui.Tape { steps: [
+        ui.Input.Focus { id }, ui.Input.Commit { text: "demo-" }, ui.Input.Commit { text: "xy" },
+        ui.Input.Key { key: .Backspace }, ui.Input.Commit { text: "z" }
+    ] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, text, voco.ui_views.draw, |mut state, move m, move cmds| {
+        if m is .EditAsrKey(change) { edit_asr_key(mut state, change) }
+        move cmds
+    })
+    assert(s.asr_key_input.value == "demo-xz")
+    assert(masked_asr_key(s.asr_key_input).value == "*******")
+}

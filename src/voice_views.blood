@@ -1,0 +1,343 @@
+// [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
+// [OUTPUT]: 按包内库选择本机音色。按平台说明朗读快捷键。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [POS]: 依据 AppTab 选择识别或合成配置。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn read_shortcut_hint(s: voco.AppState) -> str {
+    if s.platform is .Windows { return "要朗读上次输入的文字，请到「最近输入」点「朗读」。" }
+    if !s.read_key_status.is_empty() { return s.read_key_status.clone() }
+    if s.read_recording { return "按下组合键或 F1–F20 即可保存。按 Esc 取消。" }
+    if !s.has_ax { return "请在系统设置中允许 Voco 使用辅助功能，才能用快捷键朗读。" }
+    if s.cfg.read_hotkey == "off" { return "快捷键已关闭，仍可从菜单栏或「最近输入」朗读。" }
+    "朗读选中的文字，没选时读上次输入。再按一次或按 Esc 停止。"
+}
+
+fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let sec_st = st_secondary(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let ok_st = st_ok(p, mut v)
+    let card_st = st_card(p, mut v)
+    let grp_st = st_card_grouped(p, mut v)
+    let fld_st = st_field(p, mut v)
+    let is_dark = s.cfg.theme == "dark"
+    v.col("voice", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        if s.tab is .Voice {
+            let punctuation_hint = if s.cfg.default_provider.starts_with("cli-") {
+                "当前使用本机工具。请先到「AI 模型」选择 AI 服务。"
+            } else { "把较长的听写文字发给所选 AI 服务，自动断句、加标点" }
+            let is_cloud = s.browsing_cloud || s.cfg.asr_mode == "cloud"
+            v.row("asr_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                mode_card(p, mut v, "am_loc", s.icons.hard_drive.pick(is_dark), "离线", "离线识别", "在这台电脑上识别语音", !is_cloud, .SetAsrModeCloud(false))
+                mode_card(p, mut v, "am_cld", s.icons.cloud.pick(is_dark), "云端", "云端识别", "录音会发送给所选服务", is_cloud, .SetAsrModeCloud(true))
+            }
+
+            if !is_cloud {
+                // Built-in, Downloadable Sip Catalog, and Scanned Local Offline ASR Models
+                let ready_count = 0u64
+                for i in 0..s.local_asr_models.len() {
+                    if s.local_asr_models[i].ready { ready_count += 1 }
+                }
+                v.col("loc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("loc_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        let gst = st_group(p, mut v)
+                        v.text("loc_lbl", "离线模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
+                        v.spacer("loc_sp", .Fill, .Fixed(1.0))
+                        icon_quiet_btn(p, mut v, "btn_scan_asr", s.icons.refresh.pick(is_dark), "查找已安装的模型", .ScanLocalAsr)
+                    }
+                    v.col("loc_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                        for i in 0..s.local_asr_models.len() {
+                            if i > 0 { divider(p, mut v, "ld_${i}") }
+                            let m = s.local_asr_models[i]
+                            let selected = s.cfg.local_asr_id == m.id && m.ready
+                            let is_dl = s.downloading_asr_id == m.id && !s.downloading_asr_id.is_empty()
+                            let size_txt = if m.size_mb > 0 { "${m.size_mb} MB" } else { "系统自带" }
+                            let meta_txt = if is_dl {
+                                if s.downloading_asr_pct >= 0 {
+                                    "${s.downloading_asr_msg} · ${s.downloading_asr_pct}%"
+                                } else {
+                                    s.downloading_asr_msg.clone()
+                                }
+                            } else if m.ready && m.engine == "apple" {
+                                m.note.clone()
+                            } else if m.ready {
+                                if m.note.is_empty() {
+                                    "${m.source} · ${size_txt}"
+                                } else {
+                                    "${m.source} · ${size_txt} · ${m.note}"
+                                }
+                            } else if m.installed && !m.ready {
+                                "${m.source} · ${size_txt} · 还需下载组件"
+                            } else {
+                                "${size_txt} · ${m.note}"
+                            }
+                            let hit_st = v.style(ui.Style {
+                                bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+                                hover_bg: .Some(p.surface)
+                                pressed_bg: .Some(p.surface_press)
+                                radius: 6.0
+                                pad: ui.Insets.xy(4.0, 10.0)
+                            })
+                            v.row("lm_row_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                v.row("lm_${i}", ui.Box { w: .Fill, gap: 10.0, style: hit_st, align: .Center }) { mut v =>
+                                    radio_dot(p, mut v, "lmd_${i}", selected)
+                                    v.col("lmm_${i}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("lmn_${i}", m.name, lbl_st)
+                                        v.text("lms_${i}", meta_txt, if is_dl { sec_st } else { mut_st })
+                                    }
+                                }
+                                v.on_click(.SelectLocalAsr(i))
+                                if is_dl {
+                                    quiet_btn(p, mut v, "lm_cancel_${i}", "取消", .CancelLocalAsrDownload)
+                                } else if m.ready && selected {
+                                    v.text("lm_act_${i}", "使用中", ok_st)
+                                } else if !m.ready && m.downloadable {
+                                    ghost_btn(p, mut v, "lm_dl_${i}", if m.installed { "下载组件" } else { "下载" }, .DownloadLocalAsr(i))
+                                }
+                            }
+                        }
+                    }
+                    if !s.local_asr_status.is_empty() {
+                        let lst = st_status(p, mut v, s.local_asr_status)
+                        v.text("loc_stat", s.local_asr_status, lst)
+                    } else {
+                        caption(p, mut v, "loc_cap", "已安装的模型可以直接选用，其他模型请先下载。")
+                    }
+                }
+
+                // Vocabulary & AI Proofread
+                v.col("voc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    group_label(p, mut v, "voc_lbl", "常用词与标点")
+                    v.col("voc_card", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+                        v.col("voc_fc", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            v.text("voc_t", "常用词用逗号分隔。写「维可=>Voco」可自动替换错词。", sec_st)
+                            v.field("asr_terms", "Voco, DeepSeek, 维可=>Voco", s.edit_asr_terms, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                                .EditField { field: .AsrTerms, value: move val }
+                            }
+                        }
+                        divider(p, mut v, "vd1")
+                        toggle_row(p, mut v, "pf_row", "用 AI 调整标点", punctuation_hint, s.cfg.asr_proofread, .ToggleAsrProofread)
+                        v.row("voc_act", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            if !s.asr_status.is_empty() {
+                                let ast = st_status(p, mut v, s.asr_status)
+                                v.text("asr_stat_l", s.asr_status, ast)
+                            }
+                            v.spacer("va_sp", .Fill, .Fixed(1.0))
+                            primary_btn(p, mut v, "save_asr_l", "保存常用词", .SaveAsr)
+                        }
+                    }
+                }
+            } else {
+                cloud_asr_panel(p, s, mut v)
+                v.col("cloud_cleanup", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                    toggle_row(p, mut v, "pf_cloud", "用 AI 调整标点", punctuation_hint, s.cfg.asr_proofread, .ToggleAsrProofread)
+                }
+            }
+            draw_dictionary(p, s, mut v)
+        } else {
+            let engines = voco.presets.tts_presets()
+            let cur = engines[s.selected_tts_idx]
+            let local = cur.protocol == "local"
+            let saved = for i in 0..engines.len() {
+                if engines[i].id == s.cfg.tts_engine { break i }
+            } else { 0u64 }
+            let active = engines[saved]
+            let current = for voice in active.voices {
+                if voice.id == s.cfg.tts_voice { break "${active.name} · ${voice.label}" }
+            } else { active.name.clone() }
+            let local_idx = if local { s.selected_tts_idx } else if active.protocol == "local" { saved } else if s.has_neutts { 0u64 } else { 1u64 }
+            let cloud_idx = if !local { s.selected_tts_idx } else if active.protocol != "local" { saved } else { 2u64 }
+            let off = s.cfg.read_hotkey == "off"
+            v.col("tts_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                v.col("read_keys", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+                    v.row("read_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("read_title", "朗读快捷键", lbl_st)
+                        v.spacer("read_gap", .Fill, .Fixed(1.0))
+                        if s.platform is .Mac {
+                            if s.read_recording {
+                                v.text("read_wait", "请按下快捷键…", lbl_st)
+                                pill_btn(p, mut v, "read_cancel", "取消", false, .CancelReadKey)
+                            } else {
+                                v.text("read_value", if off { "已关闭" } else { s.cfg.read_hotkey }, lbl_st)
+                                if s.has_ax {
+                                    pill_btn(p, mut v, "read_record", "自定义", false, .RecordReadKey)
+                                } else {
+                                    pill_btn(p, mut v, "read_ax", "前往授权", true, .RequestAx)
+                                }
+                                if s.cfg.read_hotkey != "⌥ R" {
+                                    ghost_btn(p, mut v, "read_reset", "恢复默认", .ResetReadKey)
+                                }
+                                if !off { ghost_btn(p, mut v, "read_off", "关闭", .DisableReadKey) }
+                            }
+                        } else { v.text("read_mac", "暂不支持", sec_st) }
+                    }
+                    v.text("read_hint", read_shortcut_hint(s), sec_st)
+                }
+                v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", "支持中英文，文字留在本机", local, .SelectTtsEngine(local_idx))
+                    mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
+                }
+                v.col("tts_form", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+                    v.row("tf_top", ui.Box { align: .Center }) { mut v =>
+                        v.text("tf_name", if local { "离线朗读" } else { "云端朗读" }, lbl_st)
+                        v.spacer("tf_sp", .Fill, .Fixed(1.0))
+                        v.text("tts_current", "正在使用 · ${current}", mut_st)
+                    }
+                    divider(p, mut v, "source_div")
+                    tts_source(p, s, mut v, engines)
+                    divider(p, mut v, "voice_div")
+                    tts_voices(p, s, mut v, cur)
+                    divider(p, mut v, "rate_div")
+                    tts_speed(p, mut v, s.cfg.tts_rate)
+                    if !local { divider(p, mut v, "key_div") }
+                    if cur.id == "custom" {
+                        v.field("tts_base", "接口地址", s.edit_tts_base, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                            .EditField { field: .TtsBaseUrl, value: move val }
+                        }
+                    }
+                    if !local { tts_credential(p, s, mut v, cur) }
+                    if !s.tts_status.is_empty() {
+                        let tst = st_status(p, mut v, s.tts_status)
+                        v.text("tts_stat", s.tts_status, tst)
+                    }
+                    let same = cur.id == s.cfg.tts_engine && s.edit_tts_voice == s.cfg.tts_voice &&
+                        (cur.id != "custom" || s.edit_tts_base.trim() == s.cfg.tts_base_url)
+                    let ready = !(s.tts_key_source is .Missing) || !cur.needs_key
+                    let save = local || !same || !ready || s.tts_key_mode is .Replace || !s.tts_key_input.value.is_empty()
+                    if (save || s.speaking) && !(s.tts_key_mode is .ConfirmRemoval) {
+                        v.row("tts_act", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            v.spacer("ta_sp", .Fill, .Fixed(1.0))
+                            if s.speaking { quiet_btn(p, mut v, "stop_tts", "停止", .StopReading) }
+                            if save {
+                                let label = if local { "使用此音色" } else if same { "保存密钥" } else { "保存并启用云端" }
+                                primary_btn(p, mut v, "save_tts", label, .SaveTts)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let services = voco.presets.asr_presets()
+    let cur = services[s.selected_asr_idx]
+    let active = s.cfg.asr_mode == "cloud" && s.cfg.asr_provider == cur.id
+    let saved = s.asr_has_key || s.asr_shared_key
+    let editing = cur.needs_key && (!saved || s.asr_editing)
+    let lbl = st_label(p, mut v)
+    let detail = st_secondary(p, mut v)
+    let card = st_card(p, mut v)
+    let active_name = if s.cfg.asr_mode == "cloud" {
+        match voco.presets.find_asr_preset(s.cfg.asr_provider) {
+            .Some(a) => a.name.clone()
+            .None => "离线识别"
+        }
+    } else { "离线识别" }
+    v.col("casr_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        v.row("casr_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            group_label(p, mut v, "casr_lbl", "识别服务")
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.text("current", "当前使用 · ${active_name}", detail)
+        }
+        v.col("casr_chips", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            for row in 0..((services.len() - 1 + 2) / 3) {
+                v.row("row_${row}", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+                    for col in 0..3u64 {
+                        let i = 1 + row * 3 + col
+                        if i < services.len() {
+                            let on = s.selected_asr_idx == i
+                            let st = v.style(ui.Style {
+                                bg: .Some(if on { p.primary_bg } else { p.card })
+                                hover_bg: .Some(if on { p.primary_hover } else { p.surface_hover })
+                                pressed_bg: .Some(if on { p.primary_press } else { p.surface_press })
+                                color: .Some(if on { p.primary_fg } else { p.text })
+                                border: .Some(if on { p.primary_bg } else { p.border })
+                                border_w: 1.0
+                                radius: 8.0
+                                font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+                            })
+                            v.button_box("ap_${i}", services[i].name, .Fill, .Fixed(34.0), st, .SelectAsrProvider(i))
+                            v.describe_radio(on)
+                        } else { v.spacer("blank_${col}", .Fill, .Fixed(1.0)) }
+                    }
+                }
+            }
+        }
+    }
+    v.col("casr_form", ui.Box { w: .Fill, gap: 11.0, style: card }) { mut v =>
+        v.row("caf_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            let title = if cur.needs_key { "${cur.name} 的 API 密钥" } else { "本机识别服务" }
+            v.text("caf_name", title, lbl)
+            v.spacer("caf_sp", .Fill, .Fixed(1.0))
+            if editing {
+                quiet_btn(p, mut v, "get_asr_k", "获取密钥 ↗", .OpenAsrKeyPage)
+            } else if cur.needs_key {
+                if s.asr_has_key { quiet_btn(p, mut v, "clr_asr_k", "移除", .ClearAsrKey) }
+                ghost_btn(p, mut v, "replace_asr_k", if s.asr_has_key { "更换密钥" } else { "单独设置" }, .ReplaceAsrKey(true))
+            }
+        }
+        if editing {
+            let fld = st_field(p, mut v)
+            let masked = voco.masked_asr_key(s.asr_key_input)
+            v.row("asr_krow", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text_field("asr_key", "粘贴服务商提供的密钥（API Key）", masked, ui.FieldSpec { style: fld, h: .Fixed(36.0) }) { move change =>
+                    .EditAsrKey(move change)
+                }
+                icon_ghost_lbl_btn(p, mut v, "btn_paste_ak", s.icons.paste.pick(s.cfg.theme == "dark"), "粘贴", .PasteAsrKey)
+            }
+        }
+        v.row("asr_act", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            if !s.asr_status.is_empty() {
+                let ast = st_status(p, mut v, s.asr_status)
+                v.text("asr_stat_c", s.asr_status, ast)
+            } else {
+                let hint = if !cur.needs_key { cur.base_url.clone() }
+                    else if !editing && !s.asr_has_key { "使用「AI 模型」里保存的 DeepSeek 密钥" }
+                    else if !editing { "已保存密钥" }
+                    else if cur.id == "doubao" { "需开通「录音文件识别极速版」" }
+                    else if cur.id == "qwen-live" { "请使用阿里云百炼北京地区的密钥" }
+                    else if s.platform is .Mac { "密钥只保存在这台 Mac 的钥匙串中" }
+                    else { "密钥仅保存在本机" }
+                v.text("hint", hint, detail)
+            }
+            v.spacer("aa_sp2", .Fill, .Fixed(1.0))
+            if s.asr_editing { quiet_btn(p, mut v, "cancel_asr_k", "取消", .ReplaceAsrKey(false)) }
+            if editing || !active {
+                primary_btn(p, mut v, "save_asr_c", if editing { "保存并启用" } else { "启用" }, .SaveAsr)
+            }
+        }
+    }
+}
+
+// ==== 本机学习。默认折叠，只有用户展开后才显示具体词条 ====
+fn draw_dictionary(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let grp = st_card_grouped(p, mut v)
+    let sec = st_secondary(p, mut v)
+    let count = s.dictionary.entries.len()
+    v.col("dictionary", ui.Box { w: .Fill, style: grp }) { mut v =>
+        toggle_row(p, mut v, "learn", "记住我改过的词", "在输入框或标注里改正错词，下次自动替换。只保存在本机", s.cfg.auto_learn, .ToggleAutoLearn)
+        if !s.dictionary_readable || s.dictionary_write_failed {
+            v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留" } else { "无法保存修改，请检查文件夹权限" }, sec)
+        }
+        if count == 0 { return }
+        divider(p, mut v, "line")
+        v.row("summary", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("count", "已记住 ${count} 个词", sec)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            quiet_btn(p, mut v, "show", if s.show_dictionary { "收起" } else { "查看" }, .ShowDictionary)
+        }
+        if !s.show_dictionary { return }
+        for i in 0..count {
+            let term = s.dictionary.entries[i]
+            divider(p, mut v, "divider_${i}")
+            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("term", "${term.wrong}  →  ${term.right}", sec)
+                v.spacer("space", .Fill, .Fixed(1.0))
+                quiet_btn(p, mut v, "remove", "移除", .ForgetTerm(term.wrong.clone()))
+            }
+        }
+    }
+}

@@ -1,0 +1,357 @@
+// [INPUT]: 读取包内朗读库、配置、窗口资源和平台服务。
+// [OUTPUT]: 启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [POS]: 将运行时、消息循环与界面连接。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn upload_png(mut sh: ui.Window, path: str) -> ui.ImageId needs { ui.WindowHost, voco.bridge.VocoMac } {
+    let max_bytes = 256u64 * 256u64 * 4u64
+    let rgba: Vec<u8> = Vec.filled(max_bytes, 0)
+    let w = 0i32
+    let h = 0i32
+    let bytes_len = 0i32
+    voco.bridge.with_cstr(path) { cs =>
+        bytes_len = voco.bridge.VocoMac.load_png_rgba(cs, rgba.view_of(), max_bytes.to_i32(), mut w, mut h)
+    }
+    if bytes_len > 0 && w > 0 && h > 0 {
+        sh.upload_image(rgba.view_of(), w.to_u64(), h.to_u64())
+    } else {
+        ui.ImageId.none()
+    }
+}
+
+fn tint_premul_rgba(src: [u8], px_count: u64, rgb: u32) -> Vec<u8> {
+    let tr = ((rgb >> 16) & 0xFFu32)
+    let tg = ((rgb >> 8) & 0xFFu32)
+    let tb = (rgb & 0xFFu32)
+    let out: Vec<u8> = Vec.filled(px_count * 4u64, 0)
+    for i in 0..px_count {
+        let off = i * 4u64
+        let a = src[off + 3u64].to_u32()
+        out[off] = ((tr * a + 127u32) / 255u32).to_u8()
+        out[off + 1u64] = ((tg * a + 127u32) / 255u32).to_u8()
+        out[off + 2u64] = ((tb * a + 127u32) / 255u32).to_u8()
+        out[off + 3u64] = a.to_u8()
+    }
+    move out
+}
+
+fn load_icon_rgba(path: str, buf: [u8]) -> (u64, u64) needs { voco.bridge.VocoMac } {
+    let w = 0i32
+    let h = 0i32
+    let bytes_len = 0i32
+    voco.bridge.with_cstr(path) { cs =>
+        bytes_len = voco.bridge.VocoMac.load_png_rgba(cs, buf, buf.len().to_i32(), mut w, mut h)
+    }
+    if bytes_len > 0 && w > 0 && h > 0 {
+        (w.to_u64(), h.to_u64())
+    } else {
+        (0u64, 0u64)
+    }
+}
+
+fn upload_icon_pair(mut sh: ui.Window, path: str, light_rgb: u32, dark_rgb: u32, width: u64 = 64u64) -> IconPair needs { ui.WindowHost, voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(width * 64u64 * 4u64, 0)
+    let (w, h) = load_icon_rgba(path, buf.view_of())
+    if w == 0 || h == 0 { return IconPair.none() }
+    let px = w * h
+    let bl = tint_premul_rgba(buf.view_of(), px, light_rgb)
+    let bd = tint_premul_rgba(buf.view_of(), px, dark_rgb)
+    IconPair {
+        light: sh.upload_image(bl.view_of(), w, h)
+        dark: sh.upload_image(bd.view_of(), w, h)
+    }
+}
+
+fn upload_icon_variants(mut sh: ui.Window, path: str) -> IconVariants needs { ui.WindowHost, voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(64u64 * 64u64 * 4u64, 0)
+    let (w, h) = load_icon_rgba(path, buf.view_of())
+    if w == 0 || h == 0 { return IconVariants.none() }
+    let px = w * h
+    let bl = tint_premul_rgba(buf.view_of(), px, 0x171717u32)
+    let bd = tint_premul_rgba(buf.view_of(), px, 0xEDEDEDu32)
+    let bml = tint_premul_rgba(buf.view_of(), px, 0x525252u32)
+    let bmd = tint_premul_rgba(buf.view_of(), px, 0xAAAAAAu32)
+    let bal = tint_premul_rgba(buf.view_of(), px, 0x101010u32)
+    let bad = tint_premul_rgba(buf.view_of(), px, 0xFFFFFFu32)
+    IconVariants {
+        light: sh.upload_image(bl.view_of(), w, h)
+        dark: sh.upload_image(bd.view_of(), w, h)
+        muted_l: sh.upload_image(bml.view_of(), w, h)
+        muted_d: sh.upload_image(bmd.view_of(), w, h)
+        accent_l: sh.upload_image(bal.view_of(), w, h)
+        accent_d: sh.upload_image(bad.view_of(), w, h)
+    }
+}
+
+fn load_voco_icons(mut sh: ui.Window, res_dir: str) -> VocoIcons needs { ui.WindowHost, voco.bridge.VocoMac } {
+    let d = "${res_dir}/assets/icons"
+    let ink_l = 0x171717u32
+    let ink_d = 0xEDEDEDu32
+    let mut_l = 0x525252u32
+    let mut_d = 0xAAAAAAu32
+    let ok_l = 0x101010u32
+    let ok_d = 0xFFFFFFu32
+    let warn_l = 0x222222u32
+    let warn_d = 0xF5F5F5u32
+    VocoIcons {
+        wordmark: upload_icon_pair(mut sh, "${d}/voco-wordmark.png", ink_l, ink_d, 198u64)
+        mic: upload_icon_variants(mut sh, "${d}/mic.png")
+        keyboard: upload_icon_variants(mut sh, "${d}/keyboard.png")
+        mouse: upload_icon_variants(mut sh, "${d}/mouse.png")
+        globe: upload_icon_variants(mut sh, "${d}/globe.png")
+        inbox: upload_icon_variants(mut sh, "${d}/inbox.png")
+        history: upload_icon_variants(mut sh, "${d}/history.png")
+        settings: upload_icon_variants(mut sh, "${d}/settings.png")
+        sliders: upload_icon_variants(mut sh, "${d}/sliders-horizontal.png")
+        cpu: upload_icon_variants(mut sh, "${d}/cpu.png")
+        audio_lines: upload_icon_variants(mut sh, "${d}/audio-lines.png")
+        info: upload_icon_variants(mut sh, "${d}/info.png")
+        moon: upload_icon_pair(mut sh, "${d}/moon.png", mut_l, mut_d)
+        sun: upload_icon_pair(mut sh, "${d}/sun.png", mut_l, mut_d)
+        pause: upload_icon_pair(mut sh, "${d}/pause.png", mut_l, mut_d)
+        play_ok: upload_icon_pair(mut sh, "${d}/play.png", ok_l, ok_d)
+        x: upload_icon_pair(mut sh, "${d}/x.png", mut_l, mut_d)
+        status_ok: upload_icon_pair(mut sh, "${d}/circle-check.png", ok_l, ok_d)
+        status_warn: upload_icon_pair(mut sh, "${d}/circle-alert.png", warn_l, warn_d)
+        status_pause: upload_icon_pair(mut sh, "${d}/pause.png", mut_l, mut_d)
+        cloud: upload_icon_pair(mut sh, "${d}/cloud.png", ink_l, ink_d)
+        terminal: upload_icon_pair(mut sh, "${d}/terminal.png", ink_l, ink_d)
+        hard_drive: upload_icon_pair(mut sh, "${d}/hard-drive.png", ink_l, ink_d)
+        copy: upload_icon_pair(mut sh, "${d}/copy.png", mut_l, mut_d)
+        check_ok: upload_icon_pair(mut sh, "${d}/check.png", ok_l, ok_d)
+        feather: upload_icon_pair(mut sh, "${d}/feather.png", mut_l, mut_d)
+        languages: upload_icon_pair(mut sh, "${d}/languages.png", mut_l, mut_d)
+        volume: upload_icon_pair(mut sh, "${d}/volume-2.png", mut_l, mut_d)
+        square: upload_icon_pair(mut sh, "${d}/square.png", ink_l, ink_d)
+        rotate_ccw: upload_icon_pair(mut sh, "${d}/rotate-ccw.png", mut_l, mut_d)
+        zap: upload_icon_pair(mut sh, "${d}/zap.png", ok_l, ok_d)
+        plus: upload_icon_pair(mut sh, "${d}/plus.png", mut_l, mut_d)
+        chevron_left: upload_icon_pair(mut sh, "${d}/chevron-left.png", mut_l, mut_d)
+        paste: upload_icon_pair(mut sh, "${d}/clipboard-paste.png", ink_l, ink_d)
+        refresh: upload_icon_pair(mut sh, "${d}/refresh-cw.png", mut_l, mut_d)
+        chevron_down: upload_icon_pair(mut sh, "${d}/chevron-down.png", mut_l, mut_d)
+        chevron_up: upload_icon_pair(mut sh, "${d}/chevron-up.png", mut_l, mut_d)
+        ai_deepseek: upload_icon_pair(mut sh, "${d}/ai-deepseek.png", ink_l, ink_d)
+        ai_claude: upload_icon_pair(mut sh, "${d}/ai-claude.png", ink_l, ink_d)
+        ai_openai: upload_icon_pair(mut sh, "${d}/ai-openai.png", ink_l, ink_d)
+        ai_antigravity: upload_icon_pair(mut sh, "${d}/ai-antigravity.png", ink_l, ink_d)
+        ai_gemini: upload_icon_pair(mut sh, "${d}/ai-gemini.png", ink_l, ink_d)
+        ai_kimi: upload_icon_pair(mut sh, "${d}/ai-kimi.png", ink_l, ink_d)
+        ai_qwen: upload_icon_pair(mut sh, "${d}/ai-qwen.png", ink_l, ink_d)
+        ai_zhipu: upload_icon_pair(mut sh, "${d}/ai-zhipu.png", ink_l, ink_d)
+        ai_doubao: upload_icon_pair(mut sh, "${d}/ai-doubao.png", ink_l, ink_d)
+        ai_minimax: upload_icon_pair(mut sh, "${d}/ai-minimax.png", ink_l, ink_d)
+        ai_ollama: upload_icon_pair(mut sh, "${d}/ai-ollama.png", ink_l, ink_d)
+        ai_openrouter: upload_icon_pair(mut sh, "${d}/ai-openrouter.png", ink_l, ink_d)
+        ai_siliconcloud: upload_icon_pair(mut sh, "${d}/ai-siliconcloud.png", ink_l, ink_d)
+        ai_codex: upload_icon_pair(mut sh, "${d}/ai-codex.png", ink_l, ink_d)
+    }
+}
+
+fn initial_tab_from_args() -> AppTab needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        match args[i] {
+            "--tab=history" => return .History
+            "--tab=writing" => return .Writing
+            "--tab=basic" => return .Basic
+            "--tab=models" => return .Models
+            "--tab=voice" => return .Voice
+            "--tab=tts" => return .ReadAloud
+            "--tab=about" => return .About
+            _ => ()
+        }
+    }
+    .Dictate
+}
+
+fn initial_model_tab_from_args(def: ModelSubTab) -> ModelSubTab needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        match args[i] {
+            "--model-tab=agents" => return .Agents
+            "--model-tab=api" => return .Api
+            _ => ()
+        }
+    }
+    def
+}
+
+fn initial_provider_view_from_args() -> u64 needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        match args[i] {
+            "--provider-view=gallery" => return 1
+            "--provider-view=editor" => return 2
+            _ => ()
+        }
+    }
+    0
+}
+
+fn initial_asr_mode_from_args(def: str) -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        match args[i] {
+            "--asr-mode=local" => return "local"
+            "--asr-mode=cloud" => return "cloud"
+            _ => ()
+        }
+    }
+    def.clone()
+}
+
+fn initial_expand_agent_from_args() -> u64 needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        if args[i] == "--expand-agent=0" { return 0 }
+    }
+    999
+}
+
+fn initial_theme_from_args(default_theme: str) -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        match args[i] {
+            "--theme=dark" => return "dark"
+            "--theme=light" => return "light"
+            _ => ()
+        }
+    }
+    if default_theme == "dark" { "dark" } else { "light" }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
+        let cfg = voco.config.load()
+        let eff_theme = initial_theme_from_args(cfg.theme)
+        cfg.theme = eff_theme.clone()
+        cfg.asr_mode = initial_asr_mode_from_args(cfg.asr_mode)
+        let init_dark = eff_theme == "dark"
+        let mode = ui.SurfaceMode.Standard { min_w_pt: 704.0, min_h_pt: 520.0 }
+        let sh = if init_dark {
+            ui.Window.open(760.0, 660.0, "Voco", .Dark, mode)
+        } else {
+            ui.Window.open(760.0, 660.0, "Voco", .Light, mode)
+        }
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+
+        let res_dir = voco.bridge.resource_dir()
+        let has_neutts = try { std.sys.Fs.exists("${res_dir}/../Frameworks/libneutts.dylib")? } catch { std.sys.IoError { .. } => false }
+        select_bundled_voice(mut cfg, has_neutts)
+        let imgs = VocoImages {
+            icon_default: upload_png(mut sh, "${res_dir}/assets/voco-icon-default-256.png")
+            icon_comic: upload_png(mut sh, "${res_dir}/assets/voco-icon-comic-256.png")
+            qr_wechat: upload_png(mut sh, "${res_dir}/assets/about-wechat-qr-256.png")
+            qr_reward: upload_png(mut sh, "${res_dir}/assets/about-reward-qr-256.png")
+        }
+        let icons = load_voco_icons(mut sh, res_dir)
+
+        let start_tab = initial_tab_from_args()
+        let def_model_tab = if cfg.default_provider.starts_with("cli-") { ModelSubTab.Agents } else { ModelSubTab.Api }
+        let start_model_tab = initial_model_tab_from_args(def_model_tab)
+        let start_pv = initial_provider_view_from_args()
+        let start_exp_ag = initial_expand_agent_from_args()
+        let state = AppState {
+            has_neutts
+            tab: start_tab
+            model_tab: start_model_tab
+            provider_view_mode: start_pv
+            expanded_agent_idx: start_exp_ag
+            cfg: move cfg
+            imgs
+            icons: move icons
+            res_dir: move res_dir
+            edit_proxy: ""
+        }
+        state.edit_proxy = state.cfg.proxy.clone()
+        state.edit_asr_terms = state.cfg.asr_terms.clone()
+
+        // Match saved selections
+        let llm_list = voco.presets.llm_presets()
+        let llm_idx = 0u64
+        for i in 0..llm_list.len() {
+            if llm_list[i].id == state.cfg.default_provider { llm_idx = i; break }
+        }
+        load_llm_draft(mut state, llm_idx)
+        refresh_configured_llm_ids(mut state)
+
+        let asr_list = voco.presets.asr_presets()
+        let asr_idx = 1u64
+        for i in 0..asr_list.len() {
+            if asr_list[i].id == state.cfg.asr_provider && i > 0 { asr_idx = i; break }
+        }
+        load_asr_draft(mut state, asr_idx)
+        // 旧版点击云端即写配置。缺少凭据时保留预览并继续本机识别。
+        if state.cfg.asr_mode == "cloud" && !cloud_ready(state.cfg.asr_provider) {
+            state.browsing_cloud = true
+            state.cfg.asr_mode = "local"
+        }
+
+        let tts_list = voco.presets.tts_presets()
+        let tts_idx = 0u64
+        for i in 0..tts_list.len() {
+            if tts_list[i].id == state.cfg.tts_engine { tts_idx = i; break }
+        }
+        load_tts_draft(mut state, tts_idx)
+
+        let bits = voco.bridge.VocoMac.get_status_code()
+        state.has_mic = (bits & 1) != 0
+        state.has_ax = (bits & 2) != 0
+        state.sv_ready = (bits & 4) != 0
+
+        state.local_asr_models = voco.local_asr.scan_local_asr_models(state.res_dir, state.sv_ready)
+        let norm_id = voco.local_asr.normalize_local_asr_id(state.cfg.local_asr_id)
+        state.cfg.local_asr_id = norm_id.clone()
+        let matched_saved = false
+        for i in 0..state.local_asr_models.len() {
+            let m = state.local_asr_models[i]
+            if m.id == norm_id && (m.ready || m.id == "sensevoice-builtin" || m.id == "apple") {
+                state.cfg.local_asr_path = m.path.clone()
+                state.cfg.local_asr_engine = m.engine.clone()
+                matched_saved = true
+                break
+            }
+        }
+        if !matched_saved && state.cfg.asr_mode != "cloud" {
+            state.cfg.local_asr_id = "sensevoice-builtin"
+            state.cfg.local_asr_path = "${state.res_dir}/SenseVoice/model.int8.onnx"
+            state.cfg.local_asr_engine = "sensevoice-onnx"
+        }
+
+        voco.bridge.VocoMac.init_runtime(sh.host_handle())
+        voco.bridge.VocoMac.set_window_theme(if init_dark { 1 } else { 0 })
+        load_writing(mut state)
+        match read_dictionary() {
+            .Some(book) => state.dictionary = move book
+            .None => state.dictionary_readable = false
+        }
+        sync_native(state)
+        if state.cfg.keep_recent {
+            configure_recovery(state)
+            restore_recent(mut state)
+        }
+        match read_shelf() {
+            .Some(shelf) => state.shelf = move shelf
+            .None => state.shelf_readable = false
+        }
+        present_shelf(state, 0)
+        apply_app_icon(state)
+
+        if (state.tab is .Models && state.model_tab is .Agents) || state.cfg.default_provider.starts_with("cli-") {
+            state.agents = voco.agents.scan_agents(state.cfg)
+        }
+
+        let scene = ui.Scene.new<Msg>(760.0, 660.0)
+        ui.dispatch_with(mut scene, mut state, .Tick, voco.ui_views.draw, |mut s, move m, move cmds| {
+            on_msg(mut s, move m, move cmds)
+        })
+        sh.run_with(mut scene, mut state, 120u64, voco.ui_views.draw, |mut s, move m, move cmds| {
+            on_msg(mut s, move m, move cmds)
+        })
+        voco.bridge.VocoMac.shutdown_runtime()
+        0u8
+    }
+}

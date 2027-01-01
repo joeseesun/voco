@@ -1,0 +1,54 @@
+# [INPUT]: 读取本仓库已签名的发行附件及预期摘要。
+# [OUTPUT]: 检查 Intel 安装包和启动状态。
+# [POS]: 手动验收候选文件。只读访问发行附件。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+name: Intel Mac verification
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: Release asset ID
+        type: string
+        required: true
+      sha256:
+        description: Expected SHA-256
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - name: Download and verify the exact release image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H "Accept: application/octet-stream" > Voco.dmg
+          echo "$SHA  Voco.dmg" | shasum -a 256 -c -
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "BRCU3DPFH4"' Voco.dmg
+          xcrun stapler validate Voco.dmg
+          spctl -a -t open --context context:primary-signature -vv Voco.dmg
+      - name: Launch the installed app on Intel
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          hdiutil attach Voco.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume"
+          app="$RUNNER_TEMP/Voco.app"
+          ditto "$RUNNER_TEMP/volume/Voco.app" "$app"
+          hdiutil detach "$RUNNER_TEMP/volume"
+          codesign --verify --deep --strict "$app"
+          spctl -a -t execute -vv "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/Voco")" = x86_64
+          test "$(lipo -archs "$app/Contents/Frameworks/libvoco_pokka.dylib")" = x86_64
+          test ! -e "$app/Contents/Frameworks/libneutts.dylib"
+          "$app/Contents/MacOS/Voco" --tab=tts &
+          pid=$!
+          sleep 15
+          ps -p "$pid" -o pid,etime,comm
+          kill "$pid"

@@ -1,0 +1,697 @@
+// [INPUT]: 接收按键时序、指针坐标、转写片段和用户词表。
+// [OUTPUT]: 提供按住与点击判定、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [POS]: 纯数据逻辑。全局事件监听留给原生桥。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.core
+
+pub const HOLD_DEFAULT_SEC: f64 = 0.35
+pub const HOLD_RING_DELAY_SEC: f64 = 0.10
+pub const HOLD_JITTER_PT: f64 = 9.0
+
+pub const HOTKEY_HOLD_DELAY_SEC: f64 = 0.22
+pub const HOTKEY_DOUBLE_TAP_SEC: f64 = 0.42
+pub const HOTKEY_MAX_TAP_SEC: f64 = 0.28
+pub const COMBO_HOLD_THRESHOLD_SEC: f64 = 0.35
+
+pub const PASTE_CLICK_TOLERANCE_PT: f64 = 6.0
+pub const HISTORY_MAX_ENTRIES: u64 = 50
+
+@derive(Copy, Eq, Show)
+pub enum DictationPhase {
+    Idle
+    Holding
+    Listening
+    Finishing
+    AiProcessing
+    Ready
+    Pasting
+}
+
+@derive(Copy)
+pub struct Hold {
+    pub active: bool = false
+    pub origin_x: f64 = 0.0
+    pub origin_y: f64 = 0.0
+    pub duration: f64 = HOLD_DEFAULT_SEC
+    pub began: f64 = 0.0
+}
+
+pub fn Hold.down(mut h: Hold, x: f64, y: f64, t: f64, duration: f64) {
+    h.active = true
+    h.origin_x = x
+    h.origin_y = y
+    h.began = t
+    h.duration = if duration < 0.05 { 0.05 } else { duration }
+}
+
+pub fn Hold.moved(mut h: Hold, x: f64, y: f64) {
+    if !h.active { return }
+    let dx = x - h.origin_x
+    let dy = y - h.origin_y
+    if dx * dx + dy * dy > HOLD_JITTER_PT * HOLD_JITTER_PT {
+        h.active = false
+    }
+}
+
+pub fn Hold.remaining(h: Hold, t: f64) -> f64 {
+    let rem = h.began + h.duration - t
+    if rem < 0.0 { 0.0 } else { rem }
+}
+
+pub fn Hold.progress(h: Hold, t: f64) -> Option<f64> {
+    if !h.active { return .None }
+    let q = h.duration * 0.25
+    let delay = if HOLD_RING_DELAY_SEC < q { HOLD_RING_DELAY_SEC } else { q }
+    if t < h.began + delay { return .None }
+    let p = (t - h.began) / h.duration
+    if p > 1.0 { .Some(1.0) } else if p < 0.0 { .Some(0.0) } else { .Some(p) }
+}
+
+pub fn Hold.due(h: Hold, t: f64) -> bool {
+    h.active && h.remaining(t) == 0.0
+}
+
+pub fn Hold.reset(mut h: Hold) {
+    h.active = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum HotkeyDownResult {
+    Arm
+    DoubleTapLock
+}
+
+@derive(Copy)
+pub struct HotkeyGesture {
+    pub has_down: bool = false
+    pub down_at: f64 = 0.0
+    pub has_last_tap: bool = false
+    pub last_tap_up: f64 = 0.0
+    pub chorded: bool = false
+}
+
+pub fn HotkeyGesture.key_down(mut g: HotkeyGesture, t: f64) -> HotkeyDownResult {
+    if g.has_last_tap && (t - g.last_tap_up) <= HOTKEY_DOUBLE_TAP_SEC {
+        g.has_last_tap = false
+        g.has_down = false
+        g.chorded = false
+        return .DoubleTapLock
+    }
+    g.has_down = true
+    g.down_at = t
+    g.chorded = false
+    .Arm
+}
+
+pub fn HotkeyGesture.cancel_chord(mut g: HotkeyGesture) {
+    g.chorded = true
+    g.has_down = false
+    g.has_last_tap = false
+}
+
+pub fn HotkeyGesture.should_trigger_hold(g: HotkeyGesture, t: f64) -> bool {
+    !g.chorded && g.has_down && (t - g.down_at) >= HOTKEY_HOLD_DELAY_SEC
+}
+
+pub fn HotkeyGesture.key_up(mut g: HotkeyGesture, t: f64, was_capturing: bool) {
+    let had_down = g.has_down
+    let start = g.down_at
+    let was_chorded = g.chorded
+    g.has_down = false
+    g.chorded = false
+    if !was_capturing && !was_chorded && had_down && (t - start) <= HOTKEY_MAX_TAP_SEC {
+        g.has_last_tap = true
+        g.last_tap_up = t
+    } else {
+        g.has_last_tap = false
+    }
+}
+
+pub fn HotkeyGesture.reset(mut g: HotkeyGesture) {
+    g.has_down = false
+    g.has_last_tap = false
+    g.chorded = false
+}
+
+@derive(Copy)
+pub struct ComboHotkeyGesture {
+    pub active: bool = false
+    pub down_at: f64 = 0.0
+}
+
+pub fn ComboHotkeyGesture.down(mut g: ComboHotkeyGesture, t: f64) {
+    g.active = true
+    g.down_at = t
+}
+
+/// Returns true if held >= COMBO_HOLD_THRESHOLD_SEC (finish on release),
+/// false if tapped briefly (stay in continuous locked mode).
+pub fn ComboHotkeyGesture.up(mut g: ComboHotkeyGesture, t: f64) -> bool {
+    let was_active = g.active
+    let start = g.down_at
+    g.active = false
+    was_active && (t - start) >= COMBO_HOLD_THRESHOLD_SEC
+}
+
+@derive(Copy)
+pub struct PasteClick {
+    pub active: bool = false
+    pub start_x: f64 = 0.0
+    pub start_y: f64 = 0.0
+}
+
+pub fn PasteClick.down(mut p: PasteClick, x: f64, y: f64) {
+    p.active = true
+    p.start_x = x
+    p.start_y = y
+}
+
+pub fn PasteClick.moved(mut p: PasteClick, x: f64, y: f64) {
+    if !p.active { return }
+    let dx = x - p.start_x
+    let dy = y - p.start_y
+    if dx * dx + dy * dy > PASTE_CLICK_TOLERANCE_PT * PASTE_CLICK_TOLERANCE_PT {
+        p.active = false
+    }
+}
+
+pub fn PasteClick.up(mut p: PasteClick, x: f64, y: f64) -> Option<(f64, f64)> {
+    p.moved(x, y)
+    let ok = p.active
+    let sx = p.start_x
+    let sy = p.start_y
+    p.active = false
+    if ok { .Some((sx, sy)) } else { .None }
+}
+
+pub struct TranscriptPart {
+    pub start: f64
+    pub end: f64
+    pub value: str
+    pub is_final: bool
+}
+
+pub struct Transcript {
+    priv parts: Vec<TranscriptPart> = []
+}
+
+fn parts_overlap(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool {
+    let diff = a_start - b_start
+    let ad = if diff < 0.0 { -diff } else { diff }
+    ad < 0.00005 || (a_start < b_end - 0.00005 && a_end > b_start + 0.00005)
+}
+
+pub fn Transcript.accept(mut tr: Transcript, start: f64, end: f64, value: str, is_final: bool) {
+    let e = if end > start + 0.0001 { end } else { start + 0.0001 }
+    if !is_final {
+        for i in 0..tr.parts.len() {
+            if tr.parts[i].is_final && parts_overlap(tr.parts[i].start, tr.parts[i].end, start, e) {
+                return
+            }
+        }
+    }
+    let kept: Vec<TranscriptPart> = []
+    for i in 0..tr.parts.len() {
+        let p = tr.parts[i]
+        if !parts_overlap(p.start, p.end, start, e) {
+            kept.push(TranscriptPart {
+                start: p.start
+                end: p.end
+                value: p.value.clone()
+                is_final: p.is_final
+            })
+        }
+    }
+    kept.push(TranscriptPart {
+        start
+        end: e
+        value: value.clone()
+        is_final
+    })
+    // Insertion sort by start time (small list of phrases)
+    let n = kept.len()
+    for i in 1..n {
+        loop (j: u64 = i) {
+            if j == 0 { break }
+            if kept[j - 1].start <= kept[j].start { break }
+            kept.swap(j - 1, j)
+            continue(j - 1)
+        }
+    }
+    tr.parts = move kept
+}
+
+pub fn Transcript.clear(mut tr: Transcript) {
+    tr.parts.clear()
+}
+
+pub fn clean_cjk_spacing(input: str) -> str {
+    let out = ""
+    let pending_spaces = 0u64
+    let i = 0u64
+    let n = input.len()
+    while (i < n) {
+        let b = input.byte(i)
+        if b == ' ' || b == '\t' {
+            pending_spaces += 1
+            i += 1
+            continue
+        }
+        // Check UTF-8 3-byte CJK punctuation: ，。！？、：；）】
+        let is_cjk_punct = if i + 3 <= n {
+            let s = input[i..i + 3]
+            s == "，" || s == "。" || s == "！" || s == "？" || s == "、" || s == "：" || s == "；" || s == "）" || s == "】"
+        } else {
+            false
+        }
+        if !is_cjk_punct && pending_spaces > 0 {
+            for _ in 0..pending_spaces { out.push(" ") }
+        }
+        pending_spaces = 0
+        let step = if (b & 0x80) == 0 { 1u64 }
+            else if (b & 0xE0) == 0xC0 { 2u64 }
+            else if (b & 0xF0) == 0xE0 { 3u64 }
+            else { 4u64 }
+        let end = if i + step <= n { i + step } else { n }
+        out.push(input[i..end])
+        i = end
+    }
+    out.trim().clone()
+}
+
+pub fn Transcript.text(tr: Transcript) -> str {
+    let raw = ""
+    for i in 0..tr.parts.len() {
+        raw.push(tr.parts[i].value)
+    }
+    clean_cjk_spacing(raw)
+}
+
+@derive(std.Json)
+pub struct TranscriptHistory {
+    pub originals: Vec<str> = []
+    pub entries: Vec<str> = []
+}
+
+pub fn TranscriptHistory.save(mut h: TranscriptHistory, text: str) {
+    h.save_pair(text, text)
+}
+
+pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str) {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return }
+    let source = if raw.is_empty() { trimmed.clone() } else { raw.clone() }
+    let originals: Vec<str> = [source.clone()]
+    let kept: Vec<str> = []
+    kept.push(trimmed.clone())
+    for i in 0..h.entries.len() {
+        if kept.len() >= HISTORY_MAX_ENTRIES { break }
+        let original = if i < h.originals.len() { h.originals[i].clone() } else { h.entries[i].clone() }
+        if h.entries[i] != trimmed || original != source {
+            originals.push(move original)
+            kept.push(h.entries[i].clone())
+        }
+    }
+    h.originals = move originals
+    h.entries = move kept
+}
+
+pub fn TranscriptHistory.clear(mut h: TranscriptHistory) {
+    h.entries.clear()
+    h.originals.clear()
+}
+
+pub fn history_title(text: str) -> str {
+    let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim().clone()
+    let chars = 0u64
+    let i = 0u64
+    let n = flat.len()
+    let cut = n
+    while (i < n) {
+        if chars == 32 {
+            cut = i
+            break
+        }
+        let b = flat.byte(i)
+        let step = if (b & 0x80) == 0 { 1u64 }
+            else if (b & 0xE0) == 0xC0 { 2u64 }
+            else if (b & 0xF0) == 0xE0 { 3u64 }
+            else { 4u64 }
+        i = if i + step <= n { i + step } else { n }
+        chars += 1
+    }
+    if cut < n {
+        "${flat[0..cut]}…"
+    } else {
+        flat
+    }
+}
+
+pub struct VocabReplacement {
+    pub wrong: str
+    pub right: str
+}
+
+pub fn split_vocab_arrow(entry: str) -> Option<(str, str)> {
+    let seps: Vec<str> = ["->", "=>", "→"]
+    for i in 0..seps.len() {
+        let sep = seps[i]
+        try {
+            let idx = entry.find(sep)?
+            let wrong = entry[0..idx].trim().clone()
+            let right = entry[idx + sep.len()..entry.len()].trim().clone()
+            if !wrong.is_empty() && !right.is_empty() {
+                return .Some((wrong, right))
+            }
+        } catch { NotFound {} => () }
+    }
+    .None
+}
+
+/// Parses "wrong->right", "wrong=>right", or "wrong→right" replacement rules up to 60 entries.
+pub fn parse_vocab_replacements(raw: str) -> Vec<VocabReplacement> {
+    let out: Vec<VocabReplacement> = []
+    let normalized = raw.replace("，", ",").replace("\n", ",")
+    let parts = normalized.split(",")
+    for i in 0..parts.len() {
+        let entry = parts[i].trim()
+        if entry.is_empty() || entry.len() > 160 { continue }
+        if split_vocab_arrow(entry) is .Some((wrong, right)) {
+            out.push(VocabReplacement { wrong, right })
+            if out.len() >= 60 { break }
+        }
+    }
+    move out
+}
+
+pub fn apply_vocab_replacements(text: str, rules: Vec<VocabReplacement>) -> str {
+    let out = text.clone()
+    for i in 0..rules.len() {
+        let r = rules[i]
+        if !r.wrong.is_empty() {
+            out = out.replace(r.wrong, r.right)
+        }
+    }
+    out
+}
+
+/// Splits comma/fullwidth-comma/newline separated vocabulary up to 60 unique entries.
+/// For "wrong->right" entries, adds the right-hand side as a hotword.
+pub fn parse_vocabulary(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let normalized = raw.replace("，", ",").replace("\n", ",")
+    let parts = normalized.split(",")
+    for i in 0..parts.len() {
+        let raw_entry = parts[i].trim()
+        if raw_entry.is_empty() || raw_entry.len() > 160 { continue }
+        let term = if split_vocab_arrow(raw_entry) is .Some((_, right)) {
+            right
+        } else {
+            raw_entry.clone()
+        }
+        if term.is_empty() || term.len() > 96 { continue }
+        let dup = false
+        for j in 0..out.len() {
+            if out[j] == term { dup = true; break }
+        }
+        if !dup {
+            out.push(term.clone())
+            if out.len() >= 60 { break }
+        }
+    }
+    move out
+}
+
+fn is_ascii_letter(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+fn is_ascii_ident(b: u8) -> bool {
+    is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '.' || b == '/' || b == '-'
+}
+
+fn to_ascii_lower(s: str) -> str {
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    let out = ""
+    let i = 0u64
+    let n = s.len()
+    while (i < n) {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            let idx = (b - 'A').to_u64()
+            out.push(lower[idx..idx + 1])
+            i += 1
+        } else {
+            let step = if (b & 0x80) == 0 { 1u64 }
+                else if (b & 0xE0) == 0xC0 { 2u64 }
+                else if (b & 0xF0) == 0xE0 { 3u64 }
+                else { 4u64 }
+            let end = if i + step <= n { i + step } else { n }
+            out.push(s[i..end])
+            i = end
+        }
+    }
+    out
+}
+
+fn dedupe_consecutive_chars(s: str) -> str {
+    let out = ""
+    let has_prev = false
+    let prev = 0u8
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !has_prev || b != prev {
+            out.push(s[i..i + 1])
+            prev = b
+            has_prev = true
+        }
+    }
+    out
+}
+
+// ==== 词典编辑和听写共用同一套英文拼写范围 ====
+pub fn is_spelling_word(term: str) -> bool {
+    if term.len() < 2 { return false }
+    for j in 0..term.len() {
+        if !is_ascii_letter(term.byte(j)) { return false }
+    }
+    true
+}
+
+/// Applies safe Latin casing/single-stutter restoration from user vocabulary.
+pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
+    let latin: Vec<str> = []
+    for i in 0..terms.len() {
+        let t = terms[i]
+        if is_spelling_word(t) { latin.push(t.clone()) }
+    }
+    if latin.is_empty() { return text.clone() }
+    let out = ""
+    let i = 0u64
+    let n = text.len()
+    while (i < n) {
+        let b = text.byte(i)
+        if !is_ascii_letter(b) {
+            let step = if (b & 0x80) == 0 { 1u64 }
+                else if (b & 0xE0) == 0xC0 { 2u64 }
+                else if (b & 0xF0) == 0xE0 { 3u64 }
+                else { 4u64 }
+            let end = if i + step <= n { i + step } else { n }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
+        let start = i
+        while (i < n && is_ascii_letter(text.byte(i))) { i += 1 }
+        let prev_ident = start > 0 && is_ascii_ident(text.byte(start - 1))
+        let next_ident = i < n && (is_ascii_ident(text.byte(i)) && text.byte(i) != '.')
+        let word = text[start..i]
+        if prev_ident || next_ident {
+            out.push(word)
+            continue
+        }
+        let low = to_ascii_lower(word)
+        let match_count = 0u64
+        let matched = ""
+        for k in 0..latin.len() {
+            if to_ascii_lower(latin[k]) == low {
+                match_count += 1
+                matched = latin[k].clone()
+            }
+        }
+        if match_count == 0 && low.len() >= 6 {
+            let squashed = dedupe_consecutive_chars(low)
+            if squashed.len() + 1 == low.len() {
+                for k in 0..latin.len() {
+                    if to_ascii_lower(latin[k]) == squashed {
+                        match_count += 1
+                        matched = latin[k].clone()
+                    }
+                }
+            }
+        }
+        if match_count == 1 {
+            out.push(matched)
+        } else {
+            out.push(word)
+        }
+    }
+    out
+}
+
+/// Zero-latency local filler word scrubber for Chinese & English dictation.
+/// Preserves meaning conservatively; returns trimmed input if scrubbing would empty it.
+pub fn scrub_fillers(input: str) -> str {
+    let orig = input.trim().clone()
+    if orig.is_empty() { return orig }
+    let s = orig.clone()
+    // Repeated leading fillers
+    let lead_zh: Vec<str> = [
+        "嗯，", "嗯,", "嗯 ", "呃，", "呃,", "呃 ", "啊，", "啊,", "那个，", "那个,", "就是说，", "就是说,", "然后那个，", "然后那个,"
+    ]
+    for _ in 0..4u64 {
+        let changed = false
+        for i in 0..lead_zh.len() {
+            let p = lead_zh[i]
+            if s.starts_with(p) {
+                s = s[p.len()..s.len()].trim().clone()
+                changed = true
+            }
+        }
+        let low = to_ascii_lower(s)
+        if low.starts_with("um, ") || low.starts_with("uh, ") {
+            s = s[4..s.len()].trim().clone()
+            changed = true
+        } else if low.starts_with("um ") || low.starts_with("uh ") {
+            s = s[3..s.len()].trim().clone()
+            changed = true
+        }
+        if !changed { break }
+    }
+    // Standalone mid-sentence fillers bounded by commas/spaces
+    s = s.replace("，嗯，", "，").replace("，呃，", "，").replace("，那个，", "，").replace("，就是说，", "，")
+    s = s.replace("。嗯，", "。").replace("。呃，", "。").replace("。那个，", "。")
+    s = s.replace(", um, ", ", ").replace(", uh, ", ", ").replace(", Um, ", ", ").replace(", Uh, ", ", ")
+    // Collapse duplicate punctuation
+    while (s.contains("，，")) { s = s.replace("，，", "，") }
+    // 连续句号可表达停顿，原样保留。
+    let final_s = s.trim().clone()
+    if final_s.is_empty() { orig } else { final_s }
+}
+
+/// Categorizes frontmost macOS bundle IDs into "code", "chat", or "writing".
+pub fn app_context_category(bundle_id: str) -> str {
+    let low = to_ascii_lower(bundle_id)
+    if low.contains("vscode") || low.contains("cursor") || low.contains("xcode") ||
+       low.contains("terminal") || low.contains("iterm") || low.contains("warp") ||
+       low.contains("ghostty") || low.contains("zed") || low.contains("jetbrains") ||
+       low.contains("intellij") || low.contains("pycharm") || low.contains("antigravity") ||
+       low.contains("alacritty") || low.contains("kitty") || low.contains("wezterm") {
+        return "code"
+    }
+    if low.contains("xinwechat") || low.contains("wechat") || low.contains("feishu") ||
+       low.contains("lark") || low.contains("slack") || low.contains("discord") ||
+       low.contains("telegram") || low.contains("mobilesms") || low.contains("whatsapp") ||
+       low.contains("dingtalk") || low.contains("qq") {
+        return "chat"
+    }
+    "writing"
+}
+
+/// For instant-messaging apps, removes a single trailing Chinese period on short one-sentence messages.
+pub fn apply_chat_polish(text: str) -> str {
+    let t = text.trim().clone()
+    if t.ends_with("。") && !t.contains("\n") && t.len() >= 6 && t.len() <= 120 {
+        let head = t[0..t.len() - 3]
+        if !head.contains("。") {
+            return head.trim().clone()
+        }
+    }
+    t
+}
+
+/// Case-insensitive substring filter returning matching history indices.
+pub fn filter_history(entries: Vec<str>, query: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let q = to_ascii_lower(query.trim())
+    for i in 0..entries.len() {
+        if q.is_empty() || to_ascii_lower(entries[i]).contains(q) {
+            out.push(i)
+        }
+    }
+    move out
+}
+
+test "hold timer and jitter reset" {
+    let h = Hold {}
+    h.down(100.0, 100.0, 1.0, 1.5)
+    assert(h.progress(1.05) is .None)
+    assert(h.progress(1.75) is .Some(_))
+    assert(!h.due(2.4))
+    assert(h.due(2.5))
+    h.moved(120.0, 100.0)
+    assert(!h.active)
+}
+
+test "hotkey hold and double tap lock" {
+    let g = HotkeyGesture {}
+    assert(g.key_down(1.0) == .Arm)
+    assert(!g.should_trigger_hold(1.18))
+    assert(g.should_trigger_hold(1.25))
+    g.key_up(1.15, false)
+    assert(g.key_down(1.50) == .DoubleTapLock)
+    g.reset()
+    assert(g.key_down(2.0) == .Arm)
+    g.cancel_chord()
+    assert(!g.should_trigger_hold(2.5))
+}
+
+test "combo hotkey short tap locks and hold finishes" {
+    let c = ComboHotkeyGesture {}
+    c.down(1.0)
+    assert(!c.up(1.2))
+    c.down(2.0)
+    assert(c.up(2.4))
+}
+
+test "transcript overlap merge and cjk punctuation" {
+    let tr = Transcript {}
+    tr.accept(0.0, 1.0, "你好 ", false)
+    tr.accept(0.0, 1.0, "你好 ，世界 ！", true)
+    tr.accept(0.0, 1.0, "旧预览", false)
+    assert(tr.text() == "你好，世界！")
+}
+
+test "history dedupes and caps at 50" {
+    let h = TranscriptHistory {}
+    for i in 0..55u64 {
+        h.save("条目 ${i}")
+    }
+    assert(h.entries.len() == 50)
+    assert(h.entries[0] == "条目 54")
+    h.save("条目 20")
+    assert(h.entries[0] == "条目 20")
+    assert(h.entries.len() == 50)
+    let hits = filter_history(h.entries, "条目 5")
+    assert(hits.len() >= 6)
+}
+
+test "filler scrubbing and app context formatting" {
+    assert(scrub_fillers("嗯，那个，今天我们开会，呃，讨论一下") == "今天我们开会，讨论一下")
+    assert(scrub_fillers("Um, let's ship this, uh, today.") == "let's ship this, today.")
+    assert(scrub_fillers("嗯") == "嗯")
+    assert(app_context_category("com.microsoft.VSCode") == "code")
+    assert(app_context_category("com.tencent.xinWeChat") == "chat")
+    assert(app_context_category("md.obsidian") == "writing")
+    assert(apply_chat_polish("马上到楼下。") == "马上到楼下")
+    assert(apply_chat_polish("第一句。第二句。") == "第一句。第二句。")
+}
+
+test "vocabulary parsing and latin spelling" {
+    let terms = parse_vocabulary("Voco，deepseek, Figma\nVoco, GitHub, 语音工具->Voco")
+    assert(terms.len() == 4)
+    assert(apply_local_spelling("using voco and fiigma", terms) == "using Voco and Figma")
+    let rules = parse_vocab_replacements("沃克->Voco, 迪普赛克=>DeepSeek，菲格玛→Figma")
+    assert(rules.len() == 3)
+    assert(apply_vocab_replacements("我正在用沃克和迪普赛克做菲格玛设计", rules) == "我正在用Voco和DeepSeek做Figma设计")
+}

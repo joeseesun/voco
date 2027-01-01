@@ -1,0 +1,389 @@
+// [INPUT]: 读取目标架构、原生 C 接口和事件队列。
+// [OUTPUT]: 区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [POS]: 连接设置、标注、收纳与原生窗口。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.bridge
+
+pub const EV_NONE: i32 = 0
+pub const EV_SHOW_WINDOW: i32 = 1
+pub const EV_OPEN_SETTINGS: i32 = 2
+pub const EV_QUIT: i32 = 3
+pub const EV_TRANSCRIPT: i32 = 4
+pub const EV_AI_REQUEST: i32 = 5
+pub const EV_CLOUD_ASR_REQ: i32 = 6
+pub const EV_SPEAK_LAST: i32 = 7
+pub const EV_TOGGLE_ENABLED: i32 = 8
+pub const EV_TOGGLE_PASTE: i32 = 9
+pub const EV_SET_LANG: i32 = 11
+pub const EV_TTS_DONE: i32 = 12
+pub const EV_PERMS_CHANGED: i32 = 13
+pub const EV_CLEAR_HISTORY: i32 = 14
+pub const EV_SET_HOTKEY: i32 = 15
+pub const EV_RETRY_LAST: i32 = 16
+pub const EV_DL_PROGRESS: i32 = 17
+pub const EV_DL_DONE: i32 = 18
+
+pub const EV_SHELF_ADD: i32 = 19
+pub const EV_SHELF_REMOVE: i32 = 20
+pub const EV_SHELF_CLEAR: i32 = 21
+pub const EV_SHELF_TOGGLE: i32 = 22
+pub const EV_SHELF_AUTO_HIDE: i32 = 24
+
+pub const EV_PREPARE: i32 = 25
+pub const EV_LEARN: i32 = 26
+pub const EV_RENDER: i32 = 28
+pub const EV_READ_KEY: i32 = 27
+pub const EV_CLI_PROBE: i32 = 29
+pub const EV_CLI_FAILED: i32 = 30
+pub const EV_CLI_REVIEW: i32 = 31
+
+pub extern service VocoMac {
+    fn shelf_open() = "voco_shelf_open"
+    fn shelf_sync(path: std.ffi.CStr, json: std.ffi.CStr, change: i32) = "voco_shelf_sync"
+    fn ping() -> i32 = "voco_mac_ping"
+    fn apple_silicon() -> i32 = "voco_apple_silicon"
+    fn init_runtime(ui_host: u64) = "voco_init_runtime"
+    fn shutdown_runtime() = "voco_shutdown_runtime"
+    fn request_quit() = "voco_request_quit"
+    fn should_quit() -> i32 = "voco_should_quit"
+    fn show_main_window() = "voco_show_main_window"
+    fn hide_main_window() = "voco_hide_main_window"
+    fn set_window_theme(is_dark: i32) = "voco_set_window_theme"
+    fn install_close_to_hide() = "voco_install_close_to_hide"
+    fn sync_config(
+        enabled: i32,
+        lang_code: std.ffi.CStr,
+        output_mode: i32,
+        collect: i32,
+        shelf_auto_hide: i32,
+        hotkey_mode: i32,
+        hotkey_single_tap: i32,
+        annotation_hotkey: i32,
+        hold_ms: i32,
+        quick_button: i32,
+        haptics_enabled: i32,
+        sound_enabled: i32,
+        mute_during_record: i32,
+        asr_backend_mode: i32,
+        organize: i32,
+        learn: i32,
+        learned_json: std.ffi.CStr,
+        proxy_url: std.ffi.CStr,
+    ) = "voco_sync_config"
+    fn writing_sync(json: std.ffi.CStr) = "voco_writing_sync"
+    fn pick_application(@ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_pick_application"
+    fn save_dictionary(path: std.ffi.CStr, json: std.ffi.CStr) -> i32 = "voco_save_dictionary"
+    fn configure_recovery(directory: std.ffi.CStr, enabled: i32) = "voco_configure_recovery"
+    fn open_recovery_folder() -> i32 = "voco_open_recovery_folder"
+    fn recovery_count() -> i32 = "voco_recovery_count"
+    fn recovery_error() -> i32 = "voco_recovery_error"
+    fn retry_failed(index: i32) = "voco_retry_failed"
+    fn clear_audio() = "voco_clear_audio"
+    fn accept_draft(session_id: i32, text: std.ffi.CStr, proofread: i32) -> i32 = "voco_accept_draft"
+    fn sync_history_json(lines: std.ffi.CStr) = "voco_sync_history_json"
+
+    fn poll_event(@ptr out_a: [u8], cap_a: i32, @ptr out_b: [u8], cap_b: i32, mut out_int: i32) -> i32 = "voco_poll_event"
+    fn complete_ai(text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_ai"
+    fn complete_ai_for_session(session_id: i32, text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_ai_for_session"
+    fn ai_http_async(
+        session_id: i32,
+        url: std.ffi.CStr,
+        headers_nl: std.ffi.CStr,
+        body: std.ffi.CStr,
+        proto: std.ffi.CStr,
+        fallback_text: std.ffi.CStr,
+        timeout_sec: i32,
+    ) = "voco_ai_http_async"
+    fn ai_cli_async(
+        session_id: i32,
+        exe_path: std.ffi.CStr,
+        args_json: std.ffi.CStr,
+        fallback_text: std.ffi.CStr,
+        timeout_sec: i32,
+        probe: i32,
+    ) = "voco_ai_cli_async"
+    fn complete_cloud_asr(session_id: i32, text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_cloud_asr"
+    fn get_last_wav(@ptr out_buf: [u8], cap: i32, mut out_len: i32) = "voco_get_last_wav"
+    fn has_last_wav() -> i32 = "voco_has_last_wav"
+    fn retry_last_audio() = "voco_retry_last_audio"
+    fn frontmost_bundle_id(@ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_frontmost_bundle_id"
+    fn hud_toast(msg: std.ffi.CStr) = "voco_hud_toast"
+
+    fn has_mic_permission() -> i32 = "voco_has_mic_permission"
+    fn has_ax_permission() -> i32 = "voco_has_ax_permission"
+    fn sensevoice_ready() -> i32 = "voco_sensevoice_ready"
+    fn request_mic_permission() = "voco_request_mic_permission"
+    fn request_ax_permission() = "voco_request_ax_permission"
+
+    fn keychain_set(account: std.ffi.CStr, secret: std.ffi.CStr) -> i32 = "voco_keychain_set"
+    fn keychain_get(account: std.ffi.CStr, @ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_keychain_get"
+    fn keychain_del(account: std.ffi.CStr) -> i32 = "voco_keychain_del"
+    fn keychain_has(account: std.ffi.CStr) -> i32 = "voco_keychain_has"
+
+    fn http_request(
+        method: std.ffi.CStr,
+        url: std.ffi.CStr,
+        headers_nl: std.ffi.CStr,
+        @ptr body: [u8],
+        body_len: i32,
+        @ptr resp_buf: [u8],
+        resp_cap: i32,
+        mut out_status: i32,
+        timeout_sec: i32,
+    ) -> i32 = "voco_http_request"
+
+    fn cloud_asr_async(
+        session_id: i32,
+        url: std.ffi.CStr,
+        protocol: std.ffi.CStr,
+        api_key: std.ffi.CStr,
+        model: std.ffi.CStr,
+    ) = "voco_cloud_asr_async"
+
+    fn tts_hotkey(key: std.ffi.CStr) = "voco_tts_hotkey"
+    fn record_read_key(enabled: i32) -> i32 = "voco_record_read_key"
+    fn tts_start(ticket: i32, fallback: std.ffi.CStr, options: std.ffi.CStr, secret: std.ffi.CStr, preview: i32) = "voco_tts_start"
+    fn tts_stop() = "voco_tts_stop"
+    fn tts_is_speaking() -> i32 = "voco_tts_is_speaking"
+
+    fn clipboard_set(text: std.ffi.CStr) = "voco_clipboard_set"
+    fn clipboard_get(@ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_clipboard_get"
+    fn list_dir_files(dir_path: std.ffi.CStr, @ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_list_dir_files"
+    fn open_url(url: std.ffi.CStr) = "voco_open_url"
+    fn reveal_app() = "voco_reveal_app"
+    fn pick_executable(@ptr out_path: [u8], out_cap: i32) -> i32 = "voco_pick_executable"
+    fn set_launch_at_login(enabled: i32) = "voco_set_launch_at_login"
+    fn set_app_icon(png_path: std.ffi.CStr) -> i32 = "voco_set_app_icon"
+    fn resource_dir(@ptr out_path: [u8], out_cap: i32) -> i32 = "voco_resource_dir"
+    fn load_png_rgba(png_path: std.ffi.CStr, @ptr out_rgba: [u8], max_bytes: i32, mut out_w: i32, mut out_h: i32) -> i32 = "voco_load_png_rgba"
+    fn get_status_code() -> i32 = "voco_get_status_code"
+    fn local_asr_transcribe_async(
+        session_id: i32,
+        engine: std.ffi.CStr,
+        model_path: std.ffi.CStr,
+        runtime_dir: std.ffi.CStr,
+        lang: std.ffi.CStr,
+        hotwords: std.ffi.CStr,
+        fallback_text: std.ffi.CStr,
+    ) = "voco_local_asr_transcribe_async"
+    fn asr_download_start(model_id: std.ffi.CStr) -> i32 = "voco_asr_download_start"
+    fn asr_download_cancel(model_id: std.ffi.CStr) = "voco_asr_download_cancel"
+    fn file_magic_ok(path: std.ffi.CStr, engine: std.ffi.CStr) -> i32 = "voco_file_magic_ok"
+}
+
+pub fn with_cstr(s: str, f: |std.ffi.CStr| -> ()) {
+    let clean = s.replace("\0", "")
+    provide { std.mem.Arena } {
+        let cs = std.ffi.CStr.from_str(clean) catch { _ => c"" }
+        f(cs)
+    }
+}
+
+pub fn buf_to_str(buf: [u8], len: i32) -> str {
+    if len <= 0 { return "" }
+    let n = len.to_u64()
+    let max_n = buf.len()
+    let take = if n < max_n { n } else { max_n }
+    let copy: Vec<u8> = Vec.with_capacity<u8>(take)
+    for i in 0..take {
+        copy.push(buf[i])
+    }
+    copy.view_of().to_str() catch { _ => "" }
+}
+
+pub fn kc_set(account: str, secret: str) -> bool needs { VocoMac } {
+    let ok = false
+    with_cstr(account) { acc =>
+        with_cstr(secret) { sec =>
+            ok = VocoMac.keychain_set(acc, sec) == 1
+        }
+    }
+    ok
+}
+
+pub fn kc_get(account: str) -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let len = 0i32
+    with_cstr(account) { acc =>
+        len = VocoMac.keychain_get(acc, buf.view_of(), 4096)
+    }
+    buf_to_str(buf.view_of(), len)
+}
+
+pub fn kc_del(account: str) -> bool needs { VocoMac } {
+    let ok = false
+    with_cstr(account) { acc =>
+        ok = VocoMac.keychain_del(acc) == 1
+    }
+    ok
+}
+
+pub fn kc_has(account: str) -> bool needs { VocoMac } {
+    let has = false
+    with_cstr(account) { acc =>
+        has = VocoMac.keychain_has(acc) == 1
+    }
+    has
+}
+
+pub fn resource_dir() -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(1024, 0)
+    let len = VocoMac.resource_dir(buf.view_of(), 1024)
+    buf_to_str(buf.view_of(), len)
+}
+
+pub fn http_post_json(url: str, headers_nl: str, body: str, timeout_sec: i32) -> (i32, str) needs { VocoMac } {
+    let req_bytes = std.bytes.of_str(body)
+    let resp: Vec<u8> = Vec.filled(524_288, 0)
+    let status = 0i32
+    let n = 0i32
+    with_cstr("POST") { m =>
+        with_cstr(url) { u =>
+            with_cstr(headers_nl) { h =>
+                n = VocoMac.http_request(m, u, h, req_bytes.view_of(), req_bytes.len().to_i32(), resp.view_of(), 524_288, mut status, timeout_sec)
+            }
+        }
+    }
+    (status, buf_to_str(resp.view_of(), n))
+}
+
+pub fn http_post_json_bytes(url: str, headers_nl: str, body: str, timeout_sec: i32) -> (i32, Vec<u8>) needs { VocoMac } {
+    let req_bytes = std.bytes.of_str(body)
+    let max_cap = 2_097_152u64
+    let resp: Vec<u8> = Vec.filled(max_cap, 0)
+    let status = 0i32
+    let n = 0i32
+    with_cstr("POST") { m =>
+        with_cstr(url) { u =>
+            with_cstr(headers_nl) { h =>
+                n = VocoMac.http_request(m, u, h, req_bytes.view_of(), req_bytes.len().to_i32(), resp.view_of(), max_cap.to_i32(), mut status, timeout_sec)
+            }
+        }
+    }
+    let out: Vec<u8> = []
+    if n > 0 {
+        let take = n.to_u64()
+        let clamped = if take < max_cap { take } else { max_cap }
+        out = Vec.with_capacity<u8>(clamped)
+        for i in 0..clamped { out.push(resp[i]) }
+    }
+    (status, move out)
+}
+
+pub fn cloud_asr_async(session_id: i32, url: str, preset: voco.presets.AsrPreset, key: str, model: str) needs { VocoMac } {
+    with_cstr(url) { u =>
+        with_cstr(preset.protocol) { proto =>
+            with_cstr(key) { k =>
+                with_cstr(model) { m => VocoMac.cloud_asr_async(session_id, u, proto, k, m) }
+            }
+        }
+    }
+}
+
+pub fn http_get(url: str, headers_nl: str, timeout_sec: i32) -> (i32, str) needs { VocoMac } {
+    let empty: Vec<u8> = []
+    let resp: Vec<u8> = Vec.filled(524_288, 0)
+    let status = 0i32
+    let n = 0i32
+    with_cstr("GET") { m =>
+        with_cstr(url) { u =>
+            with_cstr(headers_nl) { h =>
+                n = VocoMac.http_request(m, u, h, empty.view_of(), 0, resp.view_of(), 524_288, mut status, timeout_sec)
+            }
+        }
+    }
+    (status, buf_to_str(resp.view_of(), n))
+}
+
+pub fn clipboard_get() -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let n = VocoMac.clipboard_get(buf.view_of(), 4096)
+    buf_to_str(buf.view_of(), n)
+}
+
+pub fn list_dir_files(dir_path: str) -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(32_768, 0)
+    let n = 0i32
+    with_cstr(dir_path) { cs =>
+        n = VocoMac.list_dir_files(cs, buf.view_of(), 32_768)
+    }
+    buf_to_str(buf.view_of(), n)
+}
+
+pub fn pick_executable() -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(2048, 0)
+    let n = VocoMac.pick_executable(buf.view_of(), 2048)
+    buf_to_str(buf.view_of(), n)
+}
+
+pub fn local_asr_transcribe_async(session_id: i32, engine: str, model_path: str, runtime_dir: str, lang: str, hotwords: str, fallback_text: str) needs { VocoMac } {
+    with_cstr(engine) { ec =>
+        with_cstr(model_path) { mc =>
+            with_cstr(runtime_dir) { rc =>
+                with_cstr(lang) { lc =>
+                    with_cstr(hotwords) { hc =>
+                        with_cstr(fallback_text) { fc =>
+                            VocoMac.local_asr_transcribe_async(session_id, ec, mc, rc, lc, hc, fc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn asr_download_start(model_id: str) -> bool needs { VocoMac } {
+    let ok = false
+    with_cstr(model_id) { cs =>
+        ok = VocoMac.asr_download_start(cs) != 0
+    }
+    ok
+}
+
+pub fn asr_download_cancel(model_id: str) needs { VocoMac } {
+    with_cstr(model_id) { cs =>
+        VocoMac.asr_download_cancel(cs)
+    }
+}
+
+pub fn file_magic_ok(path: str, engine: str) -> bool needs { VocoMac } {
+    let ok = false
+    with_cstr(path) { pc =>
+        with_cstr(engine) { ec =>
+            ok = VocoMac.file_magic_ok(pc, ec) != 0
+        }
+    }
+    ok
+}
+
+pub fn complete_ai_for_session(session_id: i32, text: str, fallback_err: str) needs { VocoMac } {
+    with_cstr(text) { tc =>
+        with_cstr(fallback_err) { ec =>
+            VocoMac.complete_ai_for_session(session_id, tc, ec)
+        }
+    }
+}
+
+pub fn ai_http_async(session_id: i32, url: str, headers_nl: str, body: str, proto: str, fallback_text: str, timeout_sec: i32) needs { VocoMac } {
+    with_cstr(url) { uc =>
+        with_cstr(headers_nl) { hc =>
+            with_cstr(body) { bc =>
+                with_cstr(proto) { pc =>
+                    with_cstr(fallback_text) { fc =>
+                        VocoMac.ai_http_async(session_id, uc, hc, bc, pc, fc, timeout_sec)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn ai_cli_async(session_id: i32, exe_path: str, args_json: str, fallback_text: str, timeout_sec: i32, probe: bool = false) needs { VocoMac } {
+    with_cstr(exe_path) { ec =>
+        with_cstr(args_json) { ac =>
+            with_cstr(fallback_text) { fc =>
+                VocoMac.ai_cli_async(session_id, ec, ac, fc, timeout_sec, if probe { 1 } else { 0 })
+            }
+        }
+    }
+}

@@ -1,0 +1,720 @@
+// [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
+// [OUTPUT]: 检查两平台的清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [POS]: 不启动系统事件监听，不写用户配置。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+test "平台按键与配置键往返，禁止把 Option 当成 Alt" {
+    let keys: Vec<voco.Trigger> = [.Fn, .LeftControl, .LeftOption, .LeftCommand, .RightCommand, .RightOption, .RightControl, .OptionSpace, .ControlSpace, .Off]
+    for key in keys {
+        assert(voco.current_trigger(key.id(), .Mac) == key)
+        let win = voco.current_trigger(key.id(), .Windows)
+        if key is .LeftControl | .RightControl | .Off {
+            assert(win == key)
+        } else {
+            assert(win is .Off)
+        }
+    }
+    assert(voco.current_trigger("unknown", .Mac) is .Off)
+}
+
+test "Windows 不要求 macOS 辅助功能，暂停优先于就绪" {
+    let s = voco.AppState { has_mic: true, has_ax: false }
+    assert(!access_ready(s))
+    s.platform = .Windows
+    assert(access_ready(s))
+    s.cfg.hotkey_trigger = "right_control"
+    s.phase = .Ready
+    assert(service_status(s) == "待粘贴")
+    s.phase = .Listening
+    s.locked = true
+    assert(service_status(s) == "持续输入中")
+    s.cfg.enabled = false
+    assert(service_status(s) == "已暂停")
+}
+
+test "最窄窗口的左右键帽分别命中，平台保留键不改变绑定" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let row = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard").child("layout").child("keys")
+    for i in 0..5u64 {
+        s.platform = if i < 2 { .Mac } else { .Windows }
+        let id = match i { 0 => "lo", 1 => "ro", 2 => "lc", 3 => "rc", _ => "win" }
+        let expected = match i { 0 => "left_option", 1 => "right_option", 2 => "left_control", _ => "right_control" }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(row.child(id)) is .Some(r) {
+            assert(r.x >= 172.0 && r.x + r.w <= 704.0)
+            assert(r.w >= 42.0 && r.h >= 42.0)
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+                if msg is .SetHotkey(key) { state.cfg.hotkey_trigger = key.id() }
+                move cmds
+            })
+            assert(s.cfg.hotkey_trigger == expected)
+        } else { assert(false) }
+    }
+}
+
+test "Esc 只收起当前选择器，不改变键盘绑定" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
+    let s = voco.AppState { has_mic: true, has_ax: true, input_panel: .Keyboard }
+    let _ = scene.step_with(s, mut shell, text, draw)
+    let tape = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+        if msg is .OpenInputPanel(panel) { state.input_panel = panel }
+        move cmds
+    })
+    assert(s.input_panel is .Closed)
+    assert(s.cfg.hotkey_trigger == "right_option")
+}
+
+test "Tab 和 Enter 能从输入方式进入通用设置" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let _ = scene.step_with(s, mut shell, text, draw)
+    let tape = ui.Tape { steps: [ui.Input.Key { key: .Tab }, ui.Input.Key { key: .Tab }, ui.Input.Key { key: .Enter }] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+        if msg is .SelectTab(tab) { state.tab = tab }
+        move cmds
+    })
+    assert(s.tab is .Basic)
+}
+
+test "两平台最窄窗口都能打开文件夹，点击按钮不改变保存开关" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let s = voco.AppState { tab: .Basic, platform: platform, has_mic: true, has_ax: true }
+        let row = ui.key("root").child("pane").child(tab_name(.Basic)).child("body_inner").child("basic").child("smart_sec").child("smart_card").child("recovery")
+        let folder = row.child("folder")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(folder) is .None)
+        s.cfg.keep_recent = true
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(folder) is .Some(r) {
+            if scene.rect_of(row.child("switch")) is .Some(sw) {
+                assert(r.x + r.w < sw.x && sw.x + sw.w <= 704.0)
+            } else { assert(false) }
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+                if msg is .OpenRecoveryFolder { state.last_text = "打开" }
+                if msg is .ToggleKeepRecent { state.cfg.keep_recent = false }
+                move cmds
+            })
+            assert(s.last_text == "打开" && s.cfg.keep_recent)
+        } else { assert(false) }
+    }
+}
+
+test "清空需要确认，Esc 保留记录" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
+    let s = voco.AppState { tab: .History, last_text: "保留这一条" }
+    s.history.save(s.last_text)
+    let _ = scene.step_with(s, mut shell, text, draw)
+    let bar = ui.key("root").child("pane").child(tab_name(.History)).child("body_inner").child("history_bar")
+    assert(scene.rect_of(bar.child("clear")) is .None)
+    s.confirming_clear = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(bar.child("clear")) is .Some(_))
+    let tape = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+        if msg is .AskClearHistory(ask) { state.confirming_clear = ask }
+        if msg is .ClearHistory { state.history.clear() }
+        move cmds
+    })
+    assert(!s.confirming_clear)
+    assert(s.history.entries.len() == 1)
+}
+
+test "mode cards, toggle rows, and list rows are clickable across their full bounds" {
+    // 1. Voice ASR mode card (am_cld) — top-left corner and center both trigger SetAsrModeCloud(true)
+    let scene = ui.Scene.new<voco.Msg>(760.0, 960.0)
+    let st = voco.AppState { tab: .Voice }
+    st.cfg.asr_mode = "local"
+    st.local_asr_models = [
+        voco.local_asr.LocalAsrModel { id: "m0", name: "SenseVoice", engine: "sensevoice-onnx", path: "", runner_path: "builtin", size_mb: 230, source: "内置", note: "中英日韩粤", installed: true, downloadable: false, ready: true },
+        voco.local_asr.LocalAsrModel { id: "m1", name: "Paraformer", engine: "paraformer", path: "/tmp/p.gguf", runner_path: "/tmp/c", size_mb: 122, source: "Sip", note: "中文低延迟", installed: true, downloadable: true, ready: true },
+        voco.local_asr.LocalAsrModel { id: "m2", name: "TinyASR 英文极速", engine: "tinyasr", path: "", runner_path: "builtin", size_mb: 32, source: "可下载", note: "英文听写", installed: false, downloadable: true, ready: false },
+    ]
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(st, mut shell, text, draw)
+    let am_cld_id = ui.Id.root().child("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("asr_modes").child("am_cld")
+    let r = scene.rect_of(am_cld_id)
+    assert(r is .Some(_))
+    if r is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + 6.0, y: rect.y + 6.0 },
+            ui.Input.Down { x: rect.x + 6.0, y: rect.y + 6.0 },
+            ui.Input.Up { x: rect.x + 6.0, y: rect.y + 6.0 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SetAsrModeCloud(true) { s.browsing_cloud = true }
+            move cmds
+        })
+        assert(st.browsing_cloud && st.cfg.asr_mode == "local")
+        st.browsing_cloud = false
+
+        // Reset and test center click too
+        st.cfg.asr_mode = "local"
+        let _ = scene.step_with(st, mut shell, text, draw)
+        let tape2 = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape2.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SetAsrModeCloud(true) { s.browsing_cloud = true }
+            move cmds
+        })
+        assert(st.browsing_cloud && st.cfg.asr_mode == "local")
+        st.browsing_cloud = false
+    }
+
+    // 2. Local ASR model row (lm_1) — clicking left side selects model 1; Download button triggers DownloadLocalAsr(2)
+    st.cfg.asr_mode = "local"
+    st.cfg.local_asr_id = "m0"
+    scene.invalidate()
+    let _ = scene.step_with(st, mut shell, text, draw)
+    let lm1_id = ui.Id.root().child("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("loc_sec").child("loc_card").child("lm_row_1").child("lm_1")
+    if scene.rect_of(lm1_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SelectLocalAsr(1) { s.cfg.local_asr_id = "m1" }
+            move cmds
+        })
+        assert(st.cfg.local_asr_id == "m1")
+    } else {
+        assert(false)
+    }
+    let dl2_id = ui.Id.root().child("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("loc_sec").child("loc_card").child("lm_row_2").child("lm_dl_2")
+    if scene.rect_of(dl2_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .DownloadLocalAsr(2) { s.downloading_asr_id = "m2" }
+            move cmds
+        })
+        assert(st.downloading_asr_id == "m2")
+    } else {
+        assert(false)
+    }
+
+    // 3. Models mode card (mc_cli) — top-left & center switch to Agents
+    st.tab = .Models
+    st.model_tab = .Api
+    scene.invalidate()
+    let _ = scene.step_with(st, mut shell, text, draw)
+    let mc_cli_id = ui.Id.root().child("root").child("pane").child(tab_name(.Models)).child("body_inner").child("models").child("m_modes").child("mc_cli")
+    if scene.rect_of(mc_cli_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + 8.0, y: rect.y + 8.0 },
+            ui.Input.Down { x: rect.x + 8.0, y: rect.y + 8.0 },
+            ui.Input.Up { x: rect.x + 8.0, y: rect.y + 8.0 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SelectModelSub(.Agents) { s.model_tab = .Agents }
+            move cmds
+        })
+        assert(st.model_tab is .Agents)
+    } else {
+        assert(false)
+    }
+
+    // 4. Agent row hit body selects agent while 模型 button toggles editor
+    st.agents = [voco.agents.DetectedAgent {
+        id: "cli-claude"
+        name: "Claude Code"
+        exe: "claude"
+        path: "/usr/local/bin/claude"
+        version: "2.1.0"
+        custom_path: false
+        status: "ok"
+        login_cmd: "claude"
+        install_cmd: ""
+    }]
+    st.cfg.default_provider = "deepseek"
+    st.expanded_agent_idx = 999
+    scene.invalidate()
+    let _ = scene.step_with(st, mut shell, text, draw)
+    let ag_hit_id = ui.Id.root().child("root").child("pane").child(tab_name(.Models)).child("body_inner").child("models").child("ag_sec").child("ag_card").child("ag_wrap_0").child("ag_row_0").child("ag_hit_0")
+    let ag_mdl_id = ui.Id.root().child("root").child("pane").child(tab_name(.Models)).child("body_inner").child("models").child("ag_sec").child("ag_card").child("ag_wrap_0").child("ag_row_0").child("ag_mdl_0")
+    if scene.rect_of(ag_hit_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SetAgentDefault(0) { s.cfg.default_provider = "cli-claude" }
+            move cmds
+        })
+        assert(st.cfg.default_provider == "cli-claude")
+    } else {
+        assert(false)
+    }
+    if scene.rect_of(ag_mdl_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .ToggleAgentEditor(0) { s.expanded_agent_idx = 0 }
+            move cmds
+        })
+        assert(st.expanded_agent_idx == 0)
+    } else {
+        assert(false)
+    }
+
+    // 5. Mac 折叠低频键。Windows 不映射 Option。
+    st.tab = .Dictate
+    let input = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        st.platform = platform
+        scene.invalidate()
+        let _ = scene.step_with(st, mut shell, text, draw)
+        let keys = input.child("keyboard")
+        assert((scene.rect_of(keys.child("translation")) is .Some(_)) == (platform is .Mac))
+        assert((scene.rect_of(keys.child("annotation")) is .Some(_)) == (platform is .Windows))
+        assert(scene.rect_of(input.child("mouse").child("fl_row")) is .None)
+        assert(scene.rect_of(input.child("mouse").child("hold")) is .Some(_))
+    }
+    st.platform = .Mac
+
+    // 6. Toolbar icon tab (tab_models) & icon button (hdr_theme)
+    st.tab = .Dictate
+    st.cfg.theme = "light"
+    scene.invalidate()
+    let _ = scene.step_with(st, mut shell, text, draw)
+    let tm_id = ui.Id.root().child("root").child("sidebar").child("tab_models")
+    if scene.rect_of(tm_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .SelectTab(.Models) { s.tab = .Models }
+            move cmds
+        })
+        assert(st.tab is .Models)
+    } else {
+        assert(false)
+    }
+    let th_id = ui.Id.root().child("root").child("pane").child("topbar").child("hdr_theme")
+    if scene.rect_of(th_id) is .Some(rect) {
+        let tape = ui.Tape { steps: [
+            ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Down { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+            ui.Input.Up { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
+        ] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .ToggleTheme { s.cfg.theme = "dark" }
+            move cmds
+        })
+        assert(st.cfg.theme == "dark")
+    } else {
+        assert(false)
+    }
+}
+
+test "旧标注模式迁回听写。收纳篮显隐和粘贴方式独立保存" {
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let trigger = s.cfg.hotkey_trigger.clone()
+    assert(voco.output_mode(s.cfg) is .Auto)
+    s.cfg.paste_mode = "annotation"
+    let migrated = voco.config.decode_json(voco.config.encode_json(s.cfg))
+    assert(migrated.paste_mode == "auto" && !migrated.shelf_auto_hide)
+    assert(migrated.annotation_hotkey == s.cfg.annotation_hotkey)
+    s.cfg = move migrated
+    s.cfg.shelf_auto_hide = true
+    assert(voco.config.decode_json(voco.config.encode_json(s.cfg)).shelf_auto_hide)
+    assert(voco.output_mode(s.cfg) is .Auto)
+    s.phase = .Ready
+    assert(service_status(s) == "待粘贴")
+    voco.select_output(mut s.cfg, .Click)
+    voco.select_output(mut s.cfg, .Collect)
+    assert(voco.output_mode(s.cfg) is .Collect)
+    s.cfg.collect_to_shelf = false
+    assert(voco.output_mode(s.cfg) is .Click && s.cfg.shelf_auto_hide)
+    assert(s.cfg.paste_mode == "click" && s.cfg.hotkey_trigger == trigger)
+}
+
+test "两种桌面布局的听写去向均可选择收纳，标注键独立" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let output = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("output")
+    let path = output.child("paste").child("choice")
+    for i in 0..2u64 {
+        s.platform = if i == 0 { .Mac } else { .Windows }
+        voco.select_output(mut s.cfg, .Auto)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(output.child("destination")) is .Some(hint) {
+            assert(hint.y + hint.h <= 660.0)
+        } else { assert(false) }
+        assert(scene.rect_of(path.child("annotation")) is .None)
+        if scene.rect_of(path.child("collect")) is .Some(r) {
+            assert(r.w >= 75.0 && r.x + r.w <= 716.0 && r.y + r.h <= 660.0)
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+                if msg is .SetOutput(mode) { voco.select_output(mut state.cfg, mode) }
+                move cmds
+            })
+            assert(voco.output_mode(s.cfg) is .Collect)
+        } else { assert(false) }
+    }
+}
+
+test "识别服务在最小窗口按需要显示单个凭据输入框" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .Voice, browsing_cloud: true }
+    let form = ui.key("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("casr_form")
+    let field = form.child("asr_krow").child("asr_key")
+    let action = form.child("asr_act").child("save_asr_c")
+    let services = voco.presets.asr_presets()
+    for i in 1..services.len() {
+        s.selected_asr_idx = i
+        s.platform = if i % 2 == 0 { .Mac } else { .Windows }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(form.child("asr_ws_c")) is .None)
+        assert(scene.rect_of(form.child("asr_mdl_c")) is .None)
+        assert((scene.rect_of(field) is .Some(_)) == services[i].needs_key)
+        assert((scene.rect_of(form.child("caf_top").child("get_asr_k")) is .Some(_)) == services[i].needs_key)
+        assert(voco.presets.asr_key_url(services[i].id).starts_with("https://") == services[i].needs_key)
+        assert(voco.services.asr_endpoint(services[i].base_url, services[i].protocol) is .Ok(_))
+        if scene.rect_of(action) is .Some(r) {
+            assert(r.y + r.h <= 520.0 && r.x + r.w <= 704.0)
+        } else { assert(false) }
+    }
+    s.selected_asr_idx = 2
+    s.asr_shared_key = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(field) is .None)
+    assert(scene.rect_of(form.child("caf_top").child("clr_asr_k")) is .None)
+    assert(scene.rect_of(action) is .Some(_))
+    s.asr_has_key = true
+    s.cfg.asr_mode = "cloud"
+    s.cfg.asr_provider = "deepseek"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(field) is .None && scene.rect_of(action) is .None)
+    assert(scene.rect_of(form.child("caf_top").child("clr_asr_k")) is .Some(_))
+    s.asr_editing = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(field) is .Some(_) && scene.rect_of(action) is .Some(_))
+}
+
+test "语音标注默认左 Option，避开听写键并保留改键" {
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    assert(voco.annotation_trigger(s.cfg, .Mac) is .LeftOption)
+    assert(voco.annotation_trigger(s.cfg, .Windows) is .Off)
+    s.cfg.hotkey_trigger = "left_option"
+    assert(voco.annotation_trigger(s.cfg, .Mac) is .Off)
+    s.cfg.hotkey_trigger = "off"
+    s.cfg.quick_button = "off"
+    s.cfg.hold_preset_ms = 0
+    assert(!voco.no_input_trigger(s))
+    s.cfg.annotation_hotkey = "off"
+    assert(voco.no_input_trigger(s))
+    s.cfg.annotation_hotkey = "left_control"
+    let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))
+    assert(voco.annotation_trigger(cfg, .Windows) is .LeftControl)
+    assert(voco.annotation_trigger(cfg, .Mac) is .LeftControl)
+    s.phase = .Listening
+    s.annotating = true
+    s.locked = true
+    assert(service_status(s) == "语音标注中")
+}
+
+test "语音标注选择器可在最窄窗口改键，不改听写和输出" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { has_mic: true, has_ax: true, input_panel: .Annotation }
+    let row = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard").child("annotation_keys")
+    for i in 0..2u64 {
+        s.platform = if i == 0 { .Mac } else { .Windows }
+        s.cfg.annotation_hotkey = "left_option"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let clear = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard").child("clear_annotations")
+        assert((scene.rect_of(clear) is .Some(_)) == (s.platform is .Mac))
+        assert(scene.rect_of(row.child("right_option")) is .None)
+        if i == 1 { assert(scene.rect_of(row.child("left_option")) is .None) }
+        if scene.rect_of(row.child("off")) is .Some(off) {
+            assert(off.x + off.w <= 704.0)
+        } else { assert(false) }
+        if scene.rect_of(row.child("right_control")) is .Some(r) {
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+                if msg is .SetAnnotationHotkey(key) { state.cfg.annotation_hotkey = key.id() }
+                move cmds
+            })
+            assert(s.cfg.annotation_hotkey == "right_control")
+            assert(s.cfg.hotkey_trigger == "right_option" && voco.output_mode(s.cfg) is .Auto)
+        } else { assert(false) }
+    }
+}
+
+test "没有成功转写也能重试，整理稿可复制原文" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
+    let s = voco.AppState { tab: .History, failed_count: 2 }
+    let base = ui.key("root").child("pane").child(tab_name(.History)).child("body_inner")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(base.child("retry_bar").child("retry")) is .Some(_))
+    s.last_text = "周五开会"
+    s.history.save_pair(s.last_text,"周四，不对，周五开会")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(base.child("content").child("recent").child("original")) is .Some(_))
+}
+
+test "已学词默认折叠，离线和云端都能查看并忘记" {
+    let s = voco.AppState { tab: .Voice }
+    s.dictionary.entries.push(voco.LearnedTerm { wrong: "维可", right: "Voco" })
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(760.0, 1500.0)
+    let book = ui.key("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("dictionary")
+    for cloud in [false, true] {
+        s.browsing_cloud = cloud
+        s.show_dictionary = false
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(book.child("learn")) is .Some(_))
+        assert(scene.rect_of(book.child("divider_0")) is .None)
+        s.show_dictionary = true
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(book.child("divider_0")) is .Some(_))
+    }
+}
+
+test "朗读快捷键只在 Mac 显示，离线与云端凭据分开" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .ReadAloud, has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.ReadAloud)).child("body_inner").child("voice").child("tts_sec")
+    let row = base.child("read_keys").child("read_row")
+    let key = row.child("read_record")
+    s.platform = .Mac
+    s.read_recording = true
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(row.child("read_cancel")) is .Some(_))
+    assert(scene.rect_of(key) is .None)
+    s.read_recording = false
+    s.cfg.read_hotkey = "⌃ ⇧ A"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(row.child("read_reset")) is .Some(_))
+    let form = base.child("tts_form")
+    let presets = voco.presets.tts_presets()
+    for i in 0..presets.len() {
+        s.selected_tts_idx = i
+        s.platform = if i % 2 == 0 { .Mac } else { .Windows }
+        s.cfg.theme = if i % 2 == 0 { "light" } else { "dark" }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert((scene.rect_of(key) is .Some(_)) == (s.platform is .Mac))
+        assert((scene.rect_of(form.child("key_edit").child("tts_key")) is .Some(_)) == (i >= 2))
+        assert(scene.rect_of(form.child("tts_act").child("save_tts")) is .Some(_))
+    }
+}
+
+test "首屏只露常用键，更多和翻译选项互斥" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let keyboard = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    for mode in [voco.InputPanel.Closed,.Translate,.More] {
+        s.input_panel = mode
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(keyboard.child("translation")) is .Some(_))
+        assert((scene.rect_of(keyboard.child("annotation")) is .Some(_)) == (mode is .More))
+        assert((scene.rect_of(keyboard.child("clear_annotations")) is .Some(_)) == (mode is .More))
+        assert((scene.rect_of(keyboard.child("translate_options")) is .Some(_)) == (mode is .Translate))
+    }
+    s.input_panel = .More
+    s.cfg.hotkey_trigger = "left_option"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(keyboard.child("clear_annotations")) is .None)
+    s.tab = .Writing
+    let pane = ui.key("root").child("pane").child(tab_name(.Writing)).child("body_inner")
+    for i in 0..3u64 {
+        s.tools.draft.kind = i
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(pane.child("form_${i}").child("actions").child("save")) is .Some(r) {
+            assert(r.x + r.w <= 704.0 && r.y + r.h < 520.0)
+        } else { assert(false) }
+    }
+}
+
+test "朗读提示和工具安装方法与系统一致" {
+    let s = voco.AppState { platform: .Windows }
+    s.cfg.read_hotkey = "off"
+    assert(read_shortcut_hint(s).contains("最近输入"))
+    assert(!read_shortcut_hint(s).contains("菜单栏"))
+    s.platform = .Mac
+    assert(read_shortcut_hint(s).contains("辅助功能"))
+    s.has_ax = true
+    assert(read_shortcut_hint(s).contains("菜单栏"))
+    for tool in voco.presets.agent_presets() {
+        assert(show_install_command(.Mac, tool.install_cmd))
+        if tool.install_cmd.starts_with("brew ") || tool.install_cmd.starts_with("curl ") {
+            assert(!show_install_command(.Windows, tool.install_cmd))
+        }
+    }
+    assert(show_install_command(.Windows, "npm install example"))
+    assert(effort_label("xhigh") == "最高" && effort_label("custom") == "custom")
+}
+
+test "最小窗口中最近输入的六个操作不会挤出卡片" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .History, has_mic: true, has_ax: true, has_last_audio: true, failed_count: 2, last_text: "测试" }
+    s.history.save(s.last_text)
+    let row = ui.key("root").child("pane").child(tab_name(.History)).child("body_inner").child("content").child("recent").child("actions")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        s.platform = platform
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(row) is .Some(bounds) {
+            let edge = bounds.x
+            for id in ["btn_copy_last", "pin_last", "btn_pol_last", "btn_tr_last", "btn_speak_last", "btn_retry_last"] {
+                if scene.rect_of(row.child(id)) is .Some(r) {
+                    assert(r.x >= edge && r.w > 0.0)
+                    edge = r.x + r.w
+                } else { assert(false) }
+            }
+            assert(edge <= bounds.x + bounds.w + 1.0)
+        } else { assert(false) }
+    }
+}
+
+test "项目词典在两平台最小窗口分栏显示，第二组有独立删除按钮" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab: .Writing }
+    s.tools.draft.kind = 2
+    s.tools.draft.name = "工作聊天"
+    s.tools.corrections.push(voco.core.VocabReplacement { wrong: "威信", right: "微信" })
+    let form = ui.key("root").child("pane").child(tab_name(.Writing)).child("body_inner").child("form_2")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        s.platform = platform
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        assert(scene.rect_of(form.child("name")) is .Some(_))
+        assert(scene.rect_of(form.child("value")) is .Some(_))
+        assert(scene.rect_of(form.child("add_row").child("add")) is .Some(_))
+        for i in 0..2u64 {
+            let pair = form.child("pair_${i}")
+            if scene.rect_of(pair.child("wrong")) is .Some(left) && scene.rect_of(pair.child("right")) is .Some(right) {
+                assert(left.w > 130.0 && right.w > 130.0 && left.x + left.w < right.x)
+                assert(right.x + right.w < 704.0 && left.y == right.y)
+            } else { assert(false) }
+            assert(scene.rect_of(pair.child("remove")) is .Some(_))
+        }
+    }
+}
+
+test "侧栏只显示字标，关于页保留应用图标" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab: .About }
+    s.imgs.icon_default = ui.ImageId { raw: 1u32 }
+    s.icons.wordmark = voco.IconPair { light: ui.ImageId { raw: 2u32 }, dark: ui.ImageId { raw: 3u32 } }
+    let sidebar = ui.key("root").child("sidebar")
+    let brand = sidebar.child("brand")
+    let hero = ui.key("root").child("pane").child(tab_name(.About)).child("body_inner").child("about").child("ab_hero")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        s.platform = platform
+        for theme in ["light","dark"] {
+            s.cfg.theme = theme.clone()
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            assert(scene.rect_of(brand.child("icon")) is .None)
+            assert(scene.rect_of(hero.child("ab_logo_hit").child("ab_icon")) is .Some(_))
+            if scene.rect_of(brand.child("name")) is .Some(mark) && scene.rect_of(sidebar.child("engines").child("label")) is .Some(label) {
+                assert(mark.x == label.x && mark.w > mark.h * 3.0)
+            } else { assert(false) }
+        }
+    }
+}
+
+test "Antigravity 的四档选择在两平台最窄窗口内可点击并返回完整 ID" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .Models, model_tab: .Agents, expanded_agent_idx: 0, has_mic: true, has_ax: true }
+    s.agents = [voco.agents.DetectedAgent {
+        id: "cli-antigravity", name: "Antigravity", exe: "agy", path: "", version: "1.6.7",
+        custom_path: false, login_cmd: "", install_cmd: "",
+        models: voco.agents.parse_models("g-low\tGemini Hydrogen (Low)\ng-medium\tGemini Hydrogen (Medium)\ng-high\tGemini Hydrogen (High)\ng-xhigh\tGemini Hydrogen (XHigh)")
+    }]
+    let row = ui.key("root").child("pane").child(tab_name(.Models)).child("body_inner").child("models").child("ag_sec").child("ag_card").child("ag_wrap_0")
+    let group = row.child("ag_ed_0").child("agy_group_0")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        s.platform = platform
+        s.edit_agent_model = ""
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.rect_of(group.child("agy_level_3")) is .Some(r) {
+            assert(r.x + r.w <= 704.0 && r.y + r.h <= 520.0)
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut st, move m, move cmds| {
+                if m is .SelectAgentModel(0, model) { st.edit_agent_model = model.clone() }
+                move cmds
+            })
+            assert(s.edit_agent_model == "g-xhigh")
+        } else { assert(false) }
+    }
+}

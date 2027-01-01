@@ -1,0 +1,144 @@
+// [INPUT]: 使用设置窗口、FakeShell 和 Tape。覆盖两种平台与主题。
+// [OUTPUT]: 检查密钥状态、移除确认、服务商菜单与音色布局。
+// [POS]: 只捕获界面消息。测试不读取钥匙串，不发起合成。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn reading_form() -> ui.Id {
+    ui.key("root").child("pane").child(tab_name(.ReadAloud)).child("body_inner").child("voice").child("tts_sec").child("tts_form")
+}
+
+fn reading_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
+    match move msg {
+        .OpenInputPanel(panel) => s.input_panel = panel
+        .SelectTtsEngine(i) => { s.selected_tts_idx = i; s.input_panel = .Closed }
+        .TtsKeyMode(mode) => voco.reset_tts_key(mut s, mode)
+        .PickTtsVoice(j) => s.edit_tts_voice = "${j}"
+        .SetTtsRate(i) => s.tts_status = "${i}"
+        _ => ()
+    }
+    move cmds
+}
+
+fn click_reading(r: ui.Rect) -> ui.Tape {
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+}
+
+test "朗读菜单点选、方向键、回车、Esc 和外部点击" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .ReadAloud, has_mic: true, has_ax: true, selected_tts_idx: 2 }
+    let picker = reading_form().child("source").child("picker")
+    let menu = picker.child("anchor").child("menu")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    let .Some(button) = scene.rect_of(picker.child("button")) else { assert(false); return }
+    let open = click_reading(button)
+    let _ = open.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.input_panel is .TtsProvider(2))
+    let .Some(box) = scene.rect_of(menu) else { assert(false); return }
+    assert(box.y >= 0.0 && box.y + box.h <= 520.0)
+    for i in 2..11u64 {
+        let .Some(r) = scene.rect_of(menu.child("te_${i}")) else { assert(false); return }
+        assert(r.y >= box.y && r.y + r.h <= box.y + box.h)
+    }
+    let cancel = ui.Tape { steps: [ui.Input.Key { key: .Down }, ui.Input.Key { key: .Escape }] }
+    let _ = cancel.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.input_panel is .Closed && s.selected_tts_idx == 2)
+    let _ = open.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    let .Some(last) = scene.rect_of(menu.child("te_10")) else { assert(false); return }
+    let _ = click_reading(last).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.selected_tts_idx == 10 && s.input_panel is .Closed)
+    let _ = open.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    let choose = ui.Tape { steps: [ui.Input.Key { key: .Down }, ui.Input.Key { key: .Enter }] }
+    let _ = choose.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.selected_tts_idx == 2 && s.input_panel is .Closed)
+    let _ = open.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    let outside = click_reading(ui.Rect { x: 40.0, y: 160.0, w: 8.0, h: 8.0 })
+    let _ = outside.run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.input_panel is .Closed && s.selected_tts_idx == 2)
+    assert(s.cfg.tts_engine == "neutts")
+}
+
+test "朗读音色等宽、末行不拉伸，音色与语速点击命中" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 660.0)
+    let s = voco.AppState { tab: .ReadAloud, has_mic: true, has_ax: true }
+    let form = reading_form()
+    let voices = form.child("voices")
+    let rates = form.child("rate_row").child("rates")
+    let engines = voco.presets.tts_presets()
+    for i in 0..engines.len() {
+        s.selected_tts_idx = i
+        s.platform = if i % 2 == 0 { .Windows } else { .Mac }
+        s.cfg.theme = if i % 2 == 0 { "dark" } else { "light" }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let .Some(grid) = scene.rect_of(voices) else { assert(false); return }
+        let n = engines[i].voices.len()
+        let count = if n == 2 || n == 4 { 2u64 } else { 3u64 }
+        assert(grid.x + grid.w <= 704.0)
+        for j in 0..n {
+            let .Some(r) = scene.rect_of(voices.child("tv_${j}")) else { assert(false); return }
+            let width = (grid.w - 8.0 * (count - 1).to_f32()) / count.to_f32()
+            assert(r.w > width - 1.0 && r.w < width + 1.0 && r.h >= 38.0)
+            assert(r.x >= grid.x && r.x + r.w <= grid.x + grid.w + 1.0)
+            let _ = click_reading(r).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+            assert(s.edit_tts_voice == "${j}")
+        }
+        for j in 0..5u64 {
+            let .Some(r) = scene.rect_of(rates.child("rt_${j}")) else { assert(false); return }
+            let _ = click_reading(r).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+            assert(s.tts_status == "${j}")
+        }
+    }
+}
+
+test "已保存密钥不显示空框，取消丢弃草稿，移除需确认，共享密钥不能移除" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 660.0)
+    let s = voco.AppState { tab: .ReadAloud, has_ax: true, has_mic: true, selected_tts_idx: 3, edit_tts_voice: "stella", tts_key_source: .Saved }
+    s.cfg.tts_engine = "deepseek"
+    s.cfg.tts_voice = "stella"
+    let form = reading_form()
+    let row = form.child("key_state")
+    let edit = form.child("key_edit")
+    let save = form.child("tts_act").child("save_tts")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    let .Some(badge) = scene.rect_of(row.child("status")) else { assert(false); return }
+    assert(badge.w < 100.0)
+    assert(scene.rect_of(edit) is .None && scene.rect_of(save) is .None)
+    let .Some(replace) = scene.rect_of(row.child("replace")) else { assert(false); return }
+    let _ = click_reading(replace).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.tts_key_mode is .Replace && scene.rect_of(row) is .None)
+    assert(scene.rect_of(edit.child("tts_key")) is .Some(_) && scene.rect_of(save) is .Some(_))
+    s.tts_key_input.value = "example-only"
+    let .Some(cancel) = scene.rect_of(edit.child("cancel")) else { assert(false); return }
+    let _ = click_reading(cancel).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.tts_key_source is .Saved && s.tts_key_input.value.is_empty())
+    let .Some(remove) = scene.rect_of(row.child("remove")) else { assert(false); return }
+    let _ = click_reading(remove).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    let .Some(confirm) = scene.rect_of(row.child("confirm")) else { assert(false); return }
+    assert(s.tts_key_mode is .ConfirmRemoval && confirm.x + confirm.w <= remove.x)
+    let .Some(back) = scene.rect_of(row.child("cancel")) else { assert(false); return }
+    let _ = click_reading(back).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
+    assert(s.tts_key_mode is .View && s.tts_key_source is .Saved)
+    s.cfg.theme = "dark"
+    s.platform = .Windows
+    s.edit_tts_voice = "tide"
+    for i in 0..2u64 {
+        s.tts_key_source = if i == 0 { .Model } else { .Recognition }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(row.child("replace")) is .Some(_) && scene.rect_of(row.child("remove")) is .None)
+        assert(scene.rect_of(edit) is .None && scene.rect_of(save) is .Some(_))
+    }
+    s.tts_key_source = .Missing
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(row) is .None && scene.rect_of(edit.child("tts_key")) is .Some(_))
+}

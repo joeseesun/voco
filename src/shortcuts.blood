@@ -1,0 +1,91 @@
+// [INPUT]: 读取平台、听写键和标注键。
+// [OUTPUT]: 提供 Trigger 的配置键、显示名和平台约束。
+// [POS]: 键帽和事件共享同一个枚举。原生键码留给平台桥。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(Copy, Eq)
+pub enum Trigger {
+    Fn
+    LeftControl
+    LeftOption
+    LeftCommand
+    RightCommand
+    RightOption
+    RightControl
+    OptionSpace
+    ControlSpace
+    Off
+}
+
+pub fn Trigger.id(k: Trigger) -> str {
+    match k {
+        .Fn => "fn"
+        .LeftControl => "left_control"
+        .LeftOption => "left_option"
+        .LeftCommand => "left_command"
+        .RightCommand => "right_command"
+        .RightOption => "right_option"
+        .RightControl => "right_control"
+        .OptionSpace => "opt_space"
+        .ControlSpace => "ctrl_space"
+        .Off => "off"
+    }
+}
+
+pub fn Trigger.available(k: Trigger, platform: DesktopPlatform) -> bool {
+    match platform {
+        .Mac => true
+        .Windows => k is .LeftControl | .RightControl | .Off
+    }
+}
+
+pub fn Trigger.label(k: Trigger, platform: DesktopPlatform) -> str {
+    let ctrl = if platform is .Windows { "Ctrl" } else { "Control" }
+    match k {
+        .Fn => "Fn"
+        .LeftControl => "左 ${ctrl}"
+        .LeftOption => "左 Option"
+        .LeftCommand => "左 Command"
+        .RightCommand => "右 Command"
+        .RightOption => "右 Option"
+        .RightControl => "右 ${ctrl}"
+        .OptionSpace => "⌥ + 空格"
+        .ControlSpace => "⌃ + 空格"
+        .Off => "关闭"
+    }
+}
+
+pub fn current_trigger(hk: str, platform: DesktopPlatform) -> Trigger {
+    let key = match hk {
+        "fn" => Trigger.Fn
+        "left_control" => Trigger.LeftControl
+        "left_option" => Trigger.LeftOption
+        "left_command" => Trigger.LeftCommand
+        "right_command" => Trigger.RightCommand
+        "right_option" => Trigger.RightOption
+        "right_control" => Trigger.RightControl
+        "opt_space" => Trigger.OptionSpace
+        "ctrl_space" => Trigger.ControlSpace
+        _ => Trigger.Off
+    }
+    if key.available(platform) { key } else { .Off }
+}
+
+// ==== 听写优先。旧配置已占用左 Option 时保留原行为 ====
+pub fn annotation_available(key: Trigger, cfg: voco.config.AppConfig, platform: DesktopPlatform) -> bool {
+    if key is .Off { return true }
+    if !(key is .LeftOption | .RightOption | .LeftControl | .RightControl) { return false }
+    key.available(platform) && key != current_trigger(cfg.hotkey_trigger, platform)
+}
+
+pub fn annotation_trigger(cfg: voco.config.AppConfig, platform: DesktopPlatform) -> Trigger {
+    let key = current_trigger(cfg.annotation_hotkey, platform)
+    if annotation_available(key, cfg, platform) { key } else { .Off }
+}
+
+pub fn no_input_trigger(s: AppState) -> bool {
+    current_trigger(s.cfg.hotkey_trigger, s.platform) is .Off &&
+        annotation_trigger(s.cfg, s.platform) is .Off &&
+        s.cfg.quick_button == "off" && s.cfg.hold_preset_ms == 0
+}

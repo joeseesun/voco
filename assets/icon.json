@@ -1,0 +1,9 @@
+{
+  "fill": {"solid":"srgb:0.070,0.070,0.070,1.0"},
+  "groups": [{
+    "layers": [{"image-name":"mark.png","name":"Voco"}],
+    "specular":false,
+    "translucency":{"enabled":false,"value":0.5}
+  }],
+  "supported-platforms":{"squares":["macOS"]}
+}

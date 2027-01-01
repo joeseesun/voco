@@ -1,0 +1,330 @@
+// [INPUT]: 读取用户配置文件与模型预设。
+// [OUTPUT]: 提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.config
+
+@derive(std.Json)
+pub struct SavedProvider {
+    pub id: str = ""
+    pub protocol: str = "openai"
+    pub base_url: str = ""
+    pub model: str = ""
+    pub cli_path: str = ""
+    pub effort: str = ""
+}
+
+/// Persisted to ~/Library/Application Support/Voco/config.json.
+/// API keys are NEVER stored in this struct or JSON file; they live strictly in macOS Keychain.
+@derive(std.Json)
+pub struct AppConfig {
+    // Basic
+    pub enabled: bool = true
+    pub theme: str = "light"
+    pub dictation_lang: str = "zh"
+    pub paste_mode: str = "auto"
+    pub hotkey_trigger: str = "right_option"
+    pub annotation_hotkey: str = "left_option"
+    pub hotkey_lock_mode: str = "single"
+    pub collect_to_shelf: bool = false
+    pub shelf_auto_hide: bool = false
+    pub hold_preset_ms: u64 = 350
+    pub quick_button: str = "side"
+    pub auto_learn: bool = true
+    pub keep_recent: bool = false
+    pub filler_scrub: bool = true
+    pub app_aware: bool = true
+    pub launch_at_login: bool = false
+    pub haptics_enabled: bool = true
+    pub sound_enabled: bool = true
+    pub mute_during_record: bool = false
+    pub proxy: str = ""
+
+    // Unlockable Logo
+    pub active_icon: str = "default"
+    pub comic_unlocked: bool = false
+    pub dictation_count: u64 = 0
+
+    // Model & Local CLI Agents
+    pub default_provider: str = "deepseek"
+    pub default_model: str = "deepseek-flash"
+    pub cli_max_concurrency: u64 = 3
+    pub providers: Vec<SavedProvider> = []
+
+    // ASR
+    pub asr_mode: str = "local"
+    pub asr_provider: str = "local"
+    pub asr_model: str = "sensevoice-small"
+    pub local_asr_id: str = "sensevoice-builtin"
+    pub local_asr_path: str = ""
+    pub local_asr_engine: str = "sensevoice-onnx"
+    pub asr_workspace: str = ""
+    pub asr_terms: str = "Voco, DeepSeek, Figma, GitHub, Codex, ChatGPT, UI, API, 飞书, 语音转文字"
+    pub asr_proofread: bool = false
+    pub asr_proofread_provider: str = ""
+
+    // TTS
+    pub read_hotkey: str = "⌥ R"
+    pub tts_confirmed: bool = false
+    pub tts_engine: str = "neutts"
+    pub tts_voice: str = "mei"
+    pub tts_model: str = ""
+    pub tts_base_url: str = ""
+    pub tts_rate: f64 = 1.0
+}
+
+pub fn default_config() -> AppConfig {
+    AppConfig {}
+}
+
+pub fn config_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home.is_empty() {
+        ".voco"
+    } else {
+        "${home}/Library/Application Support/Voco"
+    }
+}
+
+pub fn config_path() -> str needs { std.sys.Env } {
+    "${config_dir()}/config.json"
+}
+
+pub fn encode_json(cfg: AppConfig) -> str {
+    std.json.encode_pretty(cfg)
+}
+
+pub fn decode_json(text: str) -> AppConfig {
+    let cfg = std.json.decode<AppConfig>(text) catch { _ => default_config() }
+    // 旧配置停用已移除的工具。由用户重新选择服务，避免自动转发文字。
+    if cfg.default_provider == "cli-gemini" {
+        cfg.default_provider = ""
+        cfg.default_model = ""
+    }
+    let i = cfg.providers.len()
+    while i > 0 {
+        i -= 1
+        if cfg.providers[i].id == "cli-gemini" {
+            let _ = cfg.providers.remove(i) catch { std.NotFound {} => break }
+        }
+    }
+    if cfg.read_hotkey == "option_r" { cfg.read_hotkey = "⌥ R" }
+    if cfg.read_hotkey == "option_shift_r" { cfg.read_hotkey = "⌥ ⇧ R" }
+    // 旧版把标注当成听写去向。迁移后仅由独立按键触发。
+    if cfg.paste_mode == "annotation" { cfg.paste_mode = "auto" }
+    if voco.presets.find_asr_preset(cfg.asr_provider) is .Some(p) {
+        cfg.asr_model = voco.presets.asr_model_for(p, cfg.asr_provider, cfg.asr_model)
+    }
+    // 旧版全局切换和试听会隐式保存云端引擎。选区外发需要用户主动启用。
+    if !cfg.tts_confirmed || voco.presets.find_tts_preset(cfg.tts_engine) is .None {
+        cfg.tts_engine = "neutts"
+        cfg.tts_voice = "mei"
+        cfg.tts_model = "mini-1"
+        cfg.tts_base_url = ""
+    }
+    move cfg
+}
+
+pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
+    let path = config_path()
+    let raw = std.sys.Fs.read_text(path) catch { _ => return default_config() }
+    decode_json(raw)
+}
+
+pub fn save(cfg: AppConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = config_dir()
+    std.sys.Fs.create_dir(dir) catch { _ => () }
+    let json = encode_json(cfg)
+    let raw = std.bytes.of_str(json)
+    try {
+        std.sys.Fs.write_atomic(config_path(), raw.view_of())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn get_saved_provider(cfg: AppConfig, id: str) -> Option<SavedProvider> {
+    for i in 0..cfg.providers.len() {
+        if cfg.providers[i].id == id {
+            let p = cfg.providers[i]
+            return .Some(SavedProvider {
+                id: p.id.clone()
+                protocol: p.protocol.clone()
+                base_url: p.base_url.clone()
+                model: p.model.clone()
+                cli_path: p.cli_path.clone()
+                effort: p.effort.clone()
+            })
+        }
+    }
+    .None
+}
+
+pub fn upsert_provider(mut cfg: AppConfig, move entry: SavedProvider) {
+    for i in 0..cfg.providers.len() {
+        if cfg.providers[i].id == entry.id {
+            cfg.providers[i] = move entry
+            return
+        }
+    }
+    cfg.providers.push(move entry)
+}
+
+pub fn effective_provider_base_url(cfg: AppConfig, id: str) -> str {
+    if get_saved_provider(cfg, id) is .Some(sp) {
+        if !sp.base_url.trim().is_empty() {
+            return sp.base_url.clone()
+        }
+    }
+    if voco.presets.find_llm_preset(id) is .Some(preset) {
+        preset.base_url.clone()
+    } else {
+        ""
+    }
+}
+
+pub fn effective_provider_model(cfg: AppConfig, id: str) -> str {
+    if get_saved_provider(cfg, id) is .Some(sp) {
+        if !sp.model.trim().is_empty() {
+            return sp.model.clone()
+        }
+    }
+    if voco.presets.find_llm_preset(id) is .Some(preset) {
+        preset.model.clone()
+    } else {
+        ""
+    }
+}
+
+pub fn effective_agent_model(cfg: AppConfig, id: str) -> str {
+    if get_saved_provider(cfg, id) is .Some(sp) {
+        return sp.model.trim().clone()
+    }
+    ""
+}
+
+pub fn effective_agent_effort(cfg: AppConfig, id: str) -> str {
+    if get_saved_provider(cfg, id) is .Some(sp) {
+        return sp.effort.trim().clone()
+    }
+    ""
+}
+
+pub fn effective_provider_protocol(cfg: AppConfig, id: str) -> str {
+    if get_saved_provider(cfg, id) is .Some(sp) {
+        if !sp.protocol.trim().is_empty() {
+            return sp.protocol.clone()
+        }
+    }
+    if voco.presets.find_llm_preset(id) is .Some(preset) {
+        preset.protocol.clone()
+    } else {
+        "openai"
+    }
+}
+
+/// Increments completed dictation count; automatically unlocks comic V logo at 3 dictations.
+/// Returns true if this call newly unlocked the comic icon.
+pub fn record_dictation_complete(mut cfg: AppConfig) -> bool {
+    cfg.dictation_count += 1
+    if !cfg.comic_unlocked && cfg.dictation_count >= 3 {
+        cfg.comic_unlocked = true
+        return true
+    }
+    false
+}
+
+pub fn unlock_comic_icon(mut cfg: AppConfig) {
+    cfg.comic_unlocked = true
+}
+
+pub fn clamp_concurrency(n: u64) -> u64 {
+    if n < 1 { 1 } else if n > 6 { 6 } else { n }
+}
+
+pub fn apply_deepseek_everywhere(mut cfg: AppConfig) {
+    cfg.default_provider = "deepseek"
+    cfg.default_model = "deepseek-flash"
+    cfg.asr_mode = "cloud"
+    cfg.asr_provider = "deepseek"
+    cfg.asr_model = "asr"
+    cfg.asr_proofread_provider = "deepseek"
+}
+
+test "config json round trip excludes secrets" {
+    let cfg = default_config()
+    cfg.default_provider = "anthropic"
+    cfg.dictation_lang = "en"
+    cfg.cli_max_concurrency = 5
+    upsert_provider(mut cfg, SavedProvider {
+        id: "anthropic"
+        protocol: "anthropic"
+        base_url: "https://api.anthropic.com"
+        model: "claude-sonnet-4-5"
+        cli_path: ""
+        effort: "medium"
+    })
+    let text = encode_json(cfg)
+    assert(!text.contains("api_key"))
+    assert(!text.contains("sk-"))
+    let decoded = decode_json(text)
+    assert(decoded.default_provider == "anthropic")
+    assert(decoded.dictation_lang == "en")
+    assert(decoded.cli_max_concurrency == 5)
+    assert(effective_provider_model(decoded, "anthropic") == "claude-sonnet-4-5")
+}
+
+test "comic icon unlocks after three dictations" {
+    let cfg = default_config()
+    assert(!cfg.comic_unlocked)
+    assert(!record_dictation_complete(mut cfg))
+    assert(!record_dictation_complete(mut cfg))
+    assert(record_dictation_complete(mut cfg))
+    assert(cfg.comic_unlocked)
+    assert(!record_dictation_complete(mut cfg))
+}
+
+test "legacy config json decodes with defaults for new fields" {
+    let legacy = "{\"enabled\":true,\"force_touch_enabled\":true,\"dictation_lang\":\"en\",\"paste_mode\":\"auto\",\"hotkey_trigger\":\"right_option\",\"hold_preset_ms\":350,\"quick_button\":\"side\",\"flick_enabled\":true,\"translate_hotkey\":\"ctrl_shift_t\",\"launch_at_login\":false,\"haptics_enabled\":true,\"proxy\":\"\",\"active_icon\":\"default\",\"comic_unlocked\":false,\"dictation_count\":2,\"default_provider\":\"anthropic\",\"default_model\":\"claude-sonnet-5-5\",\"cli_max_concurrency\":3,\"providers\":[],\"asr_mode\":\"cloud\",\"asr_provider\":\"deepseek\",\"asr_model\":\"asr\",\"asr_workspace\":\"\",\"asr_terms\":\"Voco\",\"asr_proofread\":false,\"asr_proofread_provider\":\"deepseek\",\"tts_engine\":\"deepseek\",\"tts_voice\":\"stella\",\"tts_model\":\"\",\"tts_base_url\":\"\",\"tts_rate\":1.0}"
+    let decoded = decode_json(legacy)
+    assert(decoded.dictation_lang == "en")
+    assert(decoded.default_provider == "anthropic")
+    assert(decoded.asr_mode == "cloud")
+    assert(decoded.dictation_count == 2)
+    assert(decoded.annotation_hotkey == "left_option")
+    let saved = encode_json(decoded)
+    assert(!saved.contains("translate_hotkey") && !saved.contains("flick_enabled"))
+    assert(decoded.sound_enabled)
+    assert(!decoded.mute_during_record)
+    assert(decoded.theme == "light")
+    assert(decoded.filler_scrub)
+    assert(!decoded.keep_recent)
+    assert(decoded.auto_learn)
+    assert(decoded.app_aware)
+    assert(decoded.local_asr_id == "sensevoice-builtin")
+    assert(decoded.hotkey_lock_mode == "single")
+    assert(!decoded.collect_to_shelf)
+}
+
+test "hotkey left_command left_control and single lock mode round-trip" {
+    let cfg = default_config()
+    cfg.hotkey_trigger = "left_command"
+    cfg.hotkey_lock_mode = "single"
+    let decoded = decode_json(encode_json(cfg))
+    assert(decoded.hotkey_trigger == "left_command")
+    assert(decoded.hotkey_lock_mode == "single")
+    cfg.hotkey_trigger = "left_control"
+    let decoded2 = decode_json(encode_json(cfg))
+    assert(decoded2.hotkey_trigger == "left_control")
+    assert(decoded2.hotkey_lock_mode == "single")
+}
+
+test "移除旧工具配置时不切换到其他服务，不影响已选的可用模型" {
+    let cfg = default_config()
+    cfg.providers = [SavedProvider { id: "cli-gemini", protocol: "cli" }, SavedProvider { id: "cli-antigravity", protocol: "cli", model: "gemini-4-neon-high" }]
+    let active = decode_json(encode_json(cfg))
+    assert(active.default_provider == cfg.default_provider && active.default_model == cfg.default_model)
+    assert(active.providers.len() == 1 && effective_agent_model(active, "cli-antigravity") == "gemini-4-neon-high")
+    cfg.default_provider = "cli-gemini"
+    let retired = decode_json(encode_json(cfg))
+    assert(retired.default_provider.is_empty() && retired.default_model.is_empty())
+}

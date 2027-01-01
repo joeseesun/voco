@@ -1,0 +1,482 @@
+// [INPUT]: 读取配置、语音模型、字标和图标句柄。
+// [OUTPUT]: 记录可用朗读库。定义工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
+// [POS]: 分离朗读、识别配置草稿和生效设置。缓存录音、重试队列和原文复制状态。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+// ==== 输出去向。连续收纳覆盖上次选择，关闭后恢复它 ====
+@derive(Copy, Eq)
+pub enum OutputMode { Auto, Click, Collect }
+
+pub fn output_mode(cfg: voco.config.AppConfig) -> OutputMode {
+    if cfg.collect_to_shelf { return .Collect }
+    match cfg.paste_mode {
+        "auto" => .Auto
+        _ => .Click
+    }
+}
+
+pub fn select_output(mut cfg: voco.config.AppConfig, mode: OutputMode) {
+    cfg.collect_to_shelf = mode is .Collect
+    match mode {
+        .Auto => cfg.paste_mode = "auto"
+        .Click => cfg.paste_mode = "click"
+        .Collect => {}
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AppTab {
+    Dictate
+    Basic
+    Writing
+    Models
+    Voice
+    ReadAloud
+    History
+    About
+}
+
+@derive(Copy, Eq)
+pub enum ModelSubTab {
+    Agents
+    Api
+}
+
+@derive(Copy, Eq)
+pub enum FieldId {
+    Proxy
+    HistorySearch
+    LlmBaseUrl
+    LlmModel
+    LlmKey
+    ModelCatalogSearch
+    AgentCustomModel
+    AsrTerms
+    TtsVoice
+    TtsBaseUrl
+}
+
+@derive(Copy, Eq)
+pub enum DesktopPlatform {
+    Mac
+    Windows
+}
+
+@derive(Copy, Eq)
+pub enum InputPanel {
+    Closed
+    Keyboard
+    Annotation
+    Translate
+    More
+    Language
+    TtsProvider(u64)
+}
+
+@derive(Copy, Eq)
+pub enum TtsKeySource { Missing, Saved, Model, Recognition }
+
+@derive(Copy, Eq)
+pub enum TtsKeyMode { View, Replace, ConfirmRemoval }
+
+pub enum Msg {
+    Tick
+    Write(WritingAction)
+    SelectTab(AppTab)
+    SelectModelSub(ModelSubTab)
+    ToggleEnabled
+    OpenInputPanel(InputPanel)
+    AskClearHistory(bool)
+    ToggleTheme
+    SetThemeDark(bool)
+    HideWindow
+    RequestMic
+    RequestAx
+    OpenShelf
+    PinHistory(u64)
+    CopyLast
+    ClearCopied
+    ToggleSpeakLast
+    RetryFailed(i32)
+    CopyOriginal(u64)
+    RetryLastAudio
+    PolishLastText
+    ExecPolishLastText
+    TranslateLastText
+    ExecTranslateLastText
+    CopyHistoryAt(u64)
+    ClearHistory
+
+    // Basic
+    SetLang(u64)
+    SetOutput(OutputMode)
+    SetHotkey(Trigger)
+    SetAnnotationHotkey(Trigger)
+    SetHotkeyLockSingle(bool)
+    SetHoldMs(u64)
+    SetQuickBtn(u64)
+    ToggleAutoLearn
+    ShowDictionary
+    ForgetTerm(str)
+    ToggleKeepRecent
+    OpenRecoveryFolder
+    ToggleFillerScrub
+    ToggleAppAware
+    ToggleLaunchLogin
+    ToggleHaptics
+    ToggleSound
+    ToggleMuteDuringRecord
+    SaveProxy
+
+    // Icons
+    SelectIconDefault
+    SelectIconComic
+    UnlockComicFromTip
+    TapAboutLogo
+
+    // Models & Agents
+    QuickDeepSeek
+    ScanAgents
+    SetConcurrency(u64)
+    ToggleAgentCatalog
+    PickAgentPath(u64)
+    TestAgent(u64)
+    RefreshAgentModels(u64)
+    SetAgentDefault(u64)
+    ToggleAgentEditor(u64)
+    SelectAgentModel(u64, str)
+    SaveAgentCustomModel(u64)
+    SelectAgentEffort(u64, str)
+    CopyAgentInstall(u64)
+
+    OpenProviderGallery
+    EditProvider(u64)
+    CloseProviderEditor
+    PasteLlmKey
+    FetchProviderModels
+    ExecFetchProviderModels
+    PickFetchedModel(u64)
+    SelectApiProviderDefault(u64)
+    SelectLlmProvider(u64)
+    SetCustomProtocol(bool)
+    PickLlmPresetModel(u64)
+    TestLlm
+    ExecTestLlm
+    SaveLlm(bool)
+    ClearLlmKey
+
+    // ASR
+    SetAsrModeCloud(bool)
+    ScanLocalAsr
+    SelectLocalAsr(u64)
+    DownloadLocalAsr(u64)
+    CancelLocalAsrDownload
+    SelectAsrProvider(u64)
+    PasteAsrKey
+    OpenAsrKeyPage
+    EditAsrKey(ui.FieldChange)
+    ReplaceAsrKey(bool)
+    ToggleAsrProofread
+    SaveAsr
+    ClearAsrKey
+
+    // TTS
+    StopReading
+    RecordReadKey
+    CancelReadKey
+    ResetReadKey
+    DisableReadKey
+    TtsKeyMode(TtsKeyMode)
+    EditTtsKey(ui.FieldChange)
+    SelectTtsEngine(u64)
+    PickTtsVoice(u64)
+    SetTtsRate(u64)
+    SaveTts
+    ClearTtsKey
+
+    // Links & text edits
+    OpenUrl(u64)
+    EditField { field: FieldId, value: str }
+}
+
+@derive(Copy)
+pub struct IconPair {
+    pub light: ui.ImageId
+    pub dark: ui.ImageId
+}
+
+pub fn IconPair.none() -> IconPair {
+    IconPair { light: ui.ImageId.none(), dark: ui.ImageId.none() }
+}
+
+pub fn IconPair.pick(p: IconPair, is_dark: bool) -> ui.ImageId {
+    if is_dark { p.dark } else { p.light }
+}
+
+@derive(Copy)
+pub struct IconVariants {
+    pub light: ui.ImageId
+    pub dark: ui.ImageId
+    pub muted_l: ui.ImageId
+    pub muted_d: ui.ImageId
+    pub accent_l: ui.ImageId
+    pub accent_d: ui.ImageId
+}
+
+pub fn IconVariants.none() -> IconVariants {
+    IconVariants {
+        light: ui.ImageId.none()
+        dark: ui.ImageId.none()
+        muted_l: ui.ImageId.none()
+        muted_d: ui.ImageId.none()
+        accent_l: ui.ImageId.none()
+        accent_d: ui.ImageId.none()
+    }
+}
+
+pub fn IconVariants.ink(iv: IconVariants, is_dark: bool) -> ui.ImageId {
+    if is_dark { iv.dark } else { iv.light }
+}
+
+pub fn IconVariants.muted(iv: IconVariants, is_dark: bool) -> ui.ImageId {
+    if is_dark { iv.muted_d } else { iv.muted_l }
+}
+
+pub fn IconVariants.accent(iv: IconVariants, is_dark: bool) -> ui.ImageId {
+    if is_dark { iv.accent_d } else { iv.accent_l }
+}
+
+pub struct VocoIcons {
+    pub wordmark: IconPair
+    // Tabs & nav
+    pub mic: IconVariants
+    pub keyboard: IconVariants
+    pub mouse: IconVariants
+    pub globe: IconVariants
+    pub inbox: IconVariants
+    pub history: IconVariants
+    pub settings: IconVariants
+    pub sliders: IconVariants
+    pub cpu: IconVariants
+    pub audio_lines: IconVariants
+    pub info: IconVariants
+    // Header & status
+    pub moon: IconPair
+    pub sun: IconPair
+    pub pause: IconPair
+    pub play_ok: IconPair
+    pub x: IconPair
+    pub status_ok: IconPair
+    pub status_warn: IconPair
+    pub status_pause: IconPair
+    // ModeCards & actions
+    pub cloud: IconPair
+    pub terminal: IconPair
+    pub hard_drive: IconPair
+    pub copy: IconPair
+    pub check_ok: IconPair
+    pub feather: IconPair
+    pub languages: IconPair
+    pub volume: IconPair
+    pub square: IconPair
+    pub rotate_ccw: IconPair
+    pub zap: IconPair
+    pub plus: IconPair
+    pub chevron_left: IconPair
+    pub paste: IconPair
+    pub refresh: IconPair
+    pub chevron_down: IconPair
+    pub chevron_up: IconPair
+    // Monochrome AI brand marks
+    pub ai_deepseek: IconPair
+    pub ai_claude: IconPair
+    pub ai_openai: IconPair
+    pub ai_antigravity: IconPair
+    pub ai_gemini: IconPair
+    pub ai_kimi: IconPair
+    pub ai_qwen: IconPair
+    pub ai_zhipu: IconPair
+    pub ai_doubao: IconPair
+    pub ai_minimax: IconPair
+    pub ai_ollama: IconPair
+    pub ai_openrouter: IconPair
+    pub ai_siliconcloud: IconPair
+    pub ai_codex: IconPair
+}
+
+pub fn VocoIcons.none() -> VocoIcons {
+    let ip = IconPair.none()
+    let iv = IconVariants.none()
+    VocoIcons {
+        wordmark: ip
+        mic: iv
+        keyboard: iv
+        mouse: iv
+        globe: iv
+        inbox: iv
+        history: iv
+        settings: iv
+        sliders: iv
+        cpu: iv
+        audio_lines: iv
+        info: iv
+        moon: ip
+        sun: ip
+        pause: ip
+        play_ok: ip
+        x: ip
+        status_ok: ip
+        status_warn: ip
+        status_pause: ip
+        cloud: ip
+        terminal: ip
+        hard_drive: ip
+        copy: ip
+        check_ok: ip
+        feather: ip
+        languages: ip
+        volume: ip
+        square: ip
+        rotate_ccw: ip
+        zap: ip
+        plus: ip
+        chevron_left: ip
+        paste: ip
+        refresh: ip
+        chevron_down: ip
+        chevron_up: ip
+        ai_deepseek: ip
+        ai_claude: ip
+        ai_openai: ip
+        ai_antigravity: ip
+        ai_gemini: ip
+        ai_kimi: ip
+        ai_qwen: ip
+        ai_zhipu: ip
+        ai_doubao: ip
+        ai_minimax: ip
+        ai_ollama: ip
+        ai_openrouter: ip
+        ai_siliconcloud: ip
+        ai_codex: ip
+    }
+}
+
+@derive(Copy)
+pub struct VocoImages {
+    pub icon_default: ui.ImageId
+    pub icon_comic: ui.ImageId
+    pub qr_wechat: ui.ImageId
+    pub qr_reward: ui.ImageId
+}
+
+pub struct AppState {
+    pub platform: DesktopPlatform = .Mac
+    pub tab: AppTab = .Dictate
+    pub model_tab: ModelSubTab = .Api
+    pub cfg: voco.config.AppConfig = voco.config.AppConfig {}
+    pub shelf: Shelf = Shelf {}
+    pub shelf_readable: bool = true
+    pub history: voco.core.TranscriptHistory = voco.core.TranscriptHistory {}
+    pub agents: Vec<voco.agents.DetectedAgent> = []
+    pub local_asr_models: Vec<voco.local_asr.LocalAsrModel> = []
+    pub imgs: VocoImages = VocoImages {
+        icon_default: ui.ImageId.none()
+        icon_comic: ui.ImageId.none()
+        qr_wechat: ui.ImageId.none()
+        qr_reward: ui.ImageId.none()
+    }
+    pub icons: VocoIcons = VocoIcons.none()
+    pub res_dir: str = ""
+    pub has_mic: bool = false
+    pub has_ax: bool = false
+    pub phase: voco.core.DictationPhase = .Idle
+    pub writing: Writing = Writing {}
+    pub tools: WritingEditor = WritingEditor {}
+    pub input_panel: InputPanel = .Closed
+    pub annotating: bool = false
+    pub locked: bool = false
+    pub input_level: i32 = 0
+    pub confirming_clear: bool = false
+    pub sv_ready: bool = false
+    pub last_text: str = ""
+    pub last_latency_ms: i32 = 0
+    pub last_app_ctx: str = ""
+    pub failed_count: i32 = 0
+    pub recovery_error: bool = false
+    pub copied_original: u64 = 999
+    pub dictionary: Dictionary = Dictionary {}
+    pub dictionary_readable: bool = true
+    pub dictionary_write_failed: bool = false
+    pub show_dictionary: bool = false
+    pub has_last_audio: bool = false
+    pub copied: bool = false
+    pub speaking: bool = false
+    pub speaking_voice: str = ""
+    pub catalog_open: bool = false
+    pub logo_taps: u64 = 0
+
+    // Draft fields
+    pub edit_proxy: str = ""
+    pub edit_history_search: str = ""
+    pub selected_llm_idx: u64 = 0
+    pub provider_view_mode: u64 = 0   // 0=list, 1=gallery, 2=editor
+    pub edit_llm_base: str = ""
+    pub edit_llm_model: str = ""
+    pub edit_llm_protocol: str = "openai"
+    pub edit_llm_key: str = ""
+    pub llm_has_key: bool = false
+    pub fetched_models: Vec<str> = []
+    pub fetched_provider_id: str = ""
+    pub edit_model_search: str = ""
+    pub fetch_models_status: str = ""
+
+    pub expanded_agent_idx: u64 = 999
+    pub edit_agent_model: str = ""
+
+    pub selected_asr_idx: u64 = 1
+    pub browsing_cloud: bool = false
+    pub edit_asr_terms: str = ""
+    pub asr_key_input: ui.TextField = ui.TextField {}
+    pub asr_editing: bool = false
+    pub asr_shared_key: bool = false
+    pub asr_has_key: bool = false
+
+    pub has_neutts: bool = false
+    pub selected_tts_idx: u64 = 0
+    pub edit_tts_voice: str = ""
+    pub edit_tts_base: str = ""
+    pub tts_key_input: ui.TextField = ui.TextField {}
+    pub tts_key_source: TtsKeySource = .Missing
+    pub tts_key_mode: TtsKeyMode = .View
+
+    // Proximity status messages
+    pub dictate_status: str = ""
+    pub basic_status: str = ""
+    pub probe_serial: i32 = 0
+    pub llm_status: str = ""
+    pub asr_status: str = ""
+    pub local_asr_status: str = ""
+    pub downloading_asr_id: str = ""
+    pub downloading_asr_pct: i32 = -1
+    pub downloading_asr_msg: str = ""
+    pub read_recording: bool = false
+    pub read_key_status: str = ""
+    pub tts_status: str = ""
+    pub copied_install_idx: u64 = 999
+    pub copied_install_ticks: u64 = 0
+    pub copied_history_idx: u64 = 999
+    pub busy_fetch_models: bool = false
+    pub busy_test_llm: bool = false
+    pub busy_dictate_ai: bool = false
+    pub configured_llm_ids: Vec<str> = []
+}
+
+pub fn active_icon_img(s: AppState) -> ui.ImageId {
+    if s.cfg.active_icon == "comic" && s.cfg.comic_unlocked && !ui.ImageId.is_none(s.imgs.icon_comic) {
+        s.imgs.icon_comic
+    } else {
+        s.imgs.icon_default
+    }
+}

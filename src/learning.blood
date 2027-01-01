@@ -1,0 +1,114 @@
+// [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
+// [OUTPUT]: 独立保存已学词，生成不覆盖手动规则的快照。
+// [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(std.Json)
+pub struct LearnedTerm {
+    pub wrong: str
+    pub right: str
+}
+
+@derive(std.Json)
+pub struct Dictionary {
+    pub entries: Vec<LearnedTerm> = []
+}
+
+fn dictionary_path() -> str needs { std.sys.Env } {
+    "${voco.config.config_dir()}/dictionary.json"
+}
+
+fn read_dictionary() -> Option<Dictionary> needs { std.sys.Env, std.sys.Fs } {
+    let path = dictionary_path()
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return .None }
+    if !exists { return .Some(Dictionary {}) }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    let data = std.json.decode<Dictionary>(raw) catch { std.json.Bad { .. } => return .None }
+    .Some(move data)
+}
+
+fn manual_wins(rules: Vec<voco.core.VocabReplacement>, wrong: str, right: str) -> bool {
+    for i in 0..rules.len() {
+        let r = rules[i]
+        if r.wrong.contains(wrong) || wrong.contains(r.wrong) || right.contains(r.wrong) || r.right == wrong { return true }
+    }
+    false
+}
+
+fn active_dictionary(s: AppState) -> str {
+    if !s.cfg.auto_learn || s.dictionary.entries.is_empty() { return "" }
+    let rules = voco.core.parse_vocab_replacements(s.cfg.asr_terms)
+    let active = Dictionary {}
+    for i in 0..s.dictionary.entries.len() {
+        let term = s.dictionary.entries[i]
+        if !manual_wins(rules, term.wrong, term.right) {
+            active.entries.push(LearnedTerm { wrong: term.wrong.clone(), right: term.right.clone() })
+        }
+    }
+    std.json.encode_pretty(active)
+}
+
+// 用户把自动纠正的词改回去时，仅撤销旧规则。不能反向替换所有正确拼写。
+fn revise_dictionary(book: Dictionary, wrong: str, right: str) -> Dictionary {
+    let next = Dictionary {}
+    let undo = false
+    for i in 0..book.entries.len() {
+        let old = book.entries[i]
+        if old.wrong == right && old.right == wrong { undo = true }
+    }
+    if !undo && !right.is_empty() {
+        next.entries.push(LearnedTerm { wrong: wrong.clone(), right: right.clone() })
+    }
+    for i in 0..book.entries.len() {
+        let old = book.entries[i]
+        if old.wrong == wrong || (!right.is_empty() && old.wrong == right) { continue }
+        if next.entries.len() >= 256 { break }
+        let word = if !right.is_empty() && !undo && old.right == wrong { right.clone() } else { old.right.clone() }
+        next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: move word })
+    }
+    move next
+}
+
+fn change_dictionary(mut s: AppState, wrong: str, right: str) needs { voco.bridge.VocoMac, std.sys.Env } {
+    if !s.dictionary_readable || wrong.is_empty() || wrong == right { return }
+    if !right.is_empty() {
+        if !s.cfg.auto_learn || manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms),wrong,right) { return }
+    }
+    let next = revise_dictionary(s.dictionary,wrong,right)
+    let json = std.json.encode_pretty(next)
+    let ok = false
+    voco.bridge.with_cstr(dictionary_path()) { pc =>
+        voco.bridge.with_cstr(json) { jc =>
+            ok = voco.bridge.VocoMac.save_dictionary(pc, jc) != 0
+        }
+    }
+    s.dictionary_write_failed = !ok
+    if ok {
+        s.dictionary = move next
+        if s.dictionary.entries.is_empty() { s.show_dictionary = false }
+        sync_native(s)
+    }
+}
+
+test "纠正只保存词对，去重、改回、忘记和手动词库优先" {
+    let s = AppState {}
+    assert(s.cfg.auto_learn)
+    s.dictionary = revise_dictionary(s.dictionary,"维可","Voco")
+    s.dictionary = revise_dictionary(s.dictionary,"维可","Voco")
+    assert(s.dictionary.entries.len() == 1)
+    assert(active_dictionary(s).contains("维可"))
+    s.cfg.asr_terms = "维可=>别的词"
+    assert(!active_dictionary(s).contains("维可"))
+    s.dictionary = revise_dictionary(s.dictionary,"Voco","维可")
+    assert(s.dictionary.entries.is_empty())
+    s.dictionary = revise_dictionary(s.dictionary,"乔母","乔木")
+    s.dictionary = revise_dictionary(s.dictionary,"维可","Voco")
+    s.dictionary = revise_dictionary(s.dictionary,"乔母","")
+    assert(s.dictionary.entries.len()==1 && s.dictionary.entries[0].right=="Voco")
+    s.cfg.auto_learn = false
+    assert(active_dictionary(s).is_empty())
+}

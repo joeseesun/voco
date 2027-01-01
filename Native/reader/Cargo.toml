@@ -1,0 +1,15 @@
+[package]
+name = "voco_pokka"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pokka-core = { git = "https://github.com/bgub/pokka.git", rev = "8d1840109ff64c155fb13db591c2fbba710257be" }
+
+[profile.release]
+strip = "symbols"

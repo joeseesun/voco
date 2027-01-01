@@ -1,0 +1,11 @@
+# packaging/
+> L2 | Parent: [../AGENTS.md](../AGENTS.md)
+
+- background.swift 用 AppKit 绘制灰阶纸雕、文字和声波。
+- layout.py 将原生图标与快捷方式对齐到背景。
+- make-dmg.sh 合并两套分辨率，生成、签名并校验磁盘映像。
+
+画布为 680 × 424 点。窗口为 Finder 栏位留出 60 点。
+窗口只放应用与指向 /Applications 的符号链接。
+
+[PROTOCOL]: Update this header on change, then check AGENTS.md

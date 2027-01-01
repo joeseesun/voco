@@ -1,0 +1,373 @@
+// [INPUT]: 读取工具预设、程序路径、模型选项和提示词。
+// [OUTPUT]: 解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
+// [POS]: 为 AI 模型页检测工具。由运行时调用已选工具。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.agents
+
+pub struct DetectedAgent {
+    pub id: str
+    pub name: str
+    pub exe: str
+    pub path: str
+    pub version: str
+    pub custom_path: bool
+    pub status: str = ""
+    pub test_ticket: i32 = 0
+    pub started_ns: u64 = 0
+    pub list_ticket: i32 = 0
+    pub list_hint: str = ""
+    pub models: Vec<ModelGroup> = []
+    pub login_cmd: str
+    pub install_cmd: str
+}
+
+fn search_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    dirs.push("/opt/homebrew/bin")
+    dirs.push("/usr/local/bin")
+    if !home.is_empty() {
+        dirs.push("${home}/.local/bin")
+        dirs.push("${home}/.npm-global/bin")
+        dirs.push("${home}/.cargo/bin")
+        dirs.push("${home}/.bun/bin")
+        dirs.push("${home}/.volta/bin")
+        dirs.push("${home}/.blood/bin")
+        dirs.push("${home}/.nvm/current/bin")
+    }
+    if std.sys.Env.var_non_empty("PATH") is .Some(p) {
+        let parts = p.split(":")
+        for i in 0..parts.len() {
+            let d = parts[i].trim()
+            if !d.is_empty() {
+                let exists = false
+                for j in 0..dirs.len() {
+                    if dirs[j] == d { exists = true; break }
+                }
+                if !exists { dirs.push(d.clone()) }
+            }
+        }
+    }
+    move dirs
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn locate_exe(exe: str, custom: str, dirs: Vec<str>) -> (str, bool) needs { std.sys.Fs } {
+    if !custom.trim().is_empty() {
+        let c = custom.trim().clone()
+        if file_exists(c) { return (c, true) }
+    }
+    for i in 0..dirs.len() {
+        let candidate = "${dirs[i]}/${exe}"
+        if file_exists(candidate) {
+            return (candidate, false)
+        }
+    }
+    ("", false)
+}
+
+fn clean_version(raw: str) -> str {
+    let first = raw.trim()
+    let lines = first.lines()
+    let line = if lines.len() > 0 { lines[0].trim() } else { first }
+    let trimmed = try {
+        let paren = line.find("(")?
+        line[0..paren].trim()
+    } catch { NotFound {} => line }
+    let chars = 0u64
+    let i = 0u64
+    let n = trimmed.len()
+    let cut = n
+    while (i < n) {
+        if chars == 28 {
+            cut = i
+            break
+        }
+        let b = trimmed.byte(i)
+        let step = if (b & 0x80) == 0 { 1u64 }
+            else if (b & 0xE0) == 0xC0 { 2u64 }
+            else if (b & 0xF0) == 0xE0 { 3u64 }
+            else { 4u64 }
+        i = if i + step <= n { i + step } else { n }
+        chars += 1
+    }
+    if cut < n {
+        "${trimmed[0..cut]}…"
+    } else {
+        trimmed.clone()
+    }
+}
+
+fn probe_version(path: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(path)
+    std.sys.arg(mut cmd, "--version")
+    std.sys.timeout(mut cmd, 2_000_000_000u64)
+    let out = std.sys.run_bytes(cmd, 4096u64) catch { _ => return "" }
+    if out.timed_out || out.truncated || !(out.status is .Code { code: 0 }) { return "" }
+    let text = out.stdout.to_str() catch { _ => "" }
+    if !text.trim().is_empty() {
+        clean_version(text)
+    } else {
+        let err = out.stderr.to_str() catch { _ => "" }
+        clean_version(err)
+    }
+}
+
+pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let dirs = search_dirs()
+    let catalog = voco.presets.agent_presets()
+    let found: Vec<DetectedAgent> = []
+    for i in 0..catalog.len() {
+        let a = catalog[i]
+        let override_path = if voco.config.get_saved_provider(cfg, a.id) is .Some(sp) {
+            sp.cli_path.clone()
+        } else {
+            ""
+        }
+        let (path, is_custom) = locate_exe(a.exe, override_path, dirs)
+        if path.is_empty() && a.id == "cli-antigravity" {
+            let extra: Vec<str> = []
+            if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+                extra.push("${home}/.antigravity/bin")
+                extra.push("${home}/.antigravity/antigravity/bin")
+            }
+            extra.push("/Applications/Antigravity.app/Contents/Resources/app/bin")
+            let (alternate, _) = locate_exe(a.exe, "", extra)
+            path = alternate
+        }
+        if !path.is_empty() {
+            let ver = probe_version(path)
+            found.push(DetectedAgent {
+                id: a.id.clone()
+                name: a.name.clone()
+                exe: a.exe.clone()
+                path: move path
+                version: move ver
+                custom_path: is_custom
+                login_cmd: a.login_cmd.clone()
+                install_cmd: a.install_cmd.clone()
+            })
+        }
+    }
+    move found
+}
+
+pub fn build_prompt_args(agent_id: str, model: str, effort: str, prompt: str) -> Vec<str> {
+    let args: Vec<str> = []
+    let mdl = model.trim()
+    let eff = effort.trim()
+    match agent_id {
+        "cli-claude" => {
+            args.push("-p")
+            args.push(prompt.clone())
+            if !mdl.is_empty() {
+                args.push("--model")
+                args.push(mdl.clone())
+            }
+            if !eff.is_empty() {
+                args.push("--effort")
+                args.push(eff.clone())
+            }
+        }
+        "cli-codex" => {
+            args.push("exec")
+            if !mdl.is_empty() {
+                args.push("-m")
+                args.push(mdl.clone())
+            }
+            if !eff.is_empty() {
+                args.push("-c")
+                args.push("model_reasoning_effort=\"${eff}\"")
+            }
+            args.push(prompt.clone())
+        }
+        "cli-antigravity" => {
+            args.push("--disable-slash-commands")
+            if !mdl.is_empty() {
+                args.push("--model")
+                args.push(mdl.clone())
+            }
+            if !eff.is_empty() {
+                args.push("--effort")
+                args.push(eff.clone())
+            }
+            args.push("-p")
+            args.push(prompt.clone())
+        }
+        "cli-qwen" | "cli-kimi" | "cli-grok" | "cli-dsh" => {
+            args.push("-p")
+            args.push(prompt.clone())
+            if !mdl.is_empty() {
+                args.push("-m")
+                args.push(mdl.clone())
+            }
+        }
+        "cli-opencode" | "cli-kilo" => {
+            args.push("run")
+            if !mdl.is_empty() {
+                args.push("-m")
+                args.push(mdl.clone())
+            }
+            args.push(prompt.clone())
+        }
+        _ => {
+            args.push("-p")
+            args.push(prompt.clone())
+        }
+    }
+    move args
+}
+
+// ==== 最近输入的手动操作限时 25 秒。 ====
+pub fn run_agent_prompt(agent_path: str, agent_id: str, model: str, effort: str, prompt: str) -> Result<str, str> needs { std.sys.Process } {
+    if agent_path.trim().is_empty() {
+        return .Err("找不到这个 AI 工具，请检查安装位置")
+    }
+    let cmd = std.sys.command(agent_path)
+    let args = build_prompt_args(agent_id, model, effort, prompt)
+    for i in 0..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    std.sys.timeout(mut cmd, 25_000_000_000u64)
+    let out = std.sys.run_bytes(cmd, 262_144u64) catch { _ => return .Err("无法启动这个 AI 工具，请检查安装位置") }
+    if out.timed_out { return .Err("请求超时，请重试") }
+    if out.truncated { return .Err("工具返回的文字过长") }
+    let text = (out.stdout.to_str() catch { _ => "" }).trim().clone()
+    if !(out.status is .Code { code: 0 }) || text.is_empty() {
+        let err = out.stderr.to_str() catch { _ => "" }
+        return .Err(friendly_error("${err}\n${text}"))
+    }
+    if agent_id == "cli-antigravity" && warning(text) { return .Err(friendly_error(text)) }
+    .Ok(text)
+}
+
+// ==== 仅把已知的末行警告当作失败。正文提到错误时保留原文。 ====
+pub fn warning(text: str) -> bool {
+    let lines = text.trim().lines()
+    if lines.is_empty() { return false }
+    let line = lines[lines.len() - 1].trim()
+    if !line.starts_with("⚠") { return false }
+    let tail = line["⚠".len()..line.len()].trim()
+    for prefix in ["RESOURCE_EXHAUSTED", "PERMISSION_DENIED", "Verification Required", "Agent execution terminated", "Individual quota reached", "Third-party quota reached", "There was a network issue", "Your AI credits balance", "This service has been disabled", "Our servers are experiencing high traffic"] {
+        if tail.starts_with(prefix) { return true }
+    }
+    false
+}
+
+pub fn friendly_error(detail: str) -> str {
+    let m = std.text.ascii_lower_str(detail)
+    if m.contains("quota reached") || m.contains("resource_exhausted") || m.contains("credits balance") {
+        return "可用额度不足，请换个模型或稍后重试"
+    }
+    if m.contains("model not found") || m.contains("unknown model") || m.contains("model is unavailable") || m.contains("invalid model") {
+        return "该模型不可用，请重新选择模型"
+    }
+    if m.contains("service has been disabled") { return "此账号的服务已停用，请检查账号状态" }
+    if m.contains("permission_denied") { return "此账号没有使用权限，请检查账号设置" }
+    if m.contains("high traffic") { return "服务繁忙，请稍后重试" }
+    if m.contains("authenticat") || m.contains("not logged in") || m.contains("login required") || m.contains("unauthorized") || m.contains("verification required") {
+        return "请在终端登录并完成验证，然后重试"
+    }
+    if m.contains("timeout") || m.contains("timed out") { return "请求超时，请重试" }
+    if m.contains("network") || m.contains("connection refused") { return "连接失败，请检查网络或代理" }
+    if m.contains("flag provided") || m.contains("flags provided") { return "工具不支持当前参数，请检查版本" }
+    if m.contains("launch failed") { return "无法启动工具，请检查程序位置" }
+    if m.contains("empty output") || m.trim().is_empty() { return "工具没有返回文字，请重试" }
+    "调用失败，请在终端检查工具或更换模型"
+}
+
+// ==== 只按已知深度后缀分组。点选时传回工具列出的完整 ID。 ====
+pub struct ModelGroup {
+    pub name: str
+    pub family: str
+    pub ids: Vec<str> = []
+    pub levels: Vec<str> = []
+}
+
+pub fn parse_models(raw: str) -> Vec<ModelGroup> {
+    let groups: Vec<ModelGroup> = []
+    for line in raw.lines() {
+        let fields = line.trim().split("\t")
+        if fields.len() < 2 { continue }
+        let id = fields[0].trim()
+        let name = fields[1].trim()
+        if id.is_empty() || name.is_empty() || id.starts_with("-") || id.contains(" ") { continue }
+        let family = id.clone()
+        let label = name.clone()
+        let level = ""
+        for suffix in ["low", "medium", "high", "xhigh", "max", "minimal"] {
+            if id.ends_with("-${suffix}") && id.len() > suffix.len() + 1 {
+                family = id[0..id.len()-suffix.len()-1].clone()
+                level = suffix.clone()
+                let at = name.find(" (") ?? name.len()
+                label = name[0..at].clone()
+                break
+            }
+        }
+        let idx = groups.len()
+        for j in 0..groups.len() {
+            if groups[j].family == family { idx = j; break }
+        }
+        if idx == groups.len() { groups.push(ModelGroup { name: label, family }) }
+        if groups[idx].ids.contains(id) { continue }
+        groups[idx].ids.push(id.clone())
+        groups[idx].levels.push(level)
+    }
+    move groups
+}
+
+test "build prompt args for major cli agents" {
+    let claude = build_prompt_args("cli-claude", "claude-sonnet-5-5", "medium", "hello")
+    assert(claude.len() == 6)
+    assert(claude[0] == "-p")
+    assert(claude[2] == "--model")
+    assert(claude[4] == "--effort")
+
+    let codex = build_prompt_args("cli-codex", "gpt-5.6-codex", "high", "hi")
+    assert(codex[0] == "exec")
+    assert(codex[1] == "-m")
+    assert(codex[3] == "-c")
+
+    let opencode = build_prompt_args("cli-opencode", "", "", "test")
+    assert(opencode.len() == 2)
+    assert(opencode[0] == "run")
+}
+
+test "clean_version truncates long utf8 safely" {
+    let long_cjk = "执行失败：这是一个非常非常非常非常非常非常非常非常非常非常长的中文错误信息"
+    let out = clean_version(long_cjk)
+    assert(out.ends_with("…"))
+    let short_cjk = "登录已过期，请先运行登录命令"
+    assert(clean_version(short_cjk) == short_cjk)
+}
+
+test "Antigravity 使用长参数，保留旧模型和思考深度" {
+    let agy = build_prompt_args("cli-antigravity", "gemini-4-hydrogen", "high", "测试")
+    assert(agy.len() == 7 && agy[0] == "--disable-slash-commands")
+    assert(agy[1] == "--model" && agy[2] == "gemini-4-hydrogen")
+    assert(agy[3] == "--effort" && agy[4] == "high" && agy[5] == "-p" && agy[6] == "测试")
+    let exact = build_prompt_args("cli-antigravity", "gemini-4-neon-xhigh", "", "OK")
+    assert(exact.len() == 5 && exact[2] == "gemini-4-neon-xhigh" && exact[3] == "-p")
+    let def = build_prompt_args("cli-antigravity", "", "", "OK")
+    assert(def.len() == 3 && def[1] == "-p")
+}
+
+test "模型列表忽略提示与重复项，不猜测未知深度" {
+    let groups = parse_models("Fetching available models...\nabc-high\tABC (High)\r\nabc-low\tABC (Low)\nabc-high\tABC (High)\nodd-thing\tOther (Preview)\n")
+    assert(groups.len() == 2 && groups[0].ids.len() == 2)
+    assert(groups[0].name == "ABC" && groups[0].family == "abc")
+    assert(groups[0].levels[1] == "low" && groups[0].ids[1] == "abc-low")
+    assert(groups[1].levels[0] == "" && groups[1].name == "Other (Preview)")
+}
+
+test "区分登录、模型、额度和普通正文" {
+    assert(friendly_error("authentication required").contains("登录"))
+    assert(friendly_error("unknown model").contains("模型"))
+    assert(warning("partial\n⚠ Individual quota reached. Resets in 1h."))
+    assert(!warning("⚠ Individual quota reached.\n正常正文"))
+    assert(!warning("⚠ 请留意"))
+}

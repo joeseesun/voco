@@ -1,0 +1,514 @@
+// [INPUT]: 读取模型预设、账号草稿和工具探测结果。
+// [OUTPUT]: 按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
+// [POS]: AI 模型页发出配置和测试消息。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn provider_is_listed(s: voco.AppState, id: str) -> bool {
+    if s.cfg.default_provider == id { return true }
+    if is_llm_configured_ui(s, id) { return true }
+    for i in 0..s.cfg.providers.len() {
+        if s.cfg.providers[i].id == id { return true }
+    }
+    false
+}
+
+fn draw_gallery_group(p: Palette, s: voco.AppState, provs: Vec<voco.presets.ProviderPreset>, group_key: str, group_title: str, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let idxs: Vec<u64> = []
+    for i in 0..provs.len() {
+        if provs[i].group == group_key { idxs.push(i) }
+    }
+    if idxs.is_empty() { return }
+    v.col("gg_${group_key}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        group_label(p, mut v, "gl_${group_key}", group_title)
+        let row_cnt = (idxs.len() + 1) / 2
+        for r in 0..row_cnt {
+            v.row("gr_${group_key}_${r}", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                for c in 0..2u64 {
+                    let k = r * 2 + c
+                    if k < idxs.len() {
+                        let pi = idxs[k]
+                        let pr = provs[pi]
+                        let tile_st = v.style(ui.Style {
+                            bg: .Some(p.card)
+                            hover_bg: .Some(p.surface)
+                            pressed_bg: .Some(p.surface_press)
+                            border_w: 1.0
+                            border: .Some(p.border)
+                            hover_border: .Some(p.border_hover)
+                            radius: 10.0
+                            pad: ui.Insets.xy(11.0, 10.0)
+                        })
+                        v.row("gt_${pi}", ui.Box { w: .Fill, gap: 9.0, style: tile_st, align: .Center }) { mut v =>
+                            brand_mark(p, s, mut v, "gm_${pi}", pr.id, pr.name)
+                            v.col("gmeta_${pi}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                v.text("gn_${pi}", pr.name, lbl_st)
+                                v.text("gb_${pi}", pr.blurb, mut_st)
+                            }
+                        }
+                        v.on_click(.EditProvider(pi))
+                    } else {
+                        v.spacer("gpad_${group_key}_${r}_${c}", .Fill, .Fixed(1.0))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let sec_st = st_secondary(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let ok_st = st_ok(p, mut v)
+    let card_st = st_card(p, mut v)
+    let grp_st = st_card_grouped(p, mut v)
+    let fld_st = st_field(p, mut v)
+    let provs = voco.presets.llm_presets()
+    let is_dark = s.cfg.theme == "dark"
+
+    if s.provider_view_mode == 0 {
+        // Jot List View: clean active/configured services + "添加服务"
+        v.col("api_list_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            v.row("api_list_hdr", ui.Box { w: .Fill, pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 }, align: .Center }) { mut v =>
+                let gst = st_group(p, mut v)
+                v.text("al_lbl", "可选服务", gst)
+                v.spacer("al_sp", .Fill, .Fixed(1.0))
+                icon_quiet_btn(p, mut v, "btn_add_prov", s.icons.plus.pick(is_dark), "添加服务", .OpenProviderGallery)
+            }
+            let listed: Vec<u64> = []
+            for i in 0..provs.len() {
+                if provider_is_listed(s, provs[i].id) { listed.push(i) }
+            }
+            if listed.is_empty() {
+                listed.push(0u64) // Default DeepSeek row if none configured
+            }
+            v.col("api_rows_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                for k in 0..listed.len() {
+                    if k > 0 { divider(p, mut v, "ard_${k}") }
+                    let pi = listed[k]
+                    let pr = provs[pi]
+                    let selected = s.cfg.default_provider == pr.id
+                    let eff_mdl = voco.config.effective_provider_model(s.cfg, pr.id)
+                    let mdl_txt = if !eff_mdl.is_empty() { eff_mdl } else { pr.model.clone() }
+                    let has_key = is_llm_configured_ui(s, pr.id)
+                    let key_note = if !pr.needs_key { "无需密钥" }
+                        else if has_key { "已保存密钥" }
+                        else { "点「编辑」填写密钥" }
+                    let sub_line = if mdl_txt.is_empty() { key_note } else { "${mdl_txt}  ·  ${key_note}" }
+                    let hit_st = v.style(ui.Style {
+                        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+                        hover_bg: .Some(p.surface)
+                        pressed_bg: .Some(p.surface_press)
+                        radius: 6.0
+                        pad: ui.Insets.xy(4.0, 11.0)
+                    })
+                    v.row("pr_row_${pi}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.row("pr_hit_${pi}", ui.Box { w: .Fill, gap: 11.0, style: hit_st, align: .Center }) { mut v =>
+                            radio_dot(p, mut v, "pr_dot_${pi}", selected)
+                            brand_mark(p, s, mut v, "pr_bm_${pi}", pr.id, pr.name)
+                            v.col("pr_meta_${pi}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("pr_name_${pi}", pr.name, lbl_st)
+                                v.text("pr_sub_${pi}", sub_line, mut_st)
+                            }
+                        }
+                        v.on_click(.SelectApiProviderDefault(pi))
+                        quiet_btn(p, mut v, "pr_edit_${pi}", "编辑", .EditProvider(pi))
+                    }
+                }
+            }
+            if !s.llm_status.is_empty() {
+                let lst = st_status(p, mut v, s.llm_status)
+                v.text("api_list_stat", s.llm_status, lst)
+            }
+            caption(p, mut v, "api_cap", "密钥由服务商提供，在服务商网站上通常叫 API Key。")
+        }
+    } else if s.provider_view_mode == 1 {
+        // Jot Provider Gallery View
+        v.col("api_gal_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            v.row("gal_hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                icon_quiet_btn(p, mut v, "gal_back", s.icons.chevron_left.pick(is_dark), "返回", .CloseProviderEditor)
+                v.text("gal_title", "添加服务", lbl_st)
+                v.spacer("gal_sp", .Fill, .Fixed(1.0))
+            }
+            draw_gallery_group(p, s, provs, "cn", "国内服务", mut v)
+            draw_gallery_group(p, s, provs, "global", "海外服务", mut v)
+            draw_gallery_group(p, s, provs, "relay", "多模型平台", mut v)
+            draw_gallery_group(p, s, provs, "local", "本机服务", mut v)
+            draw_gallery_group(p, s, provs, "custom", "自定义", mut v)
+        }
+    } else {
+        // Jot Provider Editor View with live Fetch Models
+        let cur = provs[s.selected_llm_idx]
+        v.col("api_ed_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            v.row("ed_hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                icon_quiet_btn(p, mut v, "ed_back", s.icons.chevron_left.pick(is_dark), "返回", .CloseProviderEditor)
+                brand_mark(p, s, mut v, "ed_bm", cur.id, cur.name)
+                v.col("ed_title_col", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("ed_name", cur.name, lbl_st)
+                    v.text("ed_blurb", cur.blurb, mut_st)
+                }
+                v.spacer("ed_sp", .Fill, .Fixed(1.0))
+                if s.llm_has_key {
+                    quiet_btn(p, mut v, "ed_clr_k", "移除密钥", .ClearLlmKey)
+                }
+            }
+
+            v.col("ed_card", ui.Box { w: .Fill, gap: 12.0, style: card_st }) { mut v =>
+                if cur.id == "custom" {
+                    v.row("proto_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("proto_lbl", "兼容的接口格式", sec_st)
+                        v.spacer("proto_sp", .Fill, .Fixed(1.0))
+                        pill_btn(p, mut v, "proto_oa", "OpenAI", s.edit_llm_protocol != "anthropic", .SetCustomProtocol(false))
+                        pill_btn(p, mut v, "proto_an", "Anthropic", s.edit_llm_protocol == "anthropic", .SetCustomProtocol(true))
+                    }
+                }
+
+                // Base URL
+                v.col("ed_url_c", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                    v.text("ed_url_l", "服务地址", sec_st)
+                    v.field("llm_base", "https://api.example.com/v1", s.edit_llm_base, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                        .EditField { field: .LlmBaseUrl, value: move val }
+                    }
+                }
+
+                // API Key + Paste
+                if cur.needs_key {
+                    v.col("ed_key_c", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.row("ed_key_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            v.text("ed_key_l", "API 密钥", sec_st)
+                            v.spacer("ed_key_sp", .Fill, .Fixed(1.0))
+                            v.text("ed_key_st", if s.llm_has_key { "✓ 已保存" } else { "未填写" }, if s.llm_has_key { ok_st } else { mut_st })
+                        }
+                        v.row("ed_key_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.field("llm_key", if s.llm_has_key { "留空继续使用原密钥" } else { "粘贴服务商提供的密钥（API Key）" }, s.edit_llm_key, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                                .EditField { field: .LlmKey, value: move val }
+                            }
+                            icon_ghost_lbl_btn(p, mut v, "btn_paste_lk", s.icons.paste.pick(is_dark), "粘贴", .PasteLlmKey)
+                        }
+                    }
+                }
+
+                // Model + Live Fetch
+                v.col("ed_mdl_c", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.row("ed_mdl_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        v.text("ed_mdl_l", "模型", sec_st)
+                        v.spacer("ed_mdl_sp", .Fill, .Fixed(1.0))
+                        if !s.fetch_models_status.is_empty() {
+                            let fmst = st_status(p, mut v, s.fetch_models_status)
+                            v.text("fm_stat", s.fetch_models_status, fmst)
+                        }
+                    }
+                    v.row("ed_mdl_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.field("llm_model", "模型名称", s.edit_llm_model, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                            .EditField { field: .LlmModel, value: move val }
+                        }
+                        icon_ghost_lbl_btn(p, mut v, "btn_fetch_mdl", s.icons.refresh.pick(is_dark), if s.busy_fetch_models { "正在获取…" } else { "获取模型列表" }, .FetchProviderModels)
+                    }
+
+                    // Show live fetched catalog (searchable) when fetched for this provider
+                    if s.fetched_provider_id == cur.id && !s.fetched_models.is_empty() {
+                        v.field("mdl_search", "搜索 ${s.fetched_models.len()} 个可用模型…", s.edit_model_search, ui.FieldSpec { style: fld_st, h: .Fixed(30.0) }) { move val =>
+                            .EditField { field: .ModelCatalogSearch, value: move val }
+                        }
+                        let q = s.edit_model_search.trim()
+                        let hit_idxs: Vec<u64> = []
+                        for j in 0..s.fetched_models.len() {
+                            if q.is_empty() || s.fetched_models[j].contains(q) {
+                                hit_idxs.push(j)
+                                if hit_idxs.len() >= 12 { break }
+                            }
+                        }
+                        let rows = (hit_idxs.len() + 1) / 2
+                        for r in 0..rows {
+                            v.row("fm_r_${r}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                for c in 0..2u64 {
+                                    let k = r * 2 + c
+                                    if k < hit_idxs.len() {
+                                        let idx = hit_idxs[k]
+                                        let mn = s.fetched_models[idx]
+                                        pill_btn(p, mut v, "fm_p_${idx}", mn, s.edit_llm_model == mn, .PickFetchedModel(idx))
+                                    } else {
+                                        v.spacer("fm_sp_${r}_${c}", .Fill, .Fixed(1.0))
+                                    }
+                                }
+                            }
+                        }
+                    } else if !cur.models.is_empty() {
+                        // Latest Sip preset chips
+                        v.row("pm_chips", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            let n = if cur.models.len() > 3 { 3u64 } else { cur.models.len() }
+                            for j in 0..n {
+                                let mn = cur.models[j]
+                                pill_btn(p, mut v, "lpm_${j}", mn, s.edit_llm_model == mn, .PickLlmPresetModel(j))
+                            }
+                        }
+                    }
+                }
+
+                divider(p, mut v, "ed_div")
+                v.row("ed_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    ghost_btn(p, mut v, "btn_test_llm", if s.busy_test_llm { "测试中…" } else { "测试连接" }, .TestLlm)
+                    if !s.llm_status.is_empty() {
+                        let lst = st_status(p, mut v, s.llm_status)
+                        v.text("llm_stat", s.llm_status, lst)
+                    }
+                    v.spacer("eda_sp", .Fill, .Fixed(1.0))
+                    primary_btn(p, mut v, "btn_save_llm", "保存并设为默认", .SaveLlm(true))
+                }
+            }
+        }
+    }
+}
+
+// ==== 只翻译显示名称。工具仍接收原始参数。 ====
+fn effort_label(value: str) -> str {
+    match value {
+        "minimal" => "最低"
+        "low" => "低"
+        "medium" => "中"
+        "high" => "高"
+        "xhigh" => "最高"
+        "max" => "最大"
+        _ => value.clone()
+    }
+}
+
+fn show_install_command(platform: voco.DesktopPlatform, command: str) -> bool {
+    platform is .Mac || !(command.starts_with("brew ") || command.contains("| bash") || command.contains("| sh"))
+}
+
+fn draw_agy_models(p: Palette, mut v: ui.View<voco.Msg>, ag: voco.agents.DetectedAgent, i: u64, model: str, effort: str) {
+    let note = st_muted(p, mut v)
+    v.row("agy_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        pill_btn(p, mut v, "agy_default", "默认模型", model.is_empty(), .SelectAgentModel(i, ""))
+        if !ag.models.is_empty() { v.text("agy_help", "选择模型和思考深度", note) }
+        v.spacer("agy_space", .Fill, .Fixed(1.0))
+        if ag.list_ticket == 0 { quiet_btn(p, mut v, "agy_refresh", "刷新模型", .RefreshAgentModels(i)) }
+    }
+    if !ag.list_hint.is_empty() { v.text("agy_hint", ag.list_hint, note) }
+    for j in 0..ag.models.len() {
+        let group = ag.models[j]
+        v.row("agy_group_${j}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.text("agy_name", group.name, note)
+            v.spacer("agy_gap", .Fill, .Fixed(1.0))
+            for level in ["", "minimal", "low", "medium", "high", "xhigh", "max"] {
+                for k in 0..group.ids.len() {
+                    if group.levels[k] != level { continue }
+                    let id = group.ids[k]
+                    let label = if level.is_empty() { "选择" } else { effort_label(level) }
+                    let active = model == id || (model == group.family && effort == level)
+                    pill_btn(p, mut v, "agy_level_${k}", label, active, .SelectAgentModel(i, id.clone()))
+                }
+            }
+        }
+    }
+}
+
+fn draw_agents_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let sec_st = st_secondary(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let card_st = st_card(p, mut v)
+    let grp_st = st_card_grouped(p, mut v)
+    let fld_st = st_field(p, mut v)
+    let is_dark = s.cfg.theme == "dark"
+
+    v.col("ag_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        v.row("ag_hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let gst = st_group(p, mut v)
+            v.text("ag_title", "本机工具", gst)
+            v.spacer("ag_sp", .Fill, .Fixed(1.0))
+            v.text("ag_conc_l", "同时处理的任务数", mut_st)
+            pill_btn(p, mut v, "conc_1", "1", s.cfg.cli_max_concurrency == 1, .SetConcurrency(1))
+            pill_btn(p, mut v, "conc_3", "3", s.cfg.cli_max_concurrency == 3, .SetConcurrency(3))
+            pill_btn(p, mut v, "conc_6", "6", s.cfg.cli_max_concurrency == 6, .SetConcurrency(6))
+            icon_quiet_btn(p, mut v, "btn_rescan_ag", s.icons.refresh.pick(is_dark), "重新查找", .ScanAgents)
+        }
+
+        if s.agents.is_empty() {
+            v.col("ag_empty", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
+                v.text("age_t", "这台电脑上还没找到 AI 工具", lbl_st)
+                v.text("age_d", "安装并登录 Claude Code 或 Codex 等工具后，点「重新查找」。", mut_st)
+            }
+        } else {
+            v.col("ag_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                for i in 0..s.agents.len() {
+                    if i > 0 { divider(p, mut v, "agd_${i}") }
+                    let ag = s.agents[i]
+                    let is_def = s.cfg.default_provider == ag.id
+                    let cur_mdl = voco.config.effective_agent_model(s.cfg, ag.id)
+                    let cur_eff = voco.config.effective_agent_effort(s.cfg, ag.id)
+                    let expanded = s.expanded_agent_idx == i
+                    let mdl_badge = if cur_mdl.is_empty() { "默认模型" } else { cur_mdl.clone() }
+                    if ag.id == "cli-antigravity" {
+                        for group in ag.models {
+                            for k in 0..group.ids.len() {
+                                if group.ids[k] == cur_mdl {
+                                    let level = group.levels[k]
+                                    mdl_badge = if level.is_empty() { group.name.clone() } else { "${group.name} · ${effort_label(level)}" }
+                                }
+                            }
+                        }
+                    }
+                    let version = if ag.version.is_empty() { "" } else { "${ag.version}  ·  " }
+                    let sub_meta = if !cur_eff.is_empty() {
+                        "${version}${mdl_badge}  ·  思考深度 ${effort_label(cur_eff)}"
+                    } else {
+                        "${version}${mdl_badge}"
+                    }
+                    let hit_st = v.style(ui.Style {
+                        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+                        hover_bg: .Some(p.surface)
+                        pressed_bg: .Some(p.surface_press)
+                        radius: 6.0
+                        pad: ui.Insets.xy(4.0, 6.0)
+                    })
+
+                    v.col("ag_wrap_${i}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
+                        v.row("ag_row_${i}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                            v.row("ag_hit_${i}", ui.Box { w: .Fill, gap: 10.0, style: hit_st, align: .Center }) { mut v =>
+                                radio_dot(p, mut v, "ag_dot_${i}", is_def)
+                                brand_mark(p, s, mut v, "ag_bm_${i}", ag.id, ag.name)
+                                v.col("ag_meta_${i}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("ag_n_${i}", ag.name, lbl_st)
+                                    v.text("ag_v_${i}", sub_meta, mut_st)
+                                }
+                            }
+                            v.on_click(.SetAgentDefault(i))
+                            quiet_btn(p, mut v, "ag_mdl_${i}", if expanded { "收起" } else { "模型" }, .ToggleAgentEditor(i))
+                            quiet_btn(p, mut v, "ag_test_${i}", if ag.test_ticket != 0 { "测试中…" } else { "测试" }, .TestAgent(i))
+                        }
+
+                        if !ag.status.is_empty() {
+                            let ast = st_status(p, mut v, ag.status)
+                            v.row("ag_feedback_${i}", ui.Box { w: .Fill, pad: ui.Insets { left: 70.0, top: 0.0, right: 0.0, bottom: 3.0 } }) { mut v =>
+                                v.text("ag_st_${i}", ag.status, ast)
+                            }
+                        }
+                        if expanded {
+                            let ed_bg = v.style(ui.Style {
+                                bg: .Some(p.surface)
+                                border_w: 1.0
+                                border: .Some(p.border)
+                                radius: 8.0
+                                pad: ui.Insets.all(10.0)
+                            })
+                            v.col("ag_ed_${i}", ui.Box { w: .Fill, gap: 8.0, style: ed_bg }) { mut v =>
+                                let preset_opt = voco.presets.find_agent_preset(ag.id)
+                                if preset_opt is .Some(ap) {
+                                    if ag.id == "cli-antigravity" {
+                                        draw_agy_models(p, mut v, ag, i, cur_mdl, cur_eff)
+                                    } else if !ap.models.is_empty() {
+                                        v.text("ag_ml_${i}", "选择模型", mut_st)
+                                        v.row("ag_mp_${i}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                            pill_btn(p, mut v, "ag_mdef_${i}", "默认", cur_mdl.is_empty(), .SelectAgentModel(i, ""))
+                                            let max_m = if ap.models.len() > 3 { 3u64 } else { ap.models.len() }
+                                            for j in 0..max_m {
+                                                let mn = ap.models[j]
+                                                pill_btn(p, mut v, "ag_m_${i}_${j}", mn, cur_mdl == mn, .SelectAgentModel(i, mn.clone()))
+                                            }
+                                        }
+                                        if ap.models.len() > 3 {
+                                            v.row("ag_mp2_${i}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                                for j in 3..ap.models.len() {
+                                                    let mn = ap.models[j]
+                                                    pill_btn(p, mut v, "ag_m_${i}_${j}", mn, cur_mdl == mn, .SelectAgentModel(i, mn.clone()))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !ap.efforts.is_empty() {
+                                        v.row("ag_ef_${i}", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                            v.text("ag_efl_${i}", "思考深度", mut_st)
+                                            pill_btn(p, mut v, "ag_edef_${i}", "默认", cur_eff.is_empty(), .SelectAgentEffort(i, ""))
+                                            for k in 0..ap.efforts.len() {
+                                                let ef = ap.efforts[k]
+                                                pill_btn(p, mut v, "ag_e_${i}_${k}", effort_label(ef), cur_eff == ef, .SelectAgentEffort(i, ef.clone()))
+                                            }
+                                        }
+                                    }
+                                }
+                                v.row("ag_cust_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                    v.field("ag_fld_${i}", "自定义模型名（留空用默认）", s.edit_agent_model, ui.FieldSpec { style: fld_st, h: .Fixed(30.0) }) { move val =>
+                                        .EditField { field: .AgentCustomModel, value: move val }
+                                    }
+                                    ghost_btn(p, mut v, "ag_msave_${i}", "保存", .SaveAgentCustomModel(i))
+                                    quiet_btn(p, mut v, "ag_path_${i}", "选择程序…", .PickAgentPath(i))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        caption(p, mut v, "ag_cap", "使用工具里登录的账号。工具可能会把文字发送到云端。")
+
+        // ==== 安装目录与探测共用工具预设。 ====
+        let cat_row_st = v.style(ui.Style {
+            bg: .Some(p.card)
+            hover_bg: .Some(p.surface)
+            pressed_bg: .Some(p.surface_press)
+            border_w: 1.0
+            border: .Some(p.border)
+            hover_border: .Some(p.border_hover)
+            radius: 10.0
+            pad: ui.Insets.xy(14.0, 10.0)
+        })
+        v.row("cat_tog", ui.Box { w: .Fill, style: cat_row_st, align: .Center }) { mut v =>
+            v.text("ct_lbl", if s.catalog_open { "收起工具列表" } else { "查看支持的工具和安装命令" }, sec_st)
+            v.spacer("ct_sp", .Fill, .Fixed(1.0))
+            let arr_ic = if s.catalog_open { s.icons.chevron_up.pick(is_dark) } else { s.icons.chevron_down.pick(is_dark) }
+            if !ui.ImageId.is_none(arr_ic) {
+                v.image("ct_arr_ic", ui.Size { w: 14.0, h: 14.0 }, arr_ic)
+            } else {
+                v.text("ct_arr", if s.catalog_open { "▴" } else { "▾" }, mut_st)
+            }
+        }
+        v.on_click(.ToggleAgentCatalog)
+
+        if s.catalog_open {
+            let all = voco.presets.agent_presets()
+            v.col("cat_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                for i in 0..all.len() {
+                    if i > 0 { divider(p, mut v, "cd_${i}") }
+                    let a = all[i]
+                    let show = show_install_command(s.platform, a.install_cmd)
+                    v.row("cat_${i}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 9.0), align: .Center }) { mut v =>
+                        v.col("cm_${i}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                            v.text("cn_${i}", a.name, lbl_st)
+                            v.text("ci_${i}", if show { a.install_cmd } else { "请到工具官网查看 Windows 安装方法" }, mut_st)
+                        }
+                        if show {
+                            quiet_btn(p, mut v, "cc_${i}", if s.copied_install_idx == i { "✓ 已复制" } else { "复制命令" }, .CopyAgentInstall(i))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_models_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let is_dark = s.cfg.theme == "dark"
+    v.col("models", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        let id = s.cfg.default_provider
+        let name = if voco.presets.find_agent_preset(id) is .Some(agent) { agent.name.clone() }
+            else if voco.presets.find_llm_preset(id) is .Some(api) { api.name.clone() }
+            else { id.clone() }
+        let hint = if name.is_empty() { "选择帮你润色、翻译和改写的 AI。" } else { "选择帮你润色和改写的 AI。当前选择了 ${name}。" }
+        caption(p, mut v, "m_hdr", hint)
+        v.row("m_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            mode_card(p, mut v, "mc_api", s.icons.cloud.pick(is_dark), "API", "AI 服务", "用密钥连接，或使用本机服务", s.model_tab is .Api, .SelectModelSub(.Api))
+            mode_card(p, mut v, "mc_cli", s.icons.terminal.pick(is_dark), "CLI", "本机 AI 工具", "使用已登录的 Claude Code 等", s.model_tab is .Agents, .SelectModelSub(.Agents))
+        }
+        if s.model_tab is .Api {
+            draw_api_models_section(p, s, mut v)
+        } else {
+            draw_agents_section(p, s, mut v)
+        }
+    }
+}

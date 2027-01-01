@@ -1,0 +1,488 @@
+// [INPUT]: 读取目标架构、本机模型目录、文件名、运行库和音频。
+// [OUTPUT]: 提供离线模型列表、安装状态、用途说明和转写结果。
+// [POS]: 为语音识别页查找可用模型，按引擎调用本机程序。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.local_asr
+
+pub struct LocalAsrModel {
+    pub id: str
+    pub name: str
+    pub engine: str       // "sensevoice-onnx" | "tinyasr" | "paraformer" | "qwen3" | "cohere" | "sensevoice-gguf" | "whisper" | "apple"
+    pub path: str
+    pub runner_path: str  // "builtin" | crispasr path | cohere runtime dir | whisper-cli path | "system" | ""
+    pub size_mb: u64
+    pub source: str       // "内置" | "Voco" | "Sip" | "Zap" | "SubCast" | "Rockshot" | "Screen Studio" | "本机" | "可下载" | "系统"
+    pub note: str
+    pub installed: bool
+    pub downloadable: bool
+    pub ready: bool
+}
+
+struct CatalogSpec {
+    id: str
+    name: str
+    engine: str
+    file: str
+    size_mb: u64
+    note: str
+}
+
+struct DiscoveredFile {
+    fname: str
+    full_path: str
+    size_bytes: u64
+    source: str
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn find_crispasr(arm: bool) -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home.is_empty() { return "" }
+    let cands: Vec<str> = [
+        "${home}/Library/Application Support/Voco/bin/crispasr-v0.8.54/crispasr-macos-arm64/crispasr",
+        "${home}/Library/Application Support/Voco/bin/crispasr-v0.8.54/crispasr-macos-x86_64/crispasr",
+        "${home}/Library/Application Support/ai.qiaomu.sip/media-core/bin/crispasr-v0.8.54/crispasr-macos-arm64/crispasr",
+        "${home}/Library/Application Support/ai.qiaomu.subcast/bin/crispasr-v0.8.54/crispasr-macos-arm64/crispasr",
+    ]
+    for i in 0..cands.len() {
+        if cands[i].contains("macos-arm64") != arm { continue }
+        if file_exists(cands[i]) {
+            return cands[i].clone()
+        }
+    }
+    ""
+}
+
+pub fn find_cohere_runtime() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home.is_empty() { return "" }
+    let cands: Vec<str> = [
+        "${home}/Library/Application Support/Voco/engines/cohere-macos-arm64-v0.6.0",
+        "${home}/Library/Application Support/ai.qiaomu.sip/engines/cohere-macos-arm64-v0.6.0",
+    ]
+    for i in 0..cands.len() {
+        let d = cands[i]
+        if file_exists("${d}/libtranscribe.dylib") &&
+           file_exists("${d}/libggml.dylib") &&
+           file_exists("${d}/libggml-metal.dylib") {
+            return d.clone()
+        }
+    }
+    ""
+}
+
+pub fn find_whisper_cli() -> str needs { std.sys.Fs } {
+    let cands: Vec<str> = [
+        "/opt/homebrew/bin/whisper-cli",
+        "/usr/local/bin/whisper-cli",
+    ]
+    for i in 0..cands.len() {
+        if file_exists(cands[i]) {
+            return cands[i].clone()
+        }
+    }
+    ""
+}
+
+pub fn classify_local_asr_filename(name: str) -> Option<(str, str)> {
+    let low = name
+    if low.contains("silero") || low.contains("vad") || low.contains("forced-aligner") { return .None }
+    if low.ends_with(".tzf") {
+        let lbl = if low.contains("zh") { "TinyASR 中文极速" }
+            else if low.contains("en") { "TinyASR 英文极速" }
+            else { "TinyASR 本地" }
+        return .Some(("tinyasr", lbl))
+    }
+    if (low.starts_with("cohere-transcribe") || low.starts_with("Cohere-Transcribe")) && low.ends_with(".gguf") {
+        return .Some(("cohere", "Cohere Transcribe 2 Nano"))
+    }
+    if low.starts_with("paraformer") && low.ends_with(".gguf") {
+        return .Some(("paraformer", "Paraformer 中文极速"))
+    }
+    if low.starts_with("qwen3-asr") && low.ends_with(".gguf") {
+        let lbl = if low.contains("q4") { "Qwen3-ASR 0.6B 极速版" } else { "Qwen3-ASR 0.6B 完整版" }
+        return .Some(("qwen3", lbl))
+    }
+    if (low.starts_with("sensevoice") || low.starts_with("SenseVoice")) && low.ends_with(".gguf") {
+        return .Some(("sensevoice-gguf", "SenseVoice GGUF"))
+    }
+    if low.starts_with("ggml-") && low.ends_with(".bin") {
+        let lbl = if low.contains("large-v3-turbo") { "Whisper large-v3-turbo" }
+            else if low.contains("medium") { "Whisper medium" }
+            else if low.contains("small") { "Whisper small" }
+            else if low.contains("base") { "Whisper base" }
+            else { "Whisper 本地" }
+        return .Some(("whisper", lbl))
+    }
+    .None
+}
+
+pub fn normalize_local_asr_id(id: str) -> str {
+    match id {
+        "file:tinyasr-zh.tzf" => "tinyasr-zh"
+        "file:tinyasr-en.tzf" => "tinyasr-en"
+        "file:paraformer-zh-q4_k.gguf" => "paraformer"
+        "file:qwen3-asr-0.6b-q4_k.gguf" => "qwen3-asr-q4"
+        "file:qwen3-asr-0.6b-q8_0.gguf" => "qwen3-asr"
+        "file:cohere-transcribe-2.0-nano-Q8_0.gguf" => "cohere-transcribe-2.0-nano"
+        _ => id.clone()
+    }
+}
+
+fn catalog_specs() -> Vec<CatalogSpec> {
+    [
+        CatalogSpec {
+            id: "tinyasr-zh"
+            name: "TinyASR 中文极速"
+            engine: "tinyasr"
+            file: "tinyasr-zh.tzf"
+            size_mb: 36
+            note: "支持中英混说和常用词"
+        },
+        CatalogSpec {
+            id: "tinyasr-en"
+            name: "TinyASR 英文极速"
+            engine: "tinyasr"
+            file: "tinyasr-en.tzf"
+            size_mb: 32
+            note: "适合英语听写"
+        },
+        CatalogSpec {
+            id: "paraformer"
+            name: "Paraformer 中文极速"
+            engine: "paraformer"
+            file: "paraformer-zh-q4_k.gguf"
+            size_mb: 123
+            note: "适合中文听写，需要 CrispASR"
+        },
+        CatalogSpec {
+            id: "qwen3-asr-q4"
+            name: "Qwen3-ASR 0.6B 极速版"
+            engine: "qwen3"
+            file: "qwen3-asr-0.6b-q4_k.gguf"
+            size_mb: 500
+            note: "支持中英文、标点和常用词"
+        },
+        CatalogSpec {
+            id: "qwen3-asr"
+            name: "Qwen3-ASR 0.6B 完整版"
+            engine: "qwen3"
+            file: "qwen3-asr-0.6b-q8_0.gguf"
+            size_mb: 960
+            note: "支持中英文、标点和常用词"
+        },
+        CatalogSpec {
+            id: "cohere-transcribe-2.0-nano"
+            name: "Cohere Transcribe 2 Nano"
+            engine: "cohere"
+            file: "cohere-transcribe-2.0-nano-Q8_0.gguf"
+            size_mb: 503
+            note: "支持 14 种语言"
+        },
+    ]
+}
+
+fn parse_u64_digits(s: str) -> u64 {
+    let acc = 0u64
+    let t = s.trim()
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b >= '0' && b <= '9' {
+            acc = acc * 10 + (b - '0').to_u64()
+        } else {
+            break
+        }
+    }
+    acc
+}
+
+fn is_catalog_filename(fname: str, specs: Vec<CatalogSpec>) -> bool {
+    for i in 0..specs.len() {
+        if specs[i].file == fname { return true }
+    }
+    false
+}
+
+/// Scans built-in, Sip downloadable catalog, and already-installed offline ASR models safely (skipping TCC-protected folders).
+pub fn scan_local_asr_models(res_dir: str, sv_ready: bool) -> Vec<LocalAsrModel> needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let out: Vec<LocalAsrModel> = []
+    out.push(LocalAsrModel {
+        id: "sensevoice-builtin"
+        name: "SenseVoiceSmall"
+        engine: "sensevoice-onnx"
+        path: "${res_dir}/SenseVoice/model.int8.onnx"
+        runner_path: "builtin"
+        size_mb: 230
+        source: "内置"
+        note: "支持普通话、粤语、英语、日语和韩语"
+        installed: true
+        downloadable: false
+        ready: sv_ready
+    })
+
+    let arm = voco.bridge.VocoMac.apple_silicon() != 0
+    let crispasr = find_crispasr(arm)
+    let cohere_rt = if arm { find_cohere_runtime() } else { "" }
+    let whisper_bin = find_whisper_cli()
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let discovered: Vec<DiscoveredFile> = []
+
+    if !home.is_empty() {
+        let dirs: Vec<(str, str)> = [
+            ("${home}/Library/Application Support/Voco/models", "Voco"),
+            ("${home}/Library/Application Support/ai.qiaomu.sip/media-core/models", "Sip"),
+            ("${home}/Library/Application Support/ai.qiaomu.sip/models", "Sip"),
+            ("${home}/Library/Application Support/Zap/models", "Zap"),
+            ("${home}/Library/Application Support/ai.qiaomu.subcast/models", "SubCast"),
+            ("${home}/Library/Application Support/Rockshot/Models/ASR", "Rockshot"),
+            ("${home}/Library/Application Support/Screen Studio/models", "Screen Studio"),
+            ("${home}/whisper.cpp/models", "本机"),
+        ]
+        for d_idx in 0..dirs.len() {
+            let (dir_path, src_name) = dirs[d_idx]
+            let listing = voco.bridge.list_dir_files(dir_path)
+            if listing.is_empty() { continue }
+            let lines = listing.lines()
+            for l_idx in 0..lines.len() {
+                let line = lines[l_idx].trim()
+                if line.is_empty() { continue }
+                let parts = line.split("\t")
+                if parts.len() < 2 { continue }
+                let fname = parts[0].trim()
+                let fsize = parse_u64_digits(parts[1])
+                if fsize < 20_000_000 { continue }
+                discovered.push(DiscoveredFile {
+                    fname: fname.clone()
+                    full_path: "${dir_path}/${fname}"
+                    size_bytes: fsize
+                    source: src_name.clone()
+                })
+            }
+        }
+    }
+
+    // Emit the 6 downloadable Sip catalog models in order
+    let specs = catalog_specs()
+    for si in 0..specs.len() {
+        let sp = specs[si]
+        if !arm && sp.engine == "cohere" { continue }
+        let found_path = ""
+        let found_src = ""
+        let found_mb = sp.size_mb
+        for di in 0..discovered.len() {
+            let df = discovered[di]
+            if df.fname == sp.file {
+                if voco.bridge.file_magic_ok(df.full_path, sp.engine) {
+                    found_path = df.full_path.clone()
+                    found_src = df.source.clone()
+                    let mb = df.size_bytes / 1_048_576
+                    if mb > 0 { found_mb = mb }
+                    break
+                }
+            }
+        }
+        let installed = !found_path.is_empty()
+        let runner = if sp.engine == "tinyasr" {
+            "builtin"
+        } else if sp.engine == "cohere" {
+            cohere_rt.clone()
+        } else {
+            crispasr.clone()
+        }
+        let ready = installed && !runner.is_empty()
+        let src_lbl = if installed { found_src } else { "可下载" }
+        out.push(LocalAsrModel {
+            id: sp.id.clone()
+            name: sp.name.clone()
+            engine: sp.engine.clone()
+            path: found_path
+            runner_path: runner
+            size_mb: found_mb
+            source: src_lbl
+            note: sp.note.clone()
+            installed
+            downloadable: true
+            ready
+        })
+    }
+
+    // Append any additional discovered models not covered by the catalog
+    let seen_names: Vec<str> = []
+    for di in 0..discovered.len() {
+        let df = discovered[di]
+        if is_catalog_filename(df.fname, specs) { continue }
+        let dup = false
+        for si in 0..seen_names.len() {
+            if seen_names[si] == df.fname { dup = true; break }
+        }
+        if dup { continue }
+        if classify_local_asr_filename(df.fname) is .Some((eng, label)) {
+            if !voco.bridge.file_magic_ok(df.full_path, eng) { continue }
+            let runner = if eng == "whisper" {
+                whisper_bin.clone()
+            } else if eng == "tinyasr" {
+                "builtin"
+            } else if eng == "cohere" {
+                cohere_rt.clone()
+            } else {
+                crispasr.clone()
+            }
+            if runner.is_empty() { continue }
+            seen_names.push(df.fname.clone())
+            let mb = df.size_bytes / 1_048_576
+            out.push(LocalAsrModel {
+                id: "file:${df.fname}"
+                name: label
+                engine: eng
+                path: df.full_path.clone()
+                runner_path: runner
+                size_mb: mb
+                source: df.source.clone()
+                note: "本机已安装"
+                installed: true
+                downloadable: false
+                ready: true
+            })
+        }
+    }
+
+    out.push(LocalAsrModel {
+        id: "apple"
+        name: "Apple 实时听写"
+        engine: "apple"
+        path: ""
+        runner_path: "system"
+        size_mb: 0
+        source: "系统"
+        note: "Mac 自带的语音识别"
+        installed: true
+        downloadable: false
+        ready: true
+    })
+    move out
+}
+
+pub fn parse_crispasr_json(raw_json: str) -> Result<str, str> {
+    let bytes = std.bytes.of_str(raw_json)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let arr = c.field("transcription") catch { _ => return .Err("无法读取识别结果，请重新识别") }
+    let joined = ""
+    for i in 0..128u64 {
+        let item = arr.index(i) catch { _ => break }
+        let seg = (try { (item.field("text")?).as_str()? } catch { _ => "" }).trim().clone()
+        if !seg.is_empty() {
+            joined.push(seg)
+        }
+    }
+    let clean = joined.trim().clone()
+    if clean.is_empty() {
+        .Err("未识别到文字")
+    } else {
+        .Ok(clean)
+    }
+}
+
+pub fn transcribe_local_external(engine: str, model_path: str, runner_path: str, wav_bytes: [u8], lang: str, hotwords: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    if runner_path.is_empty() || model_path.is_empty() {
+        return .Err("找不到识别程序或模型，请到「语音识别」重新选择")
+    }
+    let wav_path = "/tmp/voco-local-asr.wav"
+    let out_base = "/tmp/voco-local-asr-out"
+    let json_path = "/tmp/voco-local-asr-out.json"
+    try {
+        std.sys.Fs.write_atomic(wav_path, wav_bytes)?
+    } catch { std.sys.IoError { .. } => return .Err("写入临时音频失败") }
+
+    if engine == "whisper" {
+        let cmd = std.sys.command(runner_path)
+        std.sys.arg(mut cmd, "-m")
+        std.sys.arg(mut cmd, model_path)
+        std.sys.arg(mut cmd, "-f")
+        std.sys.arg(mut cmd, wav_path)
+        std.sys.arg(mut cmd, "-l")
+        std.sys.arg(mut cmd, if lang.is_empty() { "zh" } else { lang })
+        std.sys.arg(mut cmd, "-nt")
+        std.sys.arg(mut cmd, "-np")
+        std.sys.timeout(mut cmd, 30_000_000_000u64)
+        let out = std.sys.run_bytes(cmd, 131_072u64) catch { _ => return .Err("Whisper 识别失败，请检查模型") }
+        let text = (out.stdout.to_str() catch { _ => "" }).trim().clone()
+        if text.is_empty() { .Err("未识别到文字") } else { .Ok(text) }
+    } else {
+        let cmd = std.sys.command(runner_path)
+        if engine == "paraformer" {
+            std.sys.arg(mut cmd, "--backend")
+            std.sys.arg(mut cmd, "paraformer")
+        } else if engine == "sensevoice-gguf" {
+            std.sys.arg(mut cmd, "--backend")
+            std.sys.arg(mut cmd, "sensevoice")
+        }
+        std.sys.arg(mut cmd, "-m")
+        std.sys.arg(mut cmd, model_path)
+        std.sys.arg(mut cmd, "-f")
+        std.sys.arg(mut cmd, wav_path)
+        std.sys.arg(mut cmd, "-oj")
+        std.sys.arg(mut cmd, "-np")
+        std.sys.arg(mut cmd, "-of")
+        std.sys.arg(mut cmd, out_base)
+        std.sys.arg(mut cmd, "-t")
+        std.sys.arg(mut cmd, "4")
+        if engine == "paraformer" {
+            std.sys.arg(mut cmd, "-l")
+            std.sys.arg(mut cmd, "zh")
+        } else if !lang.is_empty() {
+            std.sys.arg(mut cmd, "-l")
+            std.sys.arg(mut cmd, lang)
+        }
+        if engine == "qwen3" && !hotwords.trim().is_empty() {
+            std.sys.arg(mut cmd, "--context")
+            std.sys.arg(mut cmd, hotwords.trim())
+        }
+        std.sys.timeout(mut cmd, 30_000_000_000u64)
+        let _ = std.sys.run_bytes(cmd, 65_536u64) catch { _ => return .Err("CrispASR 识别失败，请检查模型") }
+        let raw = std.sys.Fs.read_text(json_path) catch { _ => return .Err("未生成识别结果") }
+        parse_crispasr_json(raw)
+    }
+}
+
+test "classify local asr filenames" {
+    assert(classify_local_asr_filename("tinyasr-zh.tzf") is .Some(("tinyasr", "TinyASR 中文极速")))
+    assert(classify_local_asr_filename("tinyasr-en.tzf") is .Some(("tinyasr", "TinyASR 英文极速")))
+    assert(classify_local_asr_filename("cohere-transcribe-2.0-nano-Q8_0.gguf") is .Some(("cohere", "Cohere Transcribe 2 Nano")))
+    assert(classify_local_asr_filename("paraformer-zh-q4_k.gguf") is .Some(("paraformer", _)))
+    assert(classify_local_asr_filename("qwen3-asr-0.6b-q4_k.gguf") is .Some(("qwen3", "Qwen3-ASR 0.6B 极速版")))
+    assert(classify_local_asr_filename("qwen3-asr-0.6b-q8_0.gguf") is .Some(("qwen3", "Qwen3-ASR 0.6B 完整版")))
+    assert(classify_local_asr_filename("sensevoice-small-q4_k.gguf") is .Some(("sensevoice-gguf", _)))
+    assert(classify_local_asr_filename("ggml-base-q5_1.bin") is .Some(("whisper", "Whisper base")))
+    assert(classify_local_asr_filename("ggml-silero-v6.2.0.bin") is .None)
+    assert(classify_local_asr_filename("qwen3-forced-aligner-0.6b-q4_k.gguf") is .None)
+}
+
+test "normalize legacy local asr ids" {
+    assert(normalize_local_asr_id("file:tinyasr-zh.tzf") == "tinyasr-zh")
+    assert(normalize_local_asr_id("file:tinyasr-en.tzf") == "tinyasr-en")
+    assert(normalize_local_asr_id("file:paraformer-zh-q4_k.gguf") == "paraformer")
+    assert(normalize_local_asr_id("file:qwen3-asr-0.6b-q4_k.gguf") == "qwen3-asr-q4")
+    assert(normalize_local_asr_id("file:qwen3-asr-0.6b-q8_0.gguf") == "qwen3-asr")
+    assert(normalize_local_asr_id("file:cohere-transcribe-2.0-nano-Q8_0.gguf") == "cohere-transcribe-2.0-nano")
+    assert(normalize_local_asr_id("file:ggml-base-q5_1.bin") == "file:ggml-base-q5_1.bin")
+}
+
+test "catalog has all six sip downloadable models" {
+    let specs = catalog_specs()
+    assert(specs.len() == 6)
+    assert(specs[0].id == "tinyasr-zh")
+    assert(specs[1].id == "tinyasr-en")
+    assert(specs[2].id == "paraformer")
+    assert(specs[3].id == "qwen3-asr-q4")
+    assert(specs[4].id == "qwen3-asr")
+    assert(specs[5].id == "cohere-transcribe-2.0-nano")
+}
+
+test "parse crispasr json output" {
+    let sample = "{\"transcription\":[{\"text\":\" 你好，\"},{\"text\":\"欢迎使用 Voco。\"}]}"
+    assert(parse_crispasr_json(sample) is .Ok("你好，欢迎使用 Voco。"))
+}

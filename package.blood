@@ -1,0 +1,51 @@
+Package {
+    name: "voco"
+    entry: "voco.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["voco_*"]
+        macos: Link {
+            c_sources: ["Native/voco_mac.m", "Native/voco_asr.c", "Native/voco_shelf.m", "Native/voco_annotations.m"]
+            include_dirs: ["native", "Native", "Native/tinyasr/include"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: [
+                "AppKit",
+                "UniformTypeIdentifiers",
+                "AVFoundation",
+                "Speech",
+                "CoreAudio",
+                "ApplicationServices",
+                "Security",
+                "QuartzCore",
+                "CoreText",
+                "ImageIO",
+                "Carbon",
+                "Accelerate",
+                "CoreML",
+                "Foundation",
+                "ServiceManagement",
+            ]
+            libs: [
+                "c++",
+                "sherpa-onnx-c-api",
+                "sherpa-onnx-core",
+                "sherpa-onnx-fst",
+                "sherpa-onnx-fstfar",
+                "sherpa-onnx-kaldifst-core",
+                "kaldi-decoder-core",
+                "kaldi-native-fbank-core",
+                "kissfft-float",
+                "ssentencepiece_core",
+                "onnxruntime",
+                "tinyasr",
+                "z",
+            ]
+            lib_dirs: [".voco-sdk/lib"]
+        }
+    } }
+}

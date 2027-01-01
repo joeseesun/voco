@@ -1,0 +1,79 @@
+#!/bin/bash
+# [INPUT]: 使用 Blood、Xcode、Cargo 和 VOCO_ARCH 指定的 Mac 架构。
+# [OUTPUT]: 生成签名后的 Voco.app，内含源码地址和许可。
+# [POS]: 组装应用。编译灰阶图标供窗口和 Finder 共用。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH="$HOME/.local/blood:$PATH"
+
+export VOCO_ARCH="${VOCO_ARCH:-$(uname -m)}"
+case "$VOCO_ARCH" in
+  arm64) triple=aarch64-apple-darwin ;;
+  x86_64) triple=x86_64-apple-darwin ;;
+  *) echo '仅支持 arm64 或 x86_64' >&2; exit 1 ;;
+esac
+export BLOOD_CPU=generic
+dest="${1:-$PWD/build}"
+mkdir -p "$dest"
+stage="$(mktemp -d "$dest/.voco.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Voco.app"
+mkdir -p "$app/Contents/"{MacOS,Resources,Resources/assets,Resources/assets/icons,Resources/SenseVoice,Resources/TinyASR}
+
+cp Info.plist "$app/Contents/"
+
+# ==== 使用系统图标轮廓。展示图与程序图标使用同一资源 ====
+cp assets/*-256.png "$app/Contents/Resources/assets/"
+if xcrun --find ictool >/dev/null 2>&1; then
+  stage_abs="$(cd "$stage" && pwd)"
+  mkdir -p "$stage_abs/Voco.icon/Assets" "$stage_abs/alternate"
+  cp assets/icon.json "$stage_abs/Voco.icon/"
+  for variant in default comic; do
+    res="$stage_abs/Voco.app/Contents/Resources"
+    if [[ "$variant" == comic ]]; then res="$stage_abs/alternate"; fi
+    sips -m "/System/Library/ColorSync/Profiles/Generic Gray Gamma 2.2 Profile.icc" \
+      "assets/voco-icon-$variant.png" --out "$stage_abs/gray.png" >/dev/null
+    sips -m "/System/Library/ColorSync/Profiles/sRGB Profile.icc" \
+      "$stage_abs/gray.png" --out "$stage_abs/Voco.icon/Assets/mark.png" >/dev/null
+    xcrun actool "$stage_abs/Voco.icon" --compile "$res" --platform macosx \
+      --minimum-deployment-target 15.0 --app-icon Voco --target-device mac \
+      --output-partial-info-plist "$stage_abs/$variant.plist" >/dev/null
+    iconutil -c iconset "$res/Voco.icns" -o "$stage_abs/$variant.iconset"
+    cp "$stage_abs/$variant.iconset/icon_128x128@2x.png" "$app/Contents/Resources/assets/voco-icon-$variant-256.png"
+  done
+  plutil -insert CFBundleIconName -string Voco "$app/Contents/Info.plist"
+else
+  # 旧版 Xcode 使用传统图标集。
+  mkdir -p "$stage/Voco.iconset"
+  for sz in 16 32 128 256 512; do
+    sips -z "$sz" "$sz" assets/voco-icon-default.png --out "$stage/Voco.iconset/icon_${sz}x${sz}.png" >/dev/null
+    sips -z $((sz * 2)) $((sz * 2)) assets/voco-icon-default.png --out "$stage/Voco.iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+  done
+  iconutil --convert icns "$stage/Voco.iconset" --output "$app/Contents/Resources/Voco.icns"
+fi
+
+# Prepare SherpaONNX SDK + verify SenseVoice assets
+bash Native/prepare.sh
+assets="$PWD/../voco-assets"
+cp "$assets/model.int8.onnx" "$assets/tokens.txt" "$app/Contents/Resources/SenseVoice/"
+cp "$PWD/.voco-sdk/silero_vad.onnx" "$app/Contents/Resources/TinyASR/silero_vad.onnx"
+cp assets/icons/*.png "$app/Contents/Resources/assets/icons/"
+notices="$app/Contents/Resources/Notices"
+mkdir -p "$notices"
+cp Native/Notices/*.txt Native/Notices/Blood-Third-Party.md LICENSE "$notices/"
+
+# ==== 两个推理库单独签名。权重由首次朗读按需准备 ====
+cargo build --target "$triple" --release --locked --manifest-path Native/reader/Cargo.toml
+python3 Native/reader/prepare.py "$app" "$triple"
+
+# Build release Blood binary
+blood build --release --target "$triple" voco.main -o "$app/Contents/MacOS/Voco"
+
+for binary in "$app/Contents/MacOS/Voco" "$app"/Contents/Frameworks/*.dylib; do
+  test "$(lipo -archs "$binary")" = "$VOCO_ARCH"
+done
+bash local-sign.sh "$app"
+rm -rf "$dest/Voco.app"
+mv "$app" "$dest/Voco.app"
+echo "Built $dest/Voco.app"

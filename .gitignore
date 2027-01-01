@@ -1,0 +1,16 @@
+build/
+.build/
+.voco-sdk/
+.blood/
+.DS_Store
+*.o
+*.part
+local-sign.p12
+*.zip
+Native/tinyasr/target/
+Native/reader/target/
+*.dmg
+*.p12
+*.p8
+.env
+.env.*

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>Voco</string>
+    <key>CFBundleName</key><string>Voco</string>
+    <key>CFBundleDisplayName</key><string>Voco</string>
+    <key>CFBundleIdentifier</key><string>ai.qiaomu.voco</string>
+    <key>CFBundleIconFile</key><string>Voco.icns</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Voco 需要麦克风权限进行实时语音听写与 AI 改写。</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Voco 使用本机语音识别提供实时听写预览。</string>
+</dict>
+</plist>

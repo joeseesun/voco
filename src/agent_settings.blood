@@ -1,0 +1,104 @@
+// [INPUT]: 读取工具路径、保存的模型、原生进程回执。
+// [OUTPUT]: 请求模型列表和连接测试。按编号回填对应工具。
+// [POS]: 设置页的异步请求独立于听写。切换模型后丢弃旧测试。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn probe_agent(mut s: AppState, i: u64, list: bool) needs { voco.bridge.VocoMac } {
+    if i >= s.agents.len() { return }
+    let id = s.agents[i].id.clone()
+    if list && (id != "cli-antigravity" || s.agents[i].list_ticket != 0) { return }
+    if !list {
+        if s.agents[i].test_ticket != 0 { return }
+        let active = 0u64
+        for agent in s.agents {
+            if agent.test_ticket != 0 { active += 1 }
+        }
+        if active >= voco.config.clamp_concurrency(s.cfg.cli_max_concurrency) {
+            s.agents[i].status = "已达到同时测试的数量上限，请稍后重试"
+            return
+        }
+    }
+    s.probe_serial += 1
+    let ticket = s.probe_serial
+    let args = if list {
+        s.agents[i].list_ticket = ticket
+        s.agents[i].list_hint = "正在读取可用模型…"
+        "[\"models\"]"
+    } else {
+        s.agents[i].test_ticket = ticket
+        s.agents[i].started_ns = std.perf.now_ns()
+        s.agents[i].status = ""
+        let model = voco.config.effective_agent_model(s.cfg, id)
+        let effort = voco.config.effective_agent_effort(s.cfg, id)
+        voco.services.encode_json_str_array(voco.agents.build_prompt_args(id, model, effort, "Reply OK only."))
+    }
+    voco.bridge.ai_cli_async(ticket, s.agents[i].path, args, "", if list { 15 } else { 25 }, true)
+}
+
+fn finish_agent_probe(mut s: AppState, ticket: i32, output: str, error: str) {
+    if ticket <= 0 { return }
+    for i in 0..s.agents.len() {
+        if s.agents[i].list_ticket == ticket {
+            s.agents[i].list_ticket = 0
+            let groups = voco.agents.parse_models(output)
+            if !error.is_empty() {
+                s.agents[i].list_hint = voco.agents.friendly_error(error)
+            } else if groups.is_empty() {
+                s.agents[i].list_hint = "未读到模型，请在终端运行 agy models 检查"
+            } else {
+                s.agents[i].models = move groups
+                s.agents[i].list_hint = ""
+            }
+            return
+        }
+        if s.agents[i].test_ticket == ticket {
+            s.agents[i].test_ticket = 0
+            let elapsed = format_elapsed(s.agents[i].started_ns)
+            s.agents[i].status = if !error.is_empty() {
+                voco.agents.friendly_error(error)
+            } else if output.trim().is_empty() || (s.agents[i].id == "cli-antigravity" && voco.agents.warning(output)) {
+                voco.agents.friendly_error(output)
+            } else {
+                "✓ 连接正常 · ${elapsed}"
+            }
+            return
+        }
+    }
+}
+
+fn save_agent_choice(mut s: AppState, i: u64, value: str, effort: bool) needs { std.sys.Env, std.sys.Fs } {
+    if i >= s.agents.len() { return }
+    let id = s.agents[i].id.clone()
+    let entry = voco.config.get_saved_provider(s.cfg, id) ?? voco.config.SavedProvider { id: id.clone(), protocol: "cli" }
+    if effort {
+        entry.effort = value.trim().clone()
+    } else {
+        entry.model = value.trim().clone()
+        // agy 的完整模型 ID 已含深度。旧配置只在重新选择时更新。
+        if id == "cli-antigravity" { entry.effort = "" }
+        if s.cfg.default_provider == id { s.cfg.default_model = entry.model.clone() }
+        s.edit_agent_model = entry.model.clone()
+    }
+    voco.config.upsert_provider(mut s.cfg, move entry)
+    s.agents[i].test_ticket = 0
+    s.agents[i].status = if voco.config.save(s.cfg) { "" } else { "保存失败，仅本次有效" }
+}
+
+test "两个工具交错返回时保留各自的状态，旧回执不能覆盖新测试" {
+    let s = AppState {}
+    s.agents = [
+        voco.agents.DetectedAgent { id: "cli-antigravity", name: "Antigravity", exe: "agy", path: "", version: "1.6.7", custom_path: false, login_cmd: "", install_cmd: "", list_ticket: 1, test_ticket: 2 },
+        voco.agents.DetectedAgent { id: "cli-codex", name: "Codex CLI", exe: "codex", path: "", version: "1.0", custom_path: false, login_cmd: "", install_cmd: "", test_ticket: 3 }
+    ]
+    finish_agent_probe(mut s, 2, "OK", "")
+    finish_agent_probe(mut s, 3, "", "authentication required")
+    finish_agent_probe(mut s, 1, "gemini-4-neon-high\tGemini Neon (High)", "")
+    assert(s.agents[0].models.len() == 1 && s.agents[0].status.contains("连接正常"))
+    assert(s.agents[1].status.contains("登录"))
+    s.agents[0].test_ticket = 4
+    finish_agent_probe(mut s, 2, "", "timeout")
+    assert(s.agents[0].test_ticket == 4 && s.agents[0].status.contains("连接正常"))
+    finish_agent_probe(mut s, 4, "⚠ Individual quota reached.", "")
+    assert(s.agents[0].status.contains("额度"))
+}

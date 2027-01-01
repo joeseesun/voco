@@ -1,0 +1,16 @@
+#!/bin/bash
+# [INPUT]: 依赖 macOS SDK 和 AppKit 图形会话。
+# [OUTPUT]: 分别执行设置窗口、写作工具和收纳篮集成测试。
+# [POS]: 不调用语音引擎。未引用的识别符号延迟绑定。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+set -eu
+cd "$(dirname "$0")/.."
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+xcrun clang -std=c23 -fobjc-arc -framework AppKit -framework UniformTypeIdentifiers -framework AVFoundation -framework Speech \
+  -framework ApplicationServices -framework CoreAudio -framework Security -framework QuartzCore \
+  -framework CoreText -framework ImageIO -framework ServiceManagement -lz -Wl,-undefined,dynamic_lookup \
+  tests/shelf.m -o "$dir/shelf"
+VOCO_SETTINGS_ONLY=1 "$dir/shelf"
+VOCO_WRITING_ONLY=1 "$dir/shelf"
+"$dir/shelf"

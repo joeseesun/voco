@@ -1,0 +1,247 @@
+// [INPUT]: 读取系统偏好、图标和共用字标。
+// [OUTPUT]: 绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和含源码入口的关于页。
+// [POS]: 开关与图标选择通过消息写入配置。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+// ==== 关闭会删除本机副本。开启后，文件夹按钮与开关各自响应点击。 ====
+fn recovery_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let title = "本地保存输入记录"
+    let summary = "退出后仍保留最近 50 条输入和待重试录音"
+    if !s.cfg.keep_recent {
+        toggle_row(p, mut v, "recovery", title, summary, s.cfg.keep_recent, .ToggleKeepRecent)
+        return
+    }
+    let label = st_label(p, mut v)
+    let detail = st_muted(p, mut v)
+    v.row("recovery", ui.Box { w: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(6.0, 11.0) }) { mut v =>
+        v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("title", title, label)
+            v.text("summary", summary, detail)
+        }
+        ghost_btn(p, mut v, "folder", "打开文件夹", .OpenRecoveryFolder)
+        toggle_switch_visual(p, mut v, "switch", true)
+        v.on_click(.ToggleKeepRecent)
+        v.describe_label(title)
+        v.describe_switch(true)
+    }
+}
+
+fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let ok_st = st_ok(p, mut v)
+    let grp_st = st_card_grouped(p, mut v)
+    let fld_st = st_field(p, mut v)
+    let is_dark = s.cfg.theme == "dark"
+
+    v.col("basic", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        // Smart Processing & Feedback
+        v.col("smart_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            group_label(p, mut v, "sec_smart", "文字整理与录音")
+            v.col("smart_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                toggle_row(p, mut v, "fil_row", "自动整理口述内容", "在本机去掉重复和口头禅，改口时以最后说的为准", s.cfg.filler_scrub, .ToggleFillerScrub)
+                divider(p, mut v, "recovery_line")
+                recovery_row(p, s, mut v)
+                divider(p, mut v, "sd1")
+                toggle_row(p, mut v, "aa_row", "根据应用调整文字", "聊天、写文档或写代码时，使用不同的标点和润色方式", s.cfg.app_aware, .ToggleAppAware)
+                divider(p, mut v, "sd2")
+                toggle_row(p, mut v, "hp_row", "触控板振动提示", "", s.cfg.haptics_enabled, .ToggleHaptics)
+                divider(p, mut v, "sd3")
+                toggle_row(p, mut v, "snd_row", "提示音", "开始、完成或取消听写时播放提示音", s.cfg.sound_enabled, .ToggleSound)
+                divider(p, mut v, "sd4")
+                toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
+            }
+        }
+
+        // Appearance & System
+        v.col("sys_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            group_label(p, mut v, "sec_sys", "外观与系统")
+            v.col("sys_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                v.row("th_row", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 12.0), align: .Center }) { mut v =>
+                    v.text("th_lbl", "外观主题", lbl_st)
+                    v.spacer("th_sp", .Fill, .Fixed(1.0))
+                    pill_btn(p, mut v, "th_light", "浅色", !is_dark, .SetThemeDark(false))
+                    pill_btn(p, mut v, "th_dark", "深色", is_dark, .SetThemeDark(true))
+                }
+                divider(p, mut v, "yd1")
+                toggle_row(p, mut v, "lg_row", "开机时自动启动 Voco", "", s.cfg.launch_at_login, .ToggleLaunchLogin)
+                divider(p, mut v, "yd2")
+                v.col("px_col", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                    v.text("px_lbl", "网络代理（留空使用系统设置）", lbl_st)
+                    v.row("px_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.field("proxy_fld", "例如 http://127.0.0.1:7890", s.edit_proxy, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                            .EditField { field: .Proxy, value: move val }
+                        }
+                        primary_btn(p, mut v, "save_proxy", "保存", .SaveProxy)
+                    }
+                    if !s.basic_status.is_empty() {
+                        let bst = st_status(p, mut v, s.basic_status)
+                        v.text("basic_stat", s.basic_status, bst)
+                    }
+                }
+            }
+        }
+
+        // Unlockable Icons
+        v.col("icon_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            group_label(p, mut v, "sec_icon", "应用图标")
+            v.row("icon_row", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                let def_active = s.cfg.active_icon != "comic" || !s.cfg.comic_unlocked
+                let def_st = if def_active {
+                    v.style(ui.Style {
+                        bg: .Some(p.card)
+                        pressed_bg: .Some(p.surface)
+                        border_w: 1.5
+                        border: .Some(p.border_hi)
+                        radius: 10.0
+                        pad: ui.Insets.all(12.0)
+                    })
+                } else {
+                    v.style(ui.Style {
+                        bg: .Some(p.card)
+                        hover_bg: .Some(p.surface)
+                        pressed_bg: .Some(p.surface_press)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        hover_border: .Some(p.border_hover)
+                        radius: 10.0
+                        pad: ui.Insets.all(12.0)
+                    })
+                }
+                v.row("icon_def", ui.Box { w: .Fill, gap: 12.0, style: def_st, align: .Center }) { mut v =>
+                    if !ui.ImageId.is_none(s.imgs.icon_default) {
+                        let im_st = v.style(ui.Style { radius: 9.0, clip_children: true })
+                        v.image_styled("im_def", ui.Size { w: 42.0, h: 42.0 }, s.imgs.icon_default, im_st)
+                    }
+                    v.col("id_txt", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("id_name", "经典金属", lbl_st)
+                        v.text("id_sub", if def_active { "当前使用" } else { "点击切换" }, if def_active { ok_st } else { mut_st })
+                    }
+                }
+                v.on_click(.SelectIconDefault)
+
+                let com_active = s.cfg.active_icon == "comic" && s.cfg.comic_unlocked
+                let com_st = if com_active {
+                    v.style(ui.Style {
+                        bg: .Some(p.card)
+                        pressed_bg: .Some(p.surface)
+                        border_w: 1.5
+                        border: .Some(p.border_hi)
+                        radius: 10.0
+                        pad: ui.Insets.all(12.0)
+                    })
+                } else {
+                    v.style(ui.Style {
+                        bg: .Some(p.card)
+                        hover_bg: .Some(p.surface)
+                        pressed_bg: .Some(p.surface_press)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        hover_border: .Some(p.border_hover)
+                        radius: 10.0
+                        pad: ui.Insets.all(12.0)
+                    })
+                }
+                v.row("icon_com", ui.Box { w: .Fill, gap: 12.0, style: com_st, align: .Center }) { mut v =>
+                    if !ui.ImageId.is_none(s.imgs.icon_comic) {
+                        let op = if s.cfg.comic_unlocked { 1.0f32 } else { 0.45f32 }
+                        let im_st = v.style(ui.Style { radius: 9.0, opacity: op, clip_children: true })
+                        v.image_styled("im_com", ui.Size { w: 42.0, h: 42.0 }, s.imgs.icon_comic, im_st)
+                    }
+                    v.col("ic_txt", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("ic_name", "漫画 V", lbl_st)
+                        let desc = if !s.cfg.comic_unlocked {
+                            "听写满 3 次解锁（${s.cfg.dictation_count}/3）"
+                        } else if com_active {
+                            "当前使用"
+                        } else {
+                            "点击切换"
+                        }
+                        v.text("ic_sub", desc, if com_active { ok_st } else { mut_st })
+                    }
+                }
+                v.on_click(.SelectIconComic)
+            }
+        }
+    }
+}
+
+fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let lbl_st = st_label(p, mut v)
+    let sec_st = st_secondary(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let ok_st = st_ok(p, mut v)
+    let card_st = st_card(p, mut v)
+    let qr_frame = v.style(ui.Style {
+        bg: .Some(p.qr_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: ui.Insets.all(8.0)
+    })
+    let ver_pill = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 999.0
+        pad: ui.Insets.xy(8.0, 2.0)
+    })
+
+    v.col("about", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+
+
+        v.col("ab_hero", ui.Box { w: .Fill, gap: 10.0, style: card_st, align: .Center }) { mut v =>
+            let icon = voco.active_icon_img(s)
+            if !ui.ImageId.is_none(icon) {
+                let im_st = v.style(ui.Style { radius: 14.0, clip_children: true })
+                v.row("ab_logo_hit", ui.Box { w: .Fixed(60.0), h: .Fixed(60.0) }) { mut v =>
+                    v.image_styled("ab_icon", ui.Size { w: 60.0, h: 60.0 }, icon, im_st)
+                }
+                v.on_click(.TapAboutLogo)
+            }
+            v.row("ab_trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                draw_wordmark(p, s, mut v, "ab_name", 25.0)
+                v.row("ab_ver_b", ui.Box { w: .Hug, h: .Hug, style: ver_pill }) { mut v =>
+                    v.text("ab_ver", "v1.0.0", mut_st)
+                }
+            }
+            v.text("ab_desc", "语音输入、翻译与朗读", sec_st)
+        }
+
+        v.row("qr_row", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            v.col("qr_wx", ui.Box { w: .Fill, gap: 10.0, style: card_st, align: .Center }) { mut v =>
+                v.row("wx_box", ui.Box { w: .Fixed(116.0), h: .Fixed(116.0), style: qr_frame, align: .Center, justify: .Center }) { mut v =>
+                    if !ui.ImageId.is_none(s.imgs.qr_wechat) {
+                        v.image("wx_img", ui.Size { w: 100.0, h: 100.0 }, s.imgs.qr_wechat)
+                    }
+                }
+                v.text("wx_title", "关注公众号", lbl_st)
+                v.text("wx_desc", "搜索「向阳乔木推荐看」查看更新", mut_st)
+            }
+
+            v.col("qr_tip", ui.Box { w: .Fill, gap: 10.0, style: card_st, align: .Center }) { mut v =>
+                v.row("tip_box", ui.Box { w: .Fixed(116.0), h: .Fixed(116.0), style: qr_frame, align: .Center, justify: .Center }) { mut v =>
+                    if !ui.ImageId.is_none(s.imgs.qr_reward) {
+                        v.image("tip_img", ui.Size { w: 100.0, h: 100.0 }, s.imgs.qr_reward)
+                    }
+                }
+                v.text("tip_title", "请我喝杯咖啡", lbl_st)
+                if s.cfg.comic_unlocked {
+                    v.text("tip_done", "✓ 已解锁漫画 V 图标", ok_st)
+                } else {
+                    ghost_btn(p, mut v, "tip_unlock", "已赞赏 · 解锁漫画 V", .UnlockComicFromTip)
+                }
+            }
+        }
+
+        v.col("links_card", ui.Box { w: .Fill, gap: 10.0, style: card_st, align: .Center }) { mut v =>
+            v.row("links_row", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                quiet_btn(p, mut v, "lnk_0", "qiaomu.ai", .OpenUrl(0))
+                quiet_btn(p, mut v, "lnk_1", "乔木博客", .OpenUrl(1))
+                quiet_btn(p, mut v, "lnk_2", "Next Token", .OpenUrl(2))
+                quiet_btn(p, mut v, "lnk_3", "X (@vista8)", .OpenUrl(3))
+                quiet_btn(p, mut v, "lnk_4", "源码与许可", .OpenUrl(4))
+            }
+            v.text("copyright", "© 2027 向阳乔木 · AGPL-3.0 · 不提供担保", mut_st)
+        }
+    }
+}

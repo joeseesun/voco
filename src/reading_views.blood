@@ -1,0 +1,193 @@
+// [INPUT]: 读取包内朗读库、密钥来源、朗读预设、试听草稿、播放状态和生效配置。
+// [OUTPUT]: 绘制密钥状态与操作、服务商菜单、等宽音色按钮和语速分段控件。
+// [POS]: 供 voice_views 调用。菜单移动只改变高亮。确认后才切换草稿。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+// ==== 以选择框为中心展开，滚动后仍与选择框对齐 ====
+fn tts_menu(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, engines: Vec<voco.presets.TtsPreset>, focus: u64) {
+    let dark = s.cfg.theme == "dark"
+    let backdrop = v.style(ui.Style { overlay: true })
+    let menu = v.style(ui.Style {
+        overlay: true, bg: .Some(p.card), radius: 10.0, border: .Some(p.border), border_w: 1.0
+        shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.17, pad: ui.Insets.all(5.0)
+    })
+    let width = v.width() * 2.0
+    let height = v.height() * 2.0
+    v.row("dismiss", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.col("center", ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
+            v.rect("outside", ui.Box { w: .Fixed(width), h: .Fill, style: backdrop })
+            v.on_click(.OpenInputPanel(.Closed))
+        }
+    }
+    let first = 2u64
+    let last = engines.len() - 1
+    let title = st_body(p, mut v)
+    v.row("anchor", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.col("menu", ui.Box { h: .Fixed(10.0 + (engines.len() - first).to_f32() * 26.0), style: menu }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .OpenInputPanel(.Closed))
+            v.key(.Up, ui.Mods {}, .OpenInputPanel(.TtsProvider(if focus == first { last } else { focus - 1 })))
+            v.key(.Down, ui.Mods {}, .OpenInputPanel(.TtsProvider(if focus == last { first } else { focus + 1 })))
+            v.key(.Enter, ui.Mods {}, .SelectTtsEngine(focus))
+            for i in first..engines.len() {
+                let chosen = i == s.selected_tts_idx
+                let item = v.style(ui.Style {
+                    bg: .Some(if i == focus { p.seg_bg } else { p.card }), hover_bg: .Some(p.toolbar_active_bg)
+                    pressed_bg: .Some(p.surface_press), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0)
+                })
+                v.row("te_${i}", ui.Box { h: .Fixed(26.0), style: item, align: .Center }) { mut v =>
+                    v.text("name", engines[i].name, title)
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    if chosen { draw_icon(mut v, "check", s.icons.check_ok.pick(dark), 13.0) }
+                }
+                v.on_click(.SelectTtsEngine(i))
+                v.describe_label(engines[i].name)
+                v.describe_radio(chosen)
+            }
+        }
+    }
+}
+
+fn tts_source(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, engines: Vec<voco.presets.TtsPreset>) {
+    let cur = engines[s.selected_tts_idx]
+    let local = cur.protocol == "local"
+    let body = st_body(p, mut v)
+    let label = st_label(p, mut v)
+    let dark = s.cfg.theme == "dark"
+    v.row("source", ui.Box { align: .Center }) { mut v =>
+        v.text("label", if local { "朗读模型" } else { "服务商" }, body)
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if local && !s.has_neutts {
+            v.text("bundled", cur.name, label)
+        } else if local {
+            let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
+            v.row("local_engines", ui.Box { w: .Fixed(256.0), style: segment }) { mut v =>
+                for i in 0..2u64 {
+                    seg_btn(p, mut v, "te_${i}", engines[i].name, s.selected_tts_idx == i, .SelectTtsEngine(i))
+                }
+            }
+        } else {
+            let field = v.style(ui.Style {
+                bg: .Some(p.card), hover_bg: .Some(p.surface), pressed_bg: .Some(p.surface_press)
+                radius: 7.0, border: .Some(p.border), border_w: 1.0, pad: ui.Insets.xy(11.0, 0.0)
+            })
+            v.stack("picker", ui.Box { w: .Fixed(164.0), h: .Fixed(32.0) }) { mut v =>
+                v.row("button", ui.Box { h: .Fill, style: field, align: .Center }) { mut v =>
+                    v.text("name", cur.name, label)
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    draw_icon(mut v, "arrow", s.icons.chevron_down.pick(dark), 14.0)
+                }
+                v.on_click(.OpenInputPanel(.TtsProvider(s.selected_tts_idx)))
+                v.describe_label("服务商")
+                v.describe(if s.input_panel is .TtsProvider(_) { ui.EXPANDED } else { 0u8 }, cur.name)
+                if s.input_panel is .TtsProvider(focus) { tts_menu(p, s, mut v, engines, focus) }
+            }
+        }
+    }
+    if local {
+        let size = if cur.id == "neutts" { "95" } else { "142" }
+        caption(p, mut v, "local_hint", "首次朗读时，如果本机没有这个模型，会下载约 ${size} MB。")
+    }
+}
+
+fn tts_voices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, cur: voco.presets.TtsPreset) {
+    let label = st_label(p, mut v)
+    let muted = st_muted(p, mut v)
+    v.row("voice_heading", ui.Box { align: .Center }) { mut v =>
+        v.text("title", "音色", label)
+        v.spacer("space", .Fill, .Fixed(1.0))
+        v.text("hint", "点击试听", muted)
+    }
+    let n = cur.voices.len()
+    let track = ui.GridTrack.Fr { n: 1.0 }
+    let cols: Vec<ui.GridTrack> = if n == 2 || n == 4 { [track, track] } else { [track, track, track] }
+    v.grid("voices", ui.Box { gap: 8.0 }, cols.view_of()) { mut v =>
+        for j in 0..n {
+            let vo = cur.voices[j]
+            let active = s.edit_tts_voice == vo.id
+            let playing = s.speaking && s.speaking_voice == "${cur.id}/${vo.id}"
+            let invert = (s.cfg.theme == "dark") != active
+            let icon = if playing { s.icons.square.pick(invert) } else { s.icons.play_ok.pick(invert) }
+            let tile = v.style(ui.Style {
+                bg: .Some(if active { p.primary_bg } else { p.card })
+                hover_bg: .Some(if active { p.primary_hover } else { p.surface })
+                pressed_bg: .Some(if active { p.primary_press } else { p.surface_press })
+                border: .Some(if active { p.primary_bg } else { p.border })
+                border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0)
+            })
+            let name = v.style(ui.Style {
+                font: ui.Font.sized(12.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                color: .Some(if active { p.primary_fg } else { p.text })
+            })
+            v.row("tv_${j}", ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0, style: tile }) { mut v =>
+                draw_icon(mut v, "play", icon, 13.0)
+                v.text("name", vo.label, name)
+            }
+            v.on_click(.PickTtsVoice(j))
+            v.describe_label(if playing { "停止试听 ${vo.label}" } else { "试听 ${vo.label}" })
+            v.describe_radio(active)
+        }
+    }
+}
+
+fn tts_speed(p: Palette, mut v: ui.View<voco.Msg>, rate: f64) {
+    let body = st_body(p, mut v)
+    let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
+    let labels = ["0.75×", "1.0×", "1.25×", "1.5×", "2.0×"]
+    let active = if rate < 0.9 { 0u64 } else if rate <= 1.1 { 1u64 } else if rate < 1.4 { 2u64 } else if rate < 1.8 { 3u64 } else { 4u64 }
+    v.row("rate_row", ui.Box { align: .Center }) { mut v =>
+        v.text("rate_lbl", "语速", body)
+        v.spacer("space", .Fill, .Fixed(1.0))
+        v.row("rates", ui.Box { w: .Fixed(304.0), style: segment }) { mut v =>
+            for i in 0..labels.len() {
+                seg_btn(p, mut v, "rt_${i}", labels[i], i == active, .SetTtsRate(i))
+            }
+        }
+    }
+}
+
+// ==== 密钥来源与服务启用状态独立。共享密钥只能在来源页移除 ====
+fn tts_credential(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, cur: voco.presets.TtsPreset) {
+    let source = s.tts_key_source
+    let replace = s.tts_key_mode is .Replace
+    let own = source is .Saved
+    let label = st_label(p, mut v)
+    if source is .Missing || replace {
+        let hint = if replace { "输入新的密钥" } else if cur.id == "custom" { "不需要密钥时可留空" } else { "粘贴服务商提供的密钥（API Key）" }
+        let fld = st_field(p, mut v)
+        v.row("key_edit", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            v.text("label", if replace { "新密钥" } else { "API 密钥" }, label)
+            v.text_field("tts_key", hint, voco.masked_asr_key(s.tts_key_input), ui.FieldSpec { style: fld, h: .Fixed(32.0) }) { move change =>
+                .EditTtsKey(move change)
+            }
+            if replace { quiet_btn(p, mut v, "cancel", "取消", .TtsKeyMode(.View)) }
+        }
+        return
+    }
+    v.row("key_state", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+        if s.tts_key_mode is .ConfirmRemoval {
+            v.text("ask", "移除 ${cur.name} 的朗读密钥？", label)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            // 取消占据原移除位置，防止双击直接确认。
+            pill_btn(p, mut v, "confirm", "确认移除", false, .ClearTtsKey)
+            quiet_btn(p, mut v, "cancel", "取消", .TtsKeyMode(.View))
+        } else {
+            v.text("label", "API 密钥", label)
+            let changed = cur.id == "custom" && s.edit_tts_base.trim() != s.cfg.tts_base_url
+            let state = match source {
+                .Model => "使用「AI 模型」的密钥"
+                .Recognition => "使用「语音识别」的密钥"
+                _ => if changed { "地址已更改，请换密钥" } else { "已保存" }
+            }
+            let style = v.style(ui.Style { bg: .Some(p.ok_bg), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })
+            let detail = st_secondary(p, mut v)
+            v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0, style }) { mut v =>
+                if !changed { draw_icon(mut v, "check", s.icons.status_ok.pick(s.cfg.theme == "dark"), 14.0) }
+                v.text("source", state, detail)
+            }
+            v.spacer("space", .Fill, .Fixed(1.0))
+            pill_btn(p, mut v, "replace", if own { "更换" } else { "单独设置" }, false, .TtsKeyMode(.Replace))
+            if own { quiet_btn(p, mut v, "remove", "移除", .TtsKeyMode(.ConfirmRemoval)) }
+        }
+    }
+}

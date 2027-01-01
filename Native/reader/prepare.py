@@ -1,0 +1,56 @@
+# [INPUT]: 使用固定摘要的官方 NeuTTS wheel 与 Pokka Rust 构建。
+# [OUTPUT]: 复制 Pokka。在 Apple Silicon 上默认提取 NeuTTS 及其许可。
+# [POS]: 在应用签名前运行。构建机无需安装 Python 推理依赖。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+import os
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import urllib.request
+import zipfile
+
+here = Path(__file__).resolve().parent
+app = Path(sys.argv[1]) / "Contents"
+lib = app / "Frameworks"
+res = app / "Resources"
+lib.mkdir(exist_ok=True)
+target = sys.argv[2]
+shutil.copy2(here / "pokka.json", res)
+shutil.copy2(here / "target" / target / "release/libvoco_pokka.dylib", lib)
+if os.environ.get("VOCO_NEUTTS", "1" if target == "aarch64-apple-darwin" else "0") != "1":
+    sys.exit(0)
+if target != "aarch64-apple-darwin":
+    sys.exit("NeuTTS 仅提供 Apple Silicon 版。")
+name = "neutts-2.0.1-py3-none-macosx_11_0_arm64.whl"
+digest = "70d7bbab02e3ddc6d646acc1afeb31b5015ab15a8fbcc936f87f1574d814b8dc"
+wheel = here.parents[2] / "voco-assets" / name
+sip = Path.home() / "Library/Caches/sip-build/neutts-2.0.1" / name
+if not wheel.exists() and sip.exists():
+    wheel = sip
+if not wheel.exists():
+    with urllib.request.urlopen("https://pypi.org/pypi/neutts/2.0.1/json", timeout=30) as response:
+        url = next(item["url"] for item in json.load(response)["urls"] if item["filename"] == name)
+    if not url.startswith("https://files.pythonhosted.org/"):
+        raise ValueError("NeuTTS 下载地址异常")
+    with urllib.request.urlopen(url, timeout=90) as response:
+        blob = response.read()
+    if hashlib.sha256(blob).hexdigest() != digest:
+        raise ValueError("NeuTTS 下载校验失败")
+    wheel.write_bytes(blob)
+if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:
+    raise ValueError("NeuTTS 运行库校验失败")
+with zipfile.ZipFile(wheel) as z:
+    (lib / "libneutts.dylib").write_bytes(z.read("neutts/libneutts.dylib"))
+    for filename in z.namelist():
+        if filename.endswith("/"):
+            continue
+        if filename.startswith(("neutts/neutts-data/", "neutts/voices/")):
+            path = res / filename
+        elif "/licenses/" in filename:
+            path = res / "Notices/NeuTTS" / filename.split("/licenses/", 1)[1]
+        else:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(z.read(filename))

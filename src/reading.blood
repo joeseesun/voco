@@ -1,0 +1,226 @@
+// [INPUT]: 读取包内朗读库、已启用的朗读方案，或用户正在试听的草稿。
+// [OUTPUT]: 区分朗读密钥来源，隔离更换草稿。保存朗读组合键。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
+// [POS]: 统一全局键、最近输入和试听入口。浏览与试听不改变正文去向。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+// ==== 只为缺少本机库的旧配置回退，保留用户主动启用的云服务 ====
+fn select_bundled_voice(mut cfg: voco.config.AppConfig, has_neutts: bool) {
+    if has_neutts || cfg.tts_engine != "neutts" { return }
+    let engines = voco.presets.tts_presets()
+    let pokka = engines[1]
+    cfg.tts_engine = pokka.id.clone()
+    cfg.tts_voice = pokka.default_voice.clone()
+    cfg.tts_model = pokka.model.clone()
+    cfg.tts_base_url = ""
+}
+
+test "缺少 NeuTTS 时只回退本机音色，不切换云服务" {
+    let cfg = voco.config.default_config()
+    select_bundled_voice(mut cfg, true)
+    assert(cfg.tts_engine == "neutts")
+    select_bundled_voice(mut cfg, false)
+    assert(cfg.tts_engine == "pokka" && cfg.tts_voice == "en-us-f" && cfg.tts_model == "mini-web")
+    cfg.tts_engine = "deepseek"
+    select_bundled_voice(mut cfg, false)
+    assert(cfg.tts_engine == "deepseek")
+}
+
+fn sync_read_key(key: str) needs { voco.bridge.VocoMac } {
+    voco.bridge.with_cstr(key) { cs => voco.bridge.VocoMac.tts_hotkey(cs) }
+}
+
+fn cancel_read_key(mut s: AppState) needs { voco.bridge.VocoMac } {
+    if s.read_recording { let _ = voco.bridge.VocoMac.record_read_key(0) }
+    s.read_recording = false
+    s.read_key_status = ""
+}
+
+fn save_read_key(mut s: AppState, key: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    cancel_read_key(mut s)
+    let previous = s.cfg.read_hotkey.clone()
+    s.cfg.read_hotkey = key.clone()
+    if voco.config.save(s.cfg) {
+        sync_read_key(s.cfg.read_hotkey)
+    } else {
+        s.cfg.read_hotkey = move previous
+        s.read_key_status = "保存失败，仍使用原快捷键"
+    }
+}
+
+@derive(std.Json)
+struct VoiceRequest {
+    engine: str
+    url: str
+    model: str
+    voice: str
+    rate: f64
+}
+
+// ==== 草稿只保留用户新输入的内容。界面只查询凭据是否存在 ====
+pub fn reset_tts_key(mut s: AppState, mode: TtsKeyMode) {
+    s.tts_key_input = ui.TextField { rev: s.tts_key_input.rev + 1 }
+    s.tts_key_mode = mode
+    s.tts_status = ""
+}
+
+fn refresh_tts_key_source(mut s: AppState) needs { voco.bridge.VocoMac } {
+    let engines = voco.presets.tts_presets()
+    let p = engines[s.selected_tts_idx]
+    s.tts_key_source = if p.protocol == "local" { .Missing }
+        else if voco.bridge.kc_has("tts.${p.id}") { .Saved }
+        else if p.id == "deepseek" && voco.bridge.kc_has("llm.deepseek") { .Model }
+        else if p.id == "deepseek" && voco.bridge.kc_has("asr.deepseek") { .Recognition }
+        else { .Missing }
+}
+
+fn clear_tts_key(mut s: AppState) needs { voco.bridge.VocoMac } {
+    if !(s.tts_key_mode is .ConfirmRemoval) || !(s.tts_key_source is .Saved) { return }
+    let engines = voco.presets.tts_presets()
+    let cur = engines[s.selected_tts_idx]
+    if !voco.bridge.kc_del("tts.${cur.id}") {
+        s.tts_status = "未能移除朗读密钥"
+        return
+    }
+    reset_tts_key(mut s, .View)
+    refresh_tts_key_source(mut s)
+    s.tts_status = "已移除朗读密钥"
+}
+
+fn voice_key(id: str, draft: str) -> str needs { voco.bridge.VocoMac } {
+    if !draft.is_empty() { return draft.clone() }
+    let key = voco.bridge.kc_get("tts.${id}")
+    if key.is_empty() && id == "deepseek" { resolve_llm_key(id) } else { move key }
+}
+
+fn submit_reading(ticket: i32, text: str, options: str, key: str, preview: bool) needs { voco.bridge.VocoMac } {
+    voco.bridge.with_cstr(text) { input =>
+        voco.bridge.with_cstr(options) { cfg =>
+            voco.bridge.with_cstr(key) { secret =>
+                voco.bridge.VocoMac.tts_start(ticket, input, cfg, secret, if preview { 1 } else { 0 })
+            }
+        }
+    }
+}
+
+fn read_error(mut s: AppState, ticket: i32, reason: str) needs { voco.bridge.VocoMac } {
+    s.tts_status = reason.clone()
+    if ticket != 0 {
+        submit_reading(ticket, "", "{\"error\":\"${reason}\"}", "", false)
+    }
+}
+
+fn start_reading(mut s: AppState, ticket: i32, preview: bool) needs { voco.bridge.VocoMac } {
+    let engines = voco.presets.tts_presets()
+    let id = if preview { engines[s.selected_tts_idx].id.clone() } else { s.cfg.tts_engine.clone() }
+    let p = match voco.presets.find_tts_preset(id) {
+        .Some(engine) => move engine
+        .None => { read_error(mut s, ticket, "请先选择朗读服务"); return }
+    }
+    let local = p.protocol == "local"
+    let voice = if preview { s.edit_tts_voice.clone() } else { s.cfg.tts_voice.clone() }
+    let base = if id != "custom" { p.base_url.clone() }
+        else if preview { s.edit_tts_base.trim().clone() } else { s.cfg.tts_base_url.clone() }
+    let url = if local { "" } else {
+        match voco.services.tts_endpoint(base, p.protocol) {
+            .Ok(value) => move value
+            .Err(_) => { read_error(mut s, ticket, "请检查朗读服务的地址"); return }
+        }
+    }
+    let draft = if preview { s.tts_key_input.value.trim().clone() } else { "" }
+    let changed_host = id == "custom" && s.cfg.tts_base_url != base
+    let key = if local { "" } else if changed_host { draft.clone() } else { voice_key(id, draft) }
+    if (p.needs_key && key.is_empty()) || (!key.is_empty() && !valid_asr_key(key)) {
+        read_error(mut s, ticket, "请在朗读设置中填写有效密钥")
+        return
+    }
+    let options = std.json.encode(VoiceRequest {
+        engine: id.clone(), url: move url, voice: voice.clone(), model: p.model.clone(), rate: s.cfg.tts_rate
+    })
+    let text = if preview && local { "今天下午三点，记得把文件发给我。See you then." }
+        else if preview { voco.presets.preview_sample_text(voice) } else { s.last_text.clone() }
+    submit_reading(ticket, text, options, key, preview)
+    s.speaking = true
+    s.speaking_voice = if preview { "${id}/${voice}" } else { "__last__" }
+    s.tts_status = if preview { "正在试听…" } else { "" }
+}
+
+fn preview_voice(mut s: AppState, j: u64) needs { voco.bridge.VocoMac } {
+    let engines = voco.presets.tts_presets()
+    let cur = engines[s.selected_tts_idx]
+    if j >= cur.voices.len() { return }
+    let voice = cur.voices[j].id.clone()
+    if s.speaking && s.speaking_voice == "${cur.id}/${voice}" {
+        voco.bridge.VocoMac.tts_stop()
+        return
+    }
+    s.edit_tts_voice = move voice
+    start_reading(mut s, 0, true)
+}
+
+fn save_reading(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Fs, std.sys.Env } {
+    let engines = voco.presets.tts_presets()
+    let p = engines[s.selected_tts_idx]
+    let base = s.edit_tts_base.trim().clone()
+    if p.id == "custom" && voco.services.validate_base_url(base) is .Err(_) {
+        s.tts_status = "请使用以 https:// 开头的地址或本机地址"
+        return
+    }
+    let key = s.tts_key_input.value.trim().clone()
+    if s.tts_key_mode is .Replace && key.is_empty() {
+        s.tts_status = "请输入新密钥，或取消更换"
+        return
+    }
+    if p.id == "custom" && s.tts_key_source is .Saved && base != s.cfg.tts_base_url && key.is_empty() {
+        s.tts_status = "地址已更改，请重新填写密钥或移除旧密钥"
+        return
+    }
+    if !key.is_empty() {
+        if !valid_asr_key(key) { s.tts_status = "请去掉密钥中的空格和换行"; return }
+        if !voco.bridge.kc_set("tts.${p.id}", key) { s.tts_status = "密钥保存失败"; return }
+        reset_tts_key(mut s, .View)
+        s.tts_key_source = .Saved
+    } else if p.needs_key && voice_key(p.id, "").is_empty() {
+        s.tts_status = "请填写朗读服务的密钥"
+        return
+    }
+    let old = (s.cfg.tts_engine.clone(), s.cfg.tts_voice.clone(), s.cfg.tts_model.clone(), s.cfg.tts_base_url.clone(), s.cfg.tts_confirmed)
+    s.cfg.tts_confirmed = true
+    s.cfg.tts_engine = p.id.clone()
+    s.cfg.tts_model = p.model.clone()
+    s.cfg.tts_voice = s.edit_tts_voice.clone()
+    s.cfg.tts_base_url = move base
+    if !voco.config.save(s.cfg) {
+        let (id, voice, model, url, confirmed) = move old
+        s.cfg.tts_engine = move id
+        s.cfg.tts_voice = move voice
+        s.cfg.tts_model = move model
+        s.cfg.tts_base_url = move url
+        s.cfg.tts_confirmed = confirmed
+        s.tts_status = if key.is_empty() { "保存失败，仍使用原方案" } else { "密钥已保存，朗读设置保存失败" }
+        return
+    }
+    s.tts_status = "已启用 ${p.name}"
+}
+
+test "旧版朗读方案不外发选区，主动启用的云服务重启后保留" {
+    let cfg = voco.config.default_config()
+    assert(cfg.tts_engine == "neutts" && cfg.read_hotkey == "⌥ R")
+    cfg.tts_engine = "deepseek"
+    cfg.tts_voice = "wei"
+    cfg.read_hotkey = "option_shift_r"
+    let legacy = voco.config.decode_json(voco.config.encode_json(cfg))
+    assert(legacy.tts_engine == "neutts" && legacy.read_hotkey == "⌥ ⇧ R")
+    cfg.tts_confirmed = true
+    cfg.tts_voice = "stella"
+    cfg.read_hotkey = "off"
+    let saved = voco.config.decode_json(voco.config.encode_json(cfg))
+    assert(saved.tts_engine == "deepseek" && saved.tts_voice == "stella")
+    assert(saved.read_hotkey == "off")
+    cfg.read_hotkey = "option_r"
+    assert(voco.config.decode_json(voco.config.encode_json(cfg)).read_hotkey == "⌥ R")
+    cfg.read_hotkey = "⌃ ⇧ A"
+    assert(voco.config.decode_json(voco.config.encode_json(cfg)).read_hotkey == "⌃ ⇧ A")
+    cfg.tts_engine = "system"
+    assert(voco.config.decode_json(voco.config.encode_json(cfg)).tts_engine == "neutts")
+}

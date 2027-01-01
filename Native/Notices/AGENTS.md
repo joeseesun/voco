@@ -1,0 +1,18 @@
+# Notices/
+> L2 | Parent: [../AGENTS.md](../AGENTS.md)
+
+- Sources.txt 列出模型与库的来源。
+- LobeHub.txt 给出 Antigravity 图标许可。
+- Lucide.txt 给出界面图标许可。
+- ONNXRuntime.txt 给出 ONNX 运行库许可。
+- SenseVoice.txt 给出识别权重许可。
+- SherpaONNX.txt 给出离线识别库许可。
+- TinyASR.txt 给出第二识别引擎许可。
+- Pokka.txt 给出朗读引擎许可。模型包另附词典和音色署名。
+
+- Talpo.txt 保留原有代码的 MIT 声明。
+- Blood.txt、Blood-Third-Party.md 和 Unicode.txt 保存编译运行库声明。
+
+构建时加入根目录的 LICENSE。选配 NeuTTS 时从 wheel 提取许可。
+
+[PROTOCOL]: Update this header on change, then check AGENTS.md

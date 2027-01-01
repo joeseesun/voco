@@ -1,0 +1,374 @@
+// [INPUT]: 使用 AppState、快捷键配置和主题控件。
+// [OUTPUT]: 分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和左 Option 清屏。提供原文和失败录音入口。按平台提示重试位置。
+// [POS]: 属于 ui_views。只发送消息，不操作设备。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let is_dark = s.cfg.theme == "dark"
+    let body_st = st_body(p, mut v)
+    let sec_st = st_secondary(p, mut v)
+    let mut_st = st_muted(p, mut v)
+    let ok_st = st_ok(p, mut v)
+    let card_st = st_card(p, mut v)
+    let grp_st = st_card_grouped(p, mut v)
+    let fld_st = st_field(p, mut v)
+    if s.confirming_clear { v.key(.Escape, ui.Mods {}, .AskClearHistory(false)) }
+    if s.recovery_error {
+        caption(p, mut v, "recovery_err", "无法读取或保存输入记录。请检查剩余空间和文件夹权限。")
+    }
+    if s.history.entries.is_empty() && s.failed_count == 0 {
+        caption(p, mut v, "empty", "还没有输入记录。听写后，文字会出现在这里。")
+        return
+    }
+    v.row("history_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        let note = if s.confirming_clear { "删除全部输入记录和待重试录音？" }
+            else if s.cfg.keep_recent { "本机保存最近 50 条输入和待重试录音。" }
+            else { "退出 Voco 时会清除输入记录和待重试录音。" }
+        v.text("session", note, mut_st)
+        v.spacer("fill", .Fill, .Fixed(1.0))
+        if s.confirming_clear {
+            quiet_btn(p, mut v, "keep", "取消", .AskClearHistory(false))
+            ghost_btn(p, mut v, "clear", "确认清空", .ClearHistory)
+        } else {
+            quiet_btn(p, mut v, "ask", "清空", .AskClearHistory(true))
+        }
+    }
+    if s.failed_count > 0 {
+        v.row("retry_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let note = if s.platform is .Mac { "，可在菜单栏逐段选择" } else { "" }
+            v.text("pending", "${s.failed_count} 段录音等待重新识别${note}", sec_st)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            ghost_btn(p, mut v, "retry", "重试最近一段", .RetryFailed(s.failed_count - 1))
+        }
+    }
+    if s.history.entries.is_empty() { return }
+    v.col("content", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        v.col("recent", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            if s.last_latency_ms > 0 {
+                v.text("speed", "上次识别用时 ${s.last_latency_ms} 毫秒", mut_st)
+            }
+            v.text("text", s.last_text, body_st)
+            if !s.dictate_status.is_empty() {
+                let dst = st_status(p, mut v, s.dictate_status)
+                v.text("dict_stat", s.dictate_status, dst)
+            }
+            if !s.history.originals.is_empty() && s.history.originals[0] != s.last_text {
+                quiet_btn(p, mut v, "original", if s.copied_original == 0 { "原文已复制" } else { "复制识别原文" }, .CopyOriginal(0))
+            }
+            divider(p, mut v, "actions_line")
+            v.row("actions", ui.Box { w: .Fill, gap: 3.0, align: .Center }) { mut v =>
+                if !s.last_text.is_empty() {
+                    let cp_ic = if s.copied { s.icons.check_ok.pick(is_dark) } else { s.icons.copy.pick(is_dark) }
+                    icon_quiet_btn(p, mut v, "btn_copy_last", cp_ic, if s.copied { "已复制" } else { "复制" }, .CopyLast)
+                    icon_quiet_btn(p, mut v, "pin_last", s.icons.inbox.muted(is_dark), "存入收纳篮", .PinHistory(0))
+                    let pol_lbl = if s.busy_dictate_ai && s.dictate_status == "正在润色…" { "润色中…" } else { "润色" }
+                    let tr_lbl = if s.busy_dictate_ai && s.dictate_status == "正在翻译…" { "翻译中…" } else { "翻译" }
+                    icon_quiet_btn(p, mut v, "btn_pol_last", s.icons.feather.pick(is_dark), pol_lbl, .PolishLastText)
+                    icon_quiet_btn(p, mut v, "btn_tr_last", s.icons.languages.pick(is_dark), tr_lbl, .TranslateLastText)
+                    let sp_playing = s.speaking && s.speaking_voice == "__last__"
+                    let sp_ic = if sp_playing { s.icons.square.pick(is_dark) } else { s.icons.volume.pick(is_dark) }
+                    icon_quiet_btn(p, mut v, "btn_speak_last", sp_ic, if sp_playing { "停止" } else { "朗读" }, .ToggleSpeakLast)
+                }
+                if s.has_last_audio {
+                    icon_quiet_btn(p, mut v, "btn_retry_last", s.icons.rotate_ccw.pick(is_dark), "重新识别", .RetryLastAudio)
+                }
+            }
+        }
+        v.col("hist_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            if s.history.entries.len() >= 4 {
+                v.field("hist_search", "搜索输入记录…", s.edit_history_search, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                    .EditField { field: .HistorySearch, value: move val }
+                }
+            }
+            let matched = voco.core.filter_history(s.history.entries, s.edit_history_search)
+            if s.history.entries.len() == 1 { return }
+            v.col("hist_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                if matched.is_empty() {
+                    v.row("hist_none", ui.Box { w: .Fill, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                        v.text("hn_t", "没有找到相关记录，换个词试试。", mut_st)
+                    }
+                } else {
+                    let first = if s.edit_history_search.trim().is_empty() { 1u64 } else { 0u64 }
+                    for i in first..matched.len() {
+                        let idx = matched[i]
+                        if i > first { divider(p, mut v, "hd_${i}") }
+                        let is_copied = s.copied_history_idx == idx
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+                            hover_bg: .Some(p.surface)
+                            pressed_bg: .Some(p.surface_press)
+                            radius: 6.0
+                            pad: ui.Insets.xy(6.0, 10.0)
+                        })
+                        let title = voco.core.history_title(s.history.entries[idx])
+                        v.row_ix(i, ui.Box { w: .Fill, style: row_st, align: .Center }) { mut v =>
+                            v.row("copy", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                v.col("h_txt", ui.Box { w: .Fill }) { mut v => v.text("title", title, sec_st) }
+                                v.text("h_hint", if is_copied { "已复制" } else { "复制" }, if is_copied { ok_st } else { mut_st })
+                            }
+                            v.on_click(.CopyHistoryAt(idx))
+                            if idx < s.history.originals.len() && s.history.originals[idx] != s.history.entries[idx] {
+                                quiet_btn(p, mut v, "raw", if s.copied_original == idx { "已复制" } else { "复制原文" }, .CopyOriginal(idx))
+                            }
+                            icon_quiet_btn(p, mut v, "pin", s.icons.inbox.muted(is_dark), "存入收纳篮", .PinHistory(idx))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==== 按键映射 ====
+fn cap(p: Palette, mut v: ui.View<voco.Msg>, id: str, symbol: str, label: str, selected: bool, move action: Option<voco.Msg>) {
+    let on = action is .Some(_)
+    let ink = if selected { p.primary_fg } else if on { p.text } else { p.muted }
+    let edge = if selected { p.primary_hover } else { p.border_hover }
+    let base = v.style(ui.Style { bg: .Some(edge), radius: 8.0, pad: ui.Insets { left: 0.7, top: 0.7, right: 0.7, bottom: 2.5 } })
+    let color = if selected { p.primary_bg } else if on { p.card } else { p.surface }
+    let top = v.style(ui.Style {
+        bg: .Some(color)
+        hover_bg: .Some(if selected || !on { color } else { p.toolbar_active_bg })
+        pressed_bg: .Some(if on { edge } else { color })
+        radius: 7.5
+    })
+    let glyph = v.style(ui.Style { font: ui.Font.sized(16.5, ui.FACE_MEDIUM), color: .Some(ink) })
+    let small = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(ink) })
+    let w = if id == "space" { ui.Sizing.Fill } else if label == "command" { ui.Sizing.Fixed(61.0) } else { ui.Sizing.Fixed(51.0) }
+    v.col(id, ui.Box { w, h: .Fixed(49.0), style: base }) { mut v =>
+        v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: top }) { mut v =>
+            if !symbol.is_empty() { v.text("symbol", symbol, glyph) }
+            if !label.is_empty() { v.text("name", label, small) }
+        }
+    }
+    match move action {
+        .Some(m) => {
+            if m is .SetHotkey(key) {
+                let side = if id.starts_with("l") { "左 " } else if id.starts_with("r") { "右 " } else { "" }
+                v.describe_label(if key is .Fn { "Fn" } else if label.is_empty() { "${side}${symbol}" } else { "${side}${label}" })
+                v.describe_radio(selected)
+            } else {
+                v.describe_label("设置空格组合键")
+            }
+            v.on_click(move m)
+        }
+        .None => v.decorative()
+    }
+}
+
+fn key_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: voco.Trigger) {
+    let combo = key is .OptionSpace | .ControlSpace
+    v.row("keys", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        if s.platform is .Mac {
+            cap(p, mut v, "fn", "fn", "", key is .Fn, .Some(.SetHotkey(.Fn)))
+            cap(p, mut v, "lc", "⌃", "control", key is .LeftControl | .ControlSpace, .Some(.SetHotkey(.LeftControl)))
+            cap(p, mut v, "lo", "⌥", "option", key is .LeftOption | .OptionSpace, .Some(.SetHotkey(.LeftOption)))
+            cap(p, mut v, "lm", "⌘", "command", key is .LeftCommand, .Some(.SetHotkey(.LeftCommand)))
+            cap(p, mut v, "space", "", "space", combo, .Some(.OpenInputPanel(.Keyboard)))
+            cap(p, mut v, "rm", "⌘", "command", key is .RightCommand, .Some(.SetHotkey(.RightCommand)))
+            cap(p, mut v, "ro", "⌥", "option", key is .RightOption | .OptionSpace, .Some(.SetHotkey(.RightOption)))
+            cap(p, mut v, "rc", "⌃", "control", key is .RightControl | .ControlSpace, .Some(.SetHotkey(.RightControl)))
+        } else {
+            cap(p, mut v, "lc", "Ctrl", "", key is .LeftControl, .Some(.SetHotkey(.LeftControl)))
+            cap(p, mut v, "win", "", "Win", false, .None)
+            cap(p, mut v, "alt", "", "Alt", false, .None)
+            cap(p, mut v, "space", "", "Space", false, .None)
+            cap(p, mut v, "altgr", "", "Alt Gr", false, .None)
+            cap(p, mut v, "rc", "Ctrl", "", key is .RightControl, .Some(.SetHotkey(.RightControl)))
+        }
+    }
+}
+
+fn section_title(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageId, label: str) {
+    let title = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+    v.row(key, ui.Box { w: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+        draw_icon(mut v, "icon", icon, 15.0)
+        v.text("name", label, title)
+    }
+}
+
+fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title: str, value: str, panel: voco.InputPanel) {
+    let open = s.input_panel == panel
+    let dark = s.cfg.theme == "dark"
+    let label = st_label(p, mut v)
+    let val = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.toolbar_active_fg) })
+    let row = v.style(ui.Style { bg: .Some(p.card), hover_bg: .Some(p.surface), pressed_bg: .Some(p.surface_press), radius: 7.0, pad: ui.Insets.xy(6.0, 0.0) })
+    v.row(id, ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, gap: 7.0, style: row }) { mut v =>
+        v.text("label", title, label)
+        if panel is .Keyboard {
+            let note = st_muted(p, mut v)
+            v.text("hint", if s.platform is .Windows { "点下方左侧或右侧 Ctrl 键设置" } else { "松开结束，点下方按键更换" }, note)
+        } else if panel is .Annotation {
+            let note = st_muted(p, mut v)
+            v.text("hint", "按一下说话，再按一下在指针处显示文字", note)
+        }
+        v.spacer("fill", .Fill, .Fixed(1.0))
+        v.text("value", value, val)
+        draw_icon(mut v, "arrow", if open { s.icons.chevron_up.pick(dark) } else { s.icons.chevron_down.pick(dark) }, 13.0)
+    }
+    let back = if id == "annotation" && s.platform is .Mac { voco.InputPanel.More } else { voco.InputPanel.Closed }
+    v.on_click(.OpenInputPanel(if open { back } else { panel }))
+    v.describe(if open { ui.EXPANDED } else { 0u8 }, value)
+}
+
+fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
+    let key = voco.current_trigger(s.cfg.hotkey_trigger, s.platform)
+    let combo = key is .ControlSpace | .OptionSpace
+    let single = s.cfg.hotkey_lock_mode == "single"
+    let label = st_label(p, mut v)
+    let small = st_muted(p, mut v)
+    picker(p, s, mut v, "trigger", "按住说话", key.label(s.platform), .Keyboard)
+    if s.input_panel is .Keyboard {
+        if s.platform is .Mac {
+            caption(p, mut v, "conflict", "如果按下组合键会切换输入法，请改用单个按键。")
+        }
+        v.row("more", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(6.0, 6.0) }) { mut v =>
+            if s.platform is .Mac {
+                pill_btn(p, mut v, "opt", "⌥ + 空格", key is .OptionSpace, .SetHotkey(.OptionSpace))
+                pill_btn(p, mut v, "ctrl", "⌃ + 空格", key is .ControlSpace, .SetHotkey(.ControlSpace))
+            }
+            pill_btn(p, mut v, "off", "关闭听写键", key is .Off, .SetHotkey(.Off))
+        }
+    }
+    v.col("layout", ui.Box { w: .Fill, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 9.0 } }) { mut v =>
+        key_row(p, s, mut v, key)
+    }
+    if !(key is .Off) {
+        divider(p, mut v, "lock_line")
+        v.row("lock", ui.Box { w: .Fill, h: .Fixed(43.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.text("label", "点按开始听写", label)
+            v.text("hint", if combo { "再按一次停止" } else { "再按一次停止，按 Esc 取消" }, small)
+            v.spacer("fill", .Fill, .Fixed(1.0))
+            if combo { v.text("tap", "短按组合键", label) }
+            else {
+                v.row("choice", ui.Box { w: .Fixed(148.0), style: segment }) { mut v =>
+                    seg_btn(p, mut v, "once", "按一下", single, .SetHotkeyLockSingle(true))
+                    seg_btn(p, mut v, "twice", "连按两下", !single, .SetHotkeyLockSingle(false))
+                }
+            }
+        }
+    }
+    if s.platform is .Mac {
+        writing_keys(p, s, mut v)
+        if !(s.input_panel is .More | .Annotation) { return }
+    }
+    divider(p, mut v, "annotation_line")
+    let mark = voco.annotation_trigger(s.cfg, s.platform)
+    let conflict = !(key is .Off) && key.id() == s.cfg.annotation_hotkey
+    let mark_value = if conflict { "已用作听写键" } else { mark.label(s.platform) }
+    picker(p, s, mut v, "annotation", "语音标注", mark_value, .Annotation)
+    if s.input_panel is .Annotation {
+        caption(p, mut v, "annotation_hint", "请选择听写以外的按键。标注时按 Esc 取消。")
+        v.row("annotation_keys", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(6.0, 7.0) }) { mut v =>
+            let choices: [voco.Trigger; 5] = [.LeftOption, .RightOption, .LeftControl, .RightControl, .Off]
+            for choice in choices {
+                if voco.annotation_available(choice, s.cfg, s.platform) {
+                    pill_btn(p, mut v, choice.id(), choice.label(s.platform), mark == choice, .SetAnnotationHotkey(choice))
+                }
+            }
+        }
+    }
+    if s.platform is .Mac && !(key is .LeftOption) {
+        divider(p, mut v, "clear_line")
+        v.row("clear_annotations", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.text("label", "清空所有标注", label)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.text("key", "连按两次左 Option", label)
+        }
+    }
+}
+
+fn mouse_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
+    let label = st_label(p, mut v)
+    let quick = s.cfg.quick_button
+    let hold = s.cfg.hold_preset_ms
+    v.row("button", ui.Box { w: .Fill, h: .Fixed(41.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        v.text("label", "按住说话", label)
+        v.spacer("fill", .Fill, .Fixed(1.0))
+        v.row("choice", ui.Box { w: .Fixed(195.0), style: segment }) { mut v =>
+            seg_btn(p, mut v, "off", "关闭", quick == "off", .SetQuickBtn(2))
+            seg_btn(p, mut v, "middle", "中键", quick == "middle", .SetQuickBtn(1))
+            seg_btn(p, mut v, "side", "侧键", quick == "side", .SetQuickBtn(0))
+        }
+    }
+    divider(p, mut v, "hold_line")
+    v.row("hold", ui.Box { w: .Fill, h: .Fixed(41.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        v.text("label", "长按鼠标左键", label)
+        v.spacer("fill", .Fill, .Fixed(1.0))
+        v.row("choice", ui.Box { w: .Fixed(301.0), style: segment }) { mut v =>
+            let times: [u64; 5] = [0, 250, 350, 500, 800]
+            for i in 0..times.len() {
+                let t = times[i]
+                seg_btn(p, mut v, "ms_${i}", hold_label(t), hold == t, .SetHoldMs(t))
+            }
+        }
+    }
+}
+
+fn output_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
+    let label = st_label(p, mut v)
+    let small = st_muted(p, mut v)
+    let langs = voco.presets.all_langs()
+    let code = s.cfg.dictation_lang
+    let current = for lang in langs { if lang.code() == code { break lang.label() } } else { code.clone() }
+    picker(p, s, mut v, "lang", "听写语言", current, .Language)
+    if s.input_panel is .Language {
+        for row in 0..((langs.len() + 2) / 3) {
+            v.row_ix(row, ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+                for col in 0..3u64 {
+                    let i = row * 3 + col
+                    if i >= langs.len() { break }
+                    let lang = langs[i]
+                    seg_btn(p, mut v, "lang_${i}", lang.label(), code == lang.code(), .SetLang(i))
+                }
+            }
+        }
+    }
+    divider(p, mut v, "paste_line")
+    let mode = voco.output_mode(s.cfg)
+    v.row("paste", ui.Box { w: .Fill, h: .Fixed(42.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        v.text("label", "听写结束后", label)
+        v.spacer("fill", .Fill, .Fixed(1.0))
+        v.row("choice", ui.Box { w: .Fixed(336.0), style: segment }) { mut v =>
+            seg_btn(p, mut v, "auto", "自动粘贴", mode is .Auto, .SetOutput(.Auto))
+            seg_btn(p, mut v, "click", "点击粘贴", mode is .Click, .SetOutput(.Click))
+            seg_btn(p, mut v, "collect", "存入收纳篮", mode is .Collect, .SetOutput(.Collect))
+        }
+    }
+    let hint = match mode {
+        .Collect => "每句话都保存在本机的收纳篮里，不会粘贴到输入框。"
+        .Auto => "说完自动粘贴。按 Tab 可将这一句改存到收纳篮。"
+        .Click => "点输入框粘贴，或按 Tab 将这一句存到收纳篮。"
+    }
+    v.row("destination", ui.Box { w: .Fill, pad: ui.Insets { left: 6.0, top: 0.0, bottom: 10.0, right: 6.0 } }) { mut v =>
+        v.text("hint", hint, small)
+    }
+}
+
+fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let dark = s.cfg.theme == "dark"
+    let card = v.style(ui.Style { bg: .Some(p.card), border: .Some(p.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(10.0, 2.0) })
+    let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
+    draw_permissions(p, s, mut v)
+    if s.input_panel != .Closed { v.key(.Escape, ui.Mods {}, .OpenInputPanel(.Closed)) }
+    if voco.no_input_trigger(s) {
+        caption(p, mut v, "no_trigger", "请在下方选择一个键盘或鼠标按键来开始听写。")
+    }
+    v.col("input", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        section_title(p, mut v, "keyboard_title", s.icons.keyboard.muted(dark), "键盘")
+        v.col("keyboard", ui.Box { w: .Fill, style: card }) { mut v =>
+            keyboard_settings(p, s, mut v, segment)
+        }
+        v.spacer("mouse_space", .Fixed(1.0), .Fixed(2.0))
+        section_title(p, mut v, "mouse_title", s.icons.mouse.muted(dark), "鼠标")
+        v.col("mouse", ui.Box { w: .Fill, style: card }) { mut v =>
+            mouse_settings(p, s, mut v, segment)
+        }
+        v.spacer("output_space", .Fixed(1.0), .Fixed(2.0))
+        section_title(p, mut v, "output_title", s.icons.globe.muted(dark), "听写语言与粘贴方式")
+        v.col("output", ui.Box { w: .Fill, style: card }) { mut v =>
+            output_settings(p, s, mut v, segment)
+        }
+    }
+}

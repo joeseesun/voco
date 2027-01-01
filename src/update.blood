@@ -1,0 +1,693 @@
+// [INPUT]: 读取界面消息和运行时服务。
+// [OUTPUT]: 分发工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
+// [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match move msg {
+        .Write(action) => update_writing(mut s, move action)
+        .Tick => {
+            if voco.bridge.VocoMac.should_quit() != 0 {
+                cmds.quit()
+                return move cmds
+            }
+            refresh_runtime(mut s)
+            cmds.after(std.time.Duration { ns: 50_000_000 }, .Tick)
+        }
+        .OpenInputPanel(panel) => {
+            s.input_panel = panel
+            s.tools.status = ""
+            s.confirming_clear = false
+        }
+        .AskClearHistory(ask) => s.confirming_clear = ask
+        .SelectTab(t) => {
+            cancel_read_key(mut s)
+            s.confirming_clear = false
+            s.input_panel = .Closed
+            if s.tab is .ReadAloud && !(t is .ReadAloud) { reset_tts_key(mut s, .View) }
+            if t is .ReadAloud && !(s.tab is .ReadAloud) { refresh_tts_key_source(mut s) }
+            if t is .Voice && !(s.tab is .Voice) {
+                load_asr_draft(mut s, s.selected_asr_idx)
+            }
+            s.tab = t
+            s.edit_history_search = ""
+            s.basic_status = ""
+            if t is .Models && s.model_tab is .Agents && s.agents.is_empty() {
+                s.agents = voco.agents.scan_agents(s.cfg)
+            }
+            if t is .Voice && s.local_asr_models.is_empty() {
+                s.local_asr_models = voco.local_asr.scan_local_asr_models(s.res_dir, s.sv_ready)
+            }
+        }
+        .SelectModelSub(sub) => {
+            s.model_tab = sub
+            if sub is .Agents && s.agents.is_empty() {
+                s.agents = voco.agents.scan_agents(s.cfg)
+            }
+        }
+        .ToggleEnabled => {
+            s.cfg.enabled = !s.cfg.enabled
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .ToggleTheme => {
+            let next_dark = s.cfg.theme != "dark"
+            s.cfg.theme = if next_dark { "dark" } else { "light" }
+            let _ = voco.config.save(s.cfg)
+            voco.bridge.VocoMac.set_window_theme(if next_dark { 1 } else { 0 })
+        }
+        .SetThemeDark(is_dark) => {
+            s.cfg.theme = if is_dark { "dark" } else { "light" }
+            let _ = voco.config.save(s.cfg)
+            voco.bridge.VocoMac.set_window_theme(if is_dark { 1 } else { 0 })
+        }
+        .HideWindow => {
+            if s.tab is .ReadAloud { reset_tts_key(mut s, .View) }
+            s.confirming_clear = false
+            s.input_panel = .Closed
+            voco.bridge.VocoMac.hide_main_window()
+        }
+        .RequestMic => voco.bridge.VocoMac.request_mic_permission()
+        .RequestAx => voco.bridge.VocoMac.request_ax_permission()
+        .OpenShelf => voco.bridge.VocoMac.shelf_open()
+        .PinHistory(i) => {
+            if i < s.history.entries.len() {
+                let text = s.history.entries[i].clone()
+                change_shelf(mut s, .Add(move text))
+            }
+        }
+        .CopyLast => {
+            if !s.last_text.is_empty() {
+                voco.bridge.with_cstr(s.last_text) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                s.copied_history_idx = 999
+                s.copied_original = 999
+                s.copied = true
+                cmds.after(std.time.Duration { ns: 1_500_000_000 }, .ClearCopied)
+            }
+        }
+        .ClearCopied => {
+            s.copied_original = 999
+            s.copied = false
+            s.copied_history_idx = 999
+        }
+        .ToggleSpeakLast => {
+            if s.speaking && s.speaking_voice == "__last__" {
+                voco.bridge.VocoMac.tts_stop()
+                s.speaking = false
+                s.speaking_voice = ""
+            } else if !s.last_text.is_empty() {
+                start_reading(mut s, 0, false)
+            }
+        }
+        .CopyOriginal(i) => {
+            if i < s.history.originals.len() {
+                voco.bridge.with_cstr(s.history.originals[i]) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                s.copied = false
+                s.copied_history_idx = 999
+                s.copied_original = i
+                cmds.after(std.time.Duration { ns: 1_500_000_000 }, .ClearCopied)
+            }
+        }
+        .RetryFailed(index) => voco.bridge.VocoMac.retry_failed(index)
+        .RetryLastAudio => {
+            voco.bridge.VocoMac.retry_last_audio()
+        }
+        .PolishLastText => {
+            if !s.last_text.is_empty() && !s.busy_dictate_ai {
+                s.busy_dictate_ai = true
+                s.dictate_status = "正在润色…"
+                cmds.after(std.time.Duration { ns: 16_000_000 }, .ExecPolishLastText)
+            }
+        }
+        .ExecPolishLastText => {
+            if !s.last_text.is_empty() {
+                let t0 = std.perf.now_ns()
+                let app_ctx = if s.cfg.app_aware { s.last_app_ctx.clone() } else { "" }
+                let res = run_llm_call(mut s, .Polish, s.last_text, "", app_ctx)
+                let el = format_elapsed(t0)
+                s.busy_dictate_ai = false
+                match res {
+                    .Ok(out) => {
+                        s.last_text = out.clone()
+                        s.history.save(out)
+                        sync_history(s)
+                        voco.bridge.with_cstr(s.last_text) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                        s.dictate_status = "✓ 已润色并复制 · ${el}"
+                    }
+                    .Err(err) => s.dictate_status = err
+                }
+            } else {
+                s.busy_dictate_ai = false
+            }
+        }
+        .TranslateLastText => {
+            if !s.last_text.is_empty() && !s.busy_dictate_ai {
+                s.busy_dictate_ai = true
+                s.dictate_status = "正在翻译…"
+                cmds.after(std.time.Duration { ns: 16_000_000 }, .ExecTranslateLastText)
+            }
+        }
+        .ExecTranslateLastText => {
+            if !s.last_text.is_empty() {
+                let t0 = std.perf.now_ns()
+                let res = run_llm_call(mut s, .Translate, s.last_text, "", "")
+                let el = format_elapsed(t0)
+                s.busy_dictate_ai = false
+                match res {
+                    .Ok(out) => {
+                        s.last_text = out.clone()
+                        s.history.save(out)
+                        sync_history(s)
+                        voco.bridge.with_cstr(s.last_text) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                        s.dictate_status = "✓ 已翻译并复制 · ${el}"
+                    }
+                    .Err(err) => s.dictate_status = err
+                }
+            } else {
+                s.busy_dictate_ai = false
+            }
+        }
+        .CopyHistoryAt(i) => {
+            if i < s.history.entries.len() {
+                let txt = s.history.entries[i]
+                voco.bridge.with_cstr(txt) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                s.copied = false
+                s.copied_original = 999
+                s.copied_history_idx = i
+                cmds.after(std.time.Duration { ns: 1_500_000_000 }, .ClearCopied)
+            }
+        }
+        .ClearHistory => {
+            clear_history(mut s)
+        }
+        .SetLang(i) => {
+            s.input_panel = .Closed
+            let langs = voco.presets.all_langs()
+            if i < langs.len() {
+                s.cfg.dictation_lang = langs[i].code()
+                let _ = voco.config.save(s.cfg)
+                sync_native(s)
+            }
+        }
+        .SetOutput(mode) => {
+            select_output(mut s.cfg, mode)
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SetHotkey(key) => {
+            s.input_panel = .Closed
+            if !key.available(s.platform) { return move cmds }
+            s.cfg.hotkey_trigger = key.id()
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SetAnnotationHotkey(key) => {
+            if !annotation_available(key, s.cfg, s.platform) { return move cmds }
+            s.input_panel = if s.platform is .Mac { InputPanel.More } else { InputPanel.Closed }
+            s.cfg.annotation_hotkey = key.id()
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SetHotkeyLockSingle(single) => {
+            s.cfg.hotkey_lock_mode = if single { "single" } else { "double" }
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SetHoldMs(ms) => {
+            s.cfg.hold_preset_ms = ms
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SetQuickBtn(i) => {
+            s.cfg.quick_button = match i { 0 => "side", 1 => "middle", _ => "off" }
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .ToggleAutoLearn => {
+            s.cfg.auto_learn = !s.cfg.auto_learn
+            if voco.config.save(s.cfg) { sync_native(s) }
+            else {
+                s.cfg.auto_learn = !s.cfg.auto_learn
+                voco.bridge.VocoMac.hud_toast(c"未能保存「记住我改过的词」的设置")
+            }
+        }
+        .ShowDictionary => s.show_dictionary = !s.show_dictionary
+        .ForgetTerm(wrong) => change_dictionary(mut s, wrong, "")
+        .OpenRecoveryFolder => {
+            if s.cfg.keep_recent && voco.bridge.VocoMac.open_recovery_folder() == 0 {
+                voco.bridge.VocoMac.hud_toast(c"无法打开保存文件夹，请检查目录和访问权限")
+            }
+        }
+        .ToggleKeepRecent => {
+            s.cfg.keep_recent = !s.cfg.keep_recent
+            if voco.config.save(s.cfg) {
+                s.recovery_error = false
+                configure_recovery(s)
+                sync_history(s)
+            } else {
+                s.cfg.keep_recent = !s.cfg.keep_recent
+                voco.bridge.VocoMac.hud_toast(c"未能保存「本地保存输入记录」的设置")
+            }
+        }
+        .ToggleFillerScrub => {
+            s.cfg.filler_scrub = !s.cfg.filler_scrub
+            sync_native(s)
+            let _ = voco.config.save(s.cfg)
+        }
+        .ToggleAppAware => {
+            s.cfg.app_aware = !s.cfg.app_aware
+            let _ = voco.config.save(s.cfg)
+        }
+        .ToggleLaunchLogin => {
+            s.cfg.launch_at_login = !s.cfg.launch_at_login
+            voco.bridge.VocoMac.set_launch_at_login(if s.cfg.launch_at_login { 1 } else { 0 })
+            let _ = voco.config.save(s.cfg)
+        }
+        .ToggleHaptics => {
+            s.cfg.haptics_enabled = !s.cfg.haptics_enabled
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .ToggleSound => {
+            s.cfg.sound_enabled = !s.cfg.sound_enabled
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .ToggleMuteDuringRecord => {
+            s.cfg.mute_during_record = !s.cfg.mute_during_record
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+        }
+        .SaveProxy => {
+            s.cfg.proxy = s.edit_proxy.trim().clone()
+            let _ = voco.config.save(s.cfg)
+            sync_native(s)
+            s.basic_status = "✓ 已保存"
+        }
+        .SelectIconDefault => {
+            s.cfg.active_icon = "default"
+            let _ = voco.config.save(s.cfg)
+            apply_app_icon(s)
+        }
+        .SelectIconComic => {
+            if s.cfg.comic_unlocked {
+                s.cfg.active_icon = "comic"
+                let _ = voco.config.save(s.cfg)
+                apply_app_icon(s)
+            }
+        }
+        .UnlockComicFromTip => {
+            voco.config.unlock_comic_icon(mut s.cfg)
+            s.cfg.active_icon = "comic"
+            let _ = voco.config.save(s.cfg)
+            apply_app_icon(s)
+        }
+        .TapAboutLogo => {
+            s.logo_taps += 1
+            if s.logo_taps >= 5 {
+                s.logo_taps = 0
+                voco.config.unlock_comic_icon(mut s.cfg)
+                s.cfg.active_icon = if s.cfg.active_icon == "comic" { "default" } else { "comic" }
+                let _ = voco.config.save(s.cfg)
+                apply_app_icon(s)
+            }
+        }
+        .QuickDeepSeek => {
+            let has_ds = voco.bridge.kc_has("llm.deepseek") || voco.bridge.kc_has("asr.deepseek")
+            if has_ds {
+                voco.config.apply_deepseek_everywhere(mut s.cfg)
+                let _ = voco.config.save(s.cfg)
+                sync_native(s)
+                load_llm_draft(mut s, 0)
+                load_asr_draft(mut s, 2)
+                refresh_configured_llm_ids(mut s)
+                s.llm_status = "✓ 语音识别和 AI 模型已切换到 DeepSeek"
+            } else {
+                s.cfg.default_provider = "deepseek"
+                s.cfg.default_model = "deepseek-flash"
+                s.cfg.asr_mode = "local"
+                let _ = voco.config.save(s.cfg)
+                sync_native(s)
+                load_llm_draft(mut s, 0)
+                s.llm_status = "请填写 DeepSeek 密钥并保存，或选择本机 AI 工具"
+            }
+        }
+        .ScanAgents => {
+            s.agents = voco.agents.scan_agents(s.cfg)
+            s.expanded_agent_idx = 999
+        }
+        .SetConcurrency(n) => {
+            s.cfg.cli_max_concurrency = voco.config.clamp_concurrency(n)
+            let _ = voco.config.save(s.cfg)
+        }
+        .ToggleAgentCatalog => s.catalog_open = !s.catalog_open
+        .PickAgentPath(i) => {
+            if i < s.agents.len() {
+                let picked = voco.bridge.pick_executable()
+                if !picked.is_empty() {
+                    let ag_id = s.agents[i].id.clone()
+                    let entry = voco.config.get_saved_provider(s.cfg, ag_id) ?? voco.config.SavedProvider { id: ag_id.clone(), protocol: "cli" }
+                    entry.cli_path = picked
+                    voco.config.upsert_provider(mut s.cfg, move entry)
+                    let saved = voco.config.save(s.cfg)
+                    s.agents = voco.agents.scan_agents(s.cfg)
+                    s.expanded_agent_idx = 999
+                    for j in 0..s.agents.len() {
+                        if s.agents[j].id == ag_id {
+                            s.agents[j].status = if saved { "✓ 已更新程序位置" } else { "保存失败，仅本次有效" }
+                        }
+                    }
+                }
+            }
+        }
+        .TestAgent(i) => probe_agent(mut s, i, false)
+        .RefreshAgentModels(i) => probe_agent(mut s, i, true)
+        .SetAgentDefault(i) => {
+            if i < s.agents.len() {
+                let ag_id = s.agents[i].id.clone()
+                s.cfg.default_provider = ag_id.clone()
+                s.cfg.default_model = voco.config.effective_agent_model(s.cfg, ag_id)
+                if !voco.config.save(s.cfg) { s.agents[i].status = "保存失败，仅本次有效" }
+            }
+        }
+        .ToggleAgentEditor(i) => {
+            if s.expanded_agent_idx == i {
+                s.expanded_agent_idx = 999
+            } else if i < s.agents.len() {
+                s.expanded_agent_idx = i
+                s.edit_agent_model = voco.config.effective_agent_model(s.cfg, s.agents[i].id)
+                if s.agents[i].models.is_empty() { probe_agent(mut s, i, true) }
+            }
+        }
+        .SelectAgentModel(i, mdl) => save_agent_choice(mut s, i, mdl, false)
+        .SaveAgentCustomModel(i) => {
+            let model = s.edit_agent_model.clone()
+            save_agent_choice(mut s, i, model, false)
+        }
+        .SelectAgentEffort(i, eff) => save_agent_choice(mut s, i, eff, true)
+        .CopyAgentInstall(i) => {
+            let all = voco.presets.agent_presets()
+            if i < all.len() {
+                voco.bridge.with_cstr(all[i].install_cmd) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+                s.copied_install_idx = i
+                s.copied_install_ticks = 12
+            }
+        }
+        .OpenProviderGallery => {
+            s.provider_view_mode = 1
+            s.llm_status = ""
+            s.fetch_models_status = ""
+        }
+        .EditProvider(i) => {
+            load_llm_draft(mut s, i)
+            s.provider_view_mode = 2
+            s.fetch_models_status = ""
+            s.edit_model_search = ""
+        }
+        .CloseProviderEditor => {
+            s.provider_view_mode = 0
+            s.llm_status = ""
+            s.fetch_models_status = ""
+        }
+        .PasteLlmKey => {
+            let clip = voco.bridge.clipboard_get().trim().clone()
+            if !clip.is_empty() { s.edit_llm_key = clip }
+        }
+        .PasteAsrKey => paste_asr_key(mut s, voco.bridge.clipboard_get())
+        .OpenAsrKeyPage => open_asr_key_page(s)
+        .EditAsrKey(change) => edit_asr_key(mut s, change)
+        .ReplaceAsrKey(replace) => reset_asr_input(mut s, replace)
+        .FetchProviderModels => {
+            if !s.busy_fetch_models {
+                s.busy_fetch_models = true
+                s.fetch_models_status = "正在获取模型列表…"
+                cmds.after(std.time.Duration { ns: 16_000_000 }, .ExecFetchProviderModels)
+            }
+        }
+        .ExecFetchProviderModels => {
+            s.busy_fetch_models = false
+            let t0 = std.perf.now_ns()
+            let provs = voco.presets.llm_presets()
+            let cur = provs[s.selected_llm_idx]
+            match voco.services.models_endpoint(s.edit_llm_base, s.edit_llm_protocol) {
+                .Err(e) => s.fetch_models_status = e
+                .Ok(url) => {
+                    let typed_k = s.edit_llm_key.trim().clone()
+                    let key = if !typed_k.is_empty() { typed_k } else { resolve_llm_key(cur.id) }
+                    let headers = if s.edit_llm_protocol == "anthropic" {
+                        if !key.is_empty() { "Accept: application/json\nx-api-key: ${key}\nanthropic-version: 2023-06-01" }
+                        else { "Accept: application/json\nanthropic-version: 2023-06-01" }
+                    } else if !key.is_empty() {
+                        "Accept: application/json\nAuthorization: Bearer ${key}"
+                    } else {
+                        "Accept: application/json"
+                    }
+                    let (status, body) = voco.bridge.http_get(url, headers, 15)
+                    let el = format_elapsed(t0)
+                    let is_gem = cur.id == "google-gemini" || s.edit_llm_base.contains("generativelanguage.googleapis.com")
+                    match voco.services.parse_models_catalog(status, body, is_gem) {
+                        .Ok(list) => {
+                            let cnt = list.len()
+                            s.fetched_models = move list
+                            s.fetched_provider_id = cur.id.clone()
+                            s.edit_model_search = ""
+                            s.fetch_models_status = if cnt > 0 { "✓ 找到 ${cnt} 个模型 · ${el}" } else { "已连接，服务商没有提供模型列表" }
+                        }
+                        .Err(e) => s.fetch_models_status = e
+                    }
+                }
+            }
+        }
+        .SelectApiProviderDefault(i) => {
+            let provs = voco.presets.llm_presets()
+            if i < provs.len() {
+                let p = provs[i]
+                let ready = !p.needs_key || is_llm_configured_cached(s, p.id)
+                if ready {
+                    let mdl = voco.config.effective_provider_model(s.cfg, p.id)
+                    s.cfg.default_provider = p.id.clone()
+                    s.cfg.default_model = mdl
+                    let _ = voco.config.save(s.cfg)
+                    load_llm_draft(mut s, i)
+                    s.llm_status = "✓ 已切换为 ${p.name}"
+                } else {
+                    load_llm_draft(mut s, i)
+                    s.provider_view_mode = 2
+                    s.fetch_models_status = ""
+                    s.edit_model_search = ""
+                }
+            }
+        }
+        .PickFetchedModel(j) => {
+            if j < s.fetched_models.len() {
+                s.edit_llm_model = s.fetched_models[j].clone()
+            }
+        }
+        .ScanLocalAsr => {
+            s.local_asr_models = voco.local_asr.scan_local_asr_models(s.res_dir, s.sv_ready)
+            let ready_cnt = 0u64
+            for i in 0..s.local_asr_models.len() {
+                if s.local_asr_models[i].ready { ready_cnt += 1 }
+            }
+            s.local_asr_status = "✓ 本机有 ${ready_cnt} 个可用模型"
+        }
+        .SelectLocalAsr(i) => {
+            if i < s.local_asr_models.len() {
+                let m = s.local_asr_models[i]
+                if m.ready {
+                    s.cfg.asr_mode = "local"
+                    s.cfg.local_asr_id = m.id.clone()
+                    s.cfg.local_asr_path = m.path.clone()
+                    s.cfg.local_asr_engine = m.engine.clone()
+                    s.browsing_cloud = false
+                    let _ = voco.config.save(s.cfg)
+                    sync_native(s)
+                    s.local_asr_status = "✓ 已切换为 ${m.name}"
+                } else if m.downloadable {
+                    if !s.downloading_asr_id.is_empty() {
+                        s.local_asr_status = "请等当前模型下载完成，或先取消下载"
+                    } else if voco.bridge.asr_download_start(m.id) {
+                        s.downloading_asr_id = m.id.clone()
+                        s.downloading_asr_pct = 0
+                        s.downloading_asr_msg = "准备下载…"
+                        s.local_asr_status = ""
+                    } else {
+                        s.local_asr_status = "无法启动下载"
+                    }
+                }
+            }
+        }
+        .DownloadLocalAsr(i) => {
+            if i < s.local_asr_models.len() {
+                let m = s.local_asr_models[i]
+                if !s.downloading_asr_id.is_empty() {
+                    s.local_asr_status = "请等当前模型下载完成，或先取消下载"
+                } else if m.downloadable {
+                    if voco.bridge.asr_download_start(m.id) {
+                        s.downloading_asr_id = m.id.clone()
+                        s.downloading_asr_pct = 0
+                        s.downloading_asr_msg = "准备下载…"
+                        s.local_asr_status = ""
+                    } else {
+                        s.local_asr_status = "无法启动下载"
+                    }
+                }
+            }
+        }
+        .CancelLocalAsrDownload => {
+            if !s.downloading_asr_id.is_empty() {
+                voco.bridge.asr_download_cancel(s.downloading_asr_id)
+            }
+        }
+        .SelectLlmProvider(i) => {
+            load_llm_draft(mut s, i)
+            s.fetch_models_status = ""
+        }
+        .SetCustomProtocol(is_ant) => s.edit_llm_protocol = if is_ant { "anthropic" } else { "openai" }
+        .PickLlmPresetModel(j) => {
+            let provs = voco.presets.llm_presets()
+            let cur = provs[s.selected_llm_idx]
+            if j < cur.models.len() {
+                s.edit_llm_model = cur.models[j].clone()
+            }
+        }
+        .SaveLlm(set_def) => {
+            let provs = voco.presets.llm_presets()
+            let cur = provs[s.selected_llm_idx]
+            match voco.services.validate_base_url(s.edit_llm_base) {
+                .Err(e) => s.llm_status = e
+                .Ok(clean_url) => {
+                    let k = s.edit_llm_key.trim().clone()
+                    if !k.is_empty() {
+                        if voco.bridge.kc_set("llm.${cur.id}", k) {
+                            s.llm_has_key = true
+                            s.edit_llm_key = ""
+                        }
+                    }
+                    let mdl = s.edit_llm_model.trim().clone()
+                    voco.config.upsert_provider(mut s.cfg, voco.config.SavedProvider {
+                        id: cur.id.clone()
+                        protocol: s.edit_llm_protocol.clone()
+                        base_url: clean_url
+                        model: mdl.clone()
+                        cli_path: ""
+                        effort: ""
+                    })
+                    if set_def {
+                        s.cfg.default_provider = cur.id.clone()
+                        s.cfg.default_model = mdl
+                    }
+                    let _ = voco.config.save(s.cfg)
+                    refresh_configured_llm_ids(mut s)
+                    s.llm_status = if set_def { "✓ 已保存并设为默认" } else { "✓ 已保存" }
+                }
+            }
+        }
+        .TestLlm => {
+            if !s.busy_test_llm {
+                s.busy_test_llm = true
+                s.llm_status = "正在测试…"
+                cmds.after(std.time.Duration { ns: 16_000_000 }, .ExecTestLlm)
+            }
+        }
+        .ExecTestLlm => {
+            s.busy_test_llm = false
+            let t0 = std.perf.now_ns()
+            let provs = voco.presets.llm_presets()
+            let cur = provs[s.selected_llm_idx]
+            let prev_def = s.cfg.default_provider.clone()
+            let prev_mdl = s.cfg.default_model.clone()
+            s.cfg.default_provider = cur.id.clone()
+            s.cfg.default_model = s.edit_llm_model.trim().clone()
+            let k = s.edit_llm_key.trim().clone()
+            if !k.is_empty() {
+                let _ = voco.bridge.kc_set("llm.${cur.id}", k)
+                s.llm_has_key = true
+                s.edit_llm_key = ""
+                refresh_configured_llm_ids(mut s)
+            }
+            voco.config.upsert_provider(mut s.cfg, voco.config.SavedProvider {
+                id: cur.id.clone()
+                protocol: s.edit_llm_protocol.clone()
+                base_url: s.edit_llm_base.trim().clone()
+                model: s.edit_llm_model.trim().clone()
+                cli_path: ""
+                effort: ""
+            })
+            let res = run_llm_call(mut s, .Ping, "OK", "", "")
+            let el = format_elapsed(t0)
+            s.cfg.default_provider = prev_def
+            s.cfg.default_model = prev_mdl
+            match res {
+                .Ok(_) => s.llm_status = "✓ 连接成功 · ${el}"
+                .Err(e) => s.llm_status = e
+            }
+        }
+        .ClearLlmKey => {
+            let provs = voco.presets.llm_presets()
+            let cur = provs[s.selected_llm_idx]
+            if voco.bridge.kc_del("llm.${cur.id}") {
+                s.llm_has_key = cur.id == "deepseek" && voco.bridge.kc_has("asr.deepseek")
+                refresh_configured_llm_ids(mut s)
+                if cur.id == "deepseek" && s.cfg.asr_provider == cur.id && !s.llm_has_key {
+                    select_asr_mode(mut s, false)
+                }
+                s.llm_status = if s.llm_has_key { "已改用「语音识别」的密钥" } else { "已清除密钥" }
+            } else { s.llm_status = "密钥移除失败" }
+        }
+        .SetAsrModeCloud(is_cloud) => select_asr_mode(mut s, is_cloud)
+        .SelectAsrProvider(i) => {
+            if i != s.selected_asr_idx { load_asr_draft(mut s, i) }
+        }
+        .ToggleAsrProofread => {
+            s.cfg.asr_proofread = !s.cfg.asr_proofread
+            let _ = voco.config.save(s.cfg)
+        }
+        .SaveAsr => save_asr(mut s)
+        .ClearAsrKey => clear_asr_key(mut s)
+        .SelectTtsEngine(i) => {
+            s.input_panel = .Closed
+            if i != s.selected_tts_idx { load_tts_draft(mut s, i) }
+        }
+        .StopReading => voco.bridge.VocoMac.tts_stop()
+        .RecordReadKey => {
+            s.read_recording = voco.bridge.VocoMac.record_read_key(1) != 0
+            s.read_key_status = if s.read_recording { "" } else { "请检查辅助功能权限，然后重试" }
+        }
+        .CancelReadKey => cancel_read_key(mut s)
+        .ResetReadKey => save_read_key(mut s, voco.config.default_config().read_hotkey)
+        .DisableReadKey => save_read_key(mut s, "off")
+        .TtsKeyMode(mode) => reset_tts_key(mut s, mode)
+        .EditTtsKey(change) => {
+            let _ = s.tts_key_input.apply_change(change)
+            s.tts_status = ""
+        }
+        .PickTtsVoice(j) => preview_voice(mut s, j)
+        .SetTtsRate(i) => {
+            s.cfg.tts_rate = rate_from_idx(i)
+            s.tts_status = if voco.config.save(s.cfg) { "下次朗读使用新语速" } else { "语速仅本次生效" }
+        }
+        .SaveTts => save_reading(mut s)
+        .ClearTtsKey => clear_tts_key(mut s)
+        .OpenUrl(i) => {
+            let url = author_url(i)
+            voco.bridge.with_cstr(url) { cs => voco.bridge.VocoMac.open_url(cs) }
+        }
+        .EditField { field, value } => {
+            match field {
+                .Proxy => s.edit_proxy = move value
+                .HistorySearch => s.edit_history_search = move value
+                .LlmBaseUrl => s.edit_llm_base = move value
+                .LlmModel => s.edit_llm_model = move value
+                .LlmKey => s.edit_llm_key = move value
+                .ModelCatalogSearch => s.edit_model_search = move value
+                .AgentCustomModel => s.edit_agent_model = move value
+                .AsrTerms => s.edit_asr_terms = move value
+                .TtsVoice => s.edit_tts_voice = move value
+                .TtsBaseUrl => s.edit_tts_base = move value
+            }
+        }
+    }
+    move cmds
+}
