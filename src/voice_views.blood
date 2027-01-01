@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 按包内库选择本机音色。按平台说明朗读快捷键。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -11,6 +11,25 @@ fn read_shortcut_hint(s: voco.AppState) -> str {
     if !s.has_ax { return "请在系统设置中允许 Voco 使用辅助功能，才能用快捷键朗读。" }
     if s.cfg.read_hotkey == "off" { return "快捷键已关闭，仍可从菜单栏或「最近输入」朗读。" }
     "朗读选中的文字，没选时读上次输入。再按一次或按 Esc 停止。"
+}
+
+fn local_asr_toggle(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, hidden: u64) {
+    let open = s.local_asr_expanded
+    let dark = s.cfg.theme == "dark"
+    let arrow = if open { s.icons.chevron_up.pick(dark) } else { s.icons.chevron_down.pick(dark) }
+    let label = st_secondary(p, mut v)
+    let hit = v.style(ui.Style {
+        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        hover_bg: .Some(p.surface)
+        pressed_bg: .Some(p.surface_press)
+        radius: 6.0
+    })
+    divider(p, mut v, "more_divider")
+    v.row("more", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, justify: .Center, gap: 5.0, style: hit }) { mut v =>
+        v.text("label", if open { "收起模型列表" } else { "查看其余 ${hidden} 个模型" }, label)
+        draw_icon(mut v, "arrow", arrow, 13.0)
+    }
+    v.on_click(.ToggleLocalAsrList)
 }
 
 fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
@@ -34,10 +53,15 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
 
             if !is_cloud {
-                // Built-in, Downloadable Sip Catalog, and Scanned Local Offline ASR Models
+                // ==== 默认模型、可下载模型和已安装的本机模型 ====
+                // 首行保留 SenseVoice。第二行优先显示实际听写的模型。
                 let ready_count = 0u64
+                let alternate = 1u64
+                let active_id = if apple_fallback(s) { "apple" } else { s.cfg.local_asr_id.clone() }
                 for i in 0..s.local_asr_models.len() {
-                    if s.local_asr_models[i].ready { ready_count += 1 }
+                    let model = s.local_asr_models[i]
+                    if model.ready { ready_count += 1 }
+                    if i > 0 && model.id == active_id { alternate = i }
                 }
                 v.col("loc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("loc_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
@@ -47,11 +71,19 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         icon_quiet_btn(p, mut v, "btn_scan_asr", s.icons.refresh.pick(is_dark), "查找已安装的模型", .ScanLocalAsr)
                     }
                     v.col("loc_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                        // 保留扫描下标，避免折叠后选择或下载错行。
+                        let hidden = 0u64
                         for i in 0..s.local_asr_models.len() {
-                            if i > 0 { divider(p, mut v, "ld_${i}") }
                             let m = s.local_asr_models[i]
-                            let selected = s.cfg.local_asr_id == m.id && m.ready
                             let is_dl = s.downloading_asr_id == m.id && !s.downloading_asr_id.is_empty()
+                            if i != 0 && i != alternate && !is_dl {
+                                hidden += 1
+                                if !s.local_asr_expanded { continue }
+                            }
+                            if i > 0 { divider(p, mut v, "ld_${i}") }
+                            let sv = m.id == "sensevoice-builtin"
+                            let temporary = apple_fallback(s) && m.id == "apple"
+                            let selected = m.id == active_id && m.ready
                             let size_txt = if m.size_mb > 0 { "${m.size_mb} MB" } else { "系统自带" }
                             let meta_txt = if is_dl {
                                 if s.downloading_asr_pct >= 0 {
@@ -59,6 +91,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                                 } else {
                                     s.downloading_asr_msg.clone()
                                 }
+                            } else if sv && !s.sv_error.is_empty() {
+                                s.sv_error.clone()
                             } else if m.ready && m.engine == "apple" {
                                 m.note.clone()
                             } else if m.ready {
@@ -91,17 +125,18 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                                 if is_dl {
                                     quiet_btn(p, mut v, "lm_cancel_${i}", "取消", .CancelLocalAsrDownload)
                                 } else if m.ready && selected {
-                                    v.text("lm_act_${i}", "使用中", ok_st)
+                                    v.text("lm_act_${i}", if temporary { "临时使用" } else { "使用中" }, ok_st)
                                 } else if !m.ready && m.downloadable {
-                                    ghost_btn(p, mut v, "lm_dl_${i}", if m.installed { "下载组件" } else { "下载" }, .DownloadLocalAsr(i))
+                                    ghost_btn(p, mut v, "lm_dl_${i}", if sv && !s.sv_error.is_empty() { "重试" } else if m.installed { "下载组件" } else { "下载" }, .DownloadLocalAsr(i))
                                 }
                             }
                         }
+                        if hidden > 0 { local_asr_toggle(p, s, mut v, hidden) }
                     }
                     if !s.local_asr_status.is_empty() {
                         let lst = st_status(p, mut v, s.local_asr_status)
                         v.text("loc_stat", s.local_asr_status, lst)
-                    } else {
+                    } else if s.local_asr_expanded {
                         caption(p, mut v, "loc_cap", "已安装的模型可以直接选用，其他模型请先下载。")
                     }
                 }
@@ -337,6 +372,41 @@ fn draw_dictionary(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.text("term", "${term.wrong}  →  ${term.right}", sec)
                 v.spacer("space", .Fill, .Fixed(1.0))
                 quiet_btn(p, mut v, "remove", "移除", .ForgetTerm(term.wrong.clone()))
+            }
+        }
+    }
+}
+
+fn apple_fallback(s: voco.AppState) -> bool {
+    !s.sv_ready && s.cfg.asr_mode == "local" && s.cfg.local_asr_id == "sensevoice-builtin"
+}
+
+fn draw_sensevoice_progress(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let active = s.downloading_asr_id == "sensevoice-builtin"
+    if s.sv_ready || (!active && s.sv_error.is_empty()) { return }
+    let muted = st_muted(p, mut v)
+    let pct = s.downloading_asr_pct
+    let label = if !active { "SenseVoice 未就绪" }
+        else if pct >= 0 { "SenseVoice 下载 ${pct}%" }
+        else { "SenseVoice · ${s.downloading_asr_msg}" }
+    v.col("sv_progress", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("label", label, muted)
+        if active && pct >= 0 {
+            let track = v.style(ui.Style { bg: .Some(p.border), radius: 1.5 })
+            let bar = v.style(ui.Style { bg: .Some(p.text), radius: 1.5 })
+            v.row("track", ui.Box { w: .Fixed(120.0), h: .Fixed(3.0), style: track }) { mut v =>
+                if pct > 0 {
+                    v.row("bar", ui.Box { w: .Fixed(pct.to_f32() * 1.2), h: .Fixed(3.0), style: bar }) { _ => () }
+                }
+            }
+        }
+    }
+    if apple_fallback(s) { v.text("sv_apple", "暂用 Apple 听写", muted) }
+    if !active && s.downloading_asr_id.is_empty() {
+        for i in 0..s.local_asr_models.len() {
+            if s.local_asr_models[i].id == "sensevoice-builtin" {
+                quiet_btn(p, mut v, "sv_retry", "重试", .DownloadLocalAsr(i))
+                break
             }
         }
     }

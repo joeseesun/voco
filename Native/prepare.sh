@@ -1,5 +1,5 @@
 #!/bin/bash
-# [INPUT]: 读取 VOCO_ARCH、固定摘要和本地模型缓存。
+# [INPUT]: 读取 VOCO_ARCH、固定摘要和本地静态库缓存。
 # [OUTPUT]: 准备目标架构的 SherpaONNX、TinyASR 与 VAD。
 # [POS]: 构建和测试共用同一 SDK。切换架构时更换静态库。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -19,9 +19,6 @@ fetch_verified() {
   echo "$expected  $path" | shasum -a 256 -c -
 }
 
-base=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07
-fetch_verified model.int8.onnx c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51 "$base/model.int8.onnx"
-fetch_verified tokens.txt f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc "$base/tokens.txt"
 case "${VOCO_ARCH:-$(uname -m)}" in
   arm64)
     archive=sherpa-static.tbz

@@ -1,5 +1,5 @@
-// [INPUT]: 依赖 AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 分离工具探测与听写进程。提供目标架构。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [INPUT]: 依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [OUTPUT]: 提供目标架构。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 连按左 Option 清屏。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -169,14 +169,13 @@ static int32_t g_annotation_hotkey = 1;
 enum { VocoTriggerAnnotation = 3, VocoTriggerTranslate, VocoTriggerEdit };
 static BOOL g_collect = NO;
 static BOOL g_organize = YES;
-static int32_t g_hold_ms = 350;
-static int32_t g_quick_button = 0;     // 0=side, 1=middle, 2=off
+static int32_t g_hold_ms = 0;
+static int32_t g_quick_button = 2;     // 0=side, 1=middle, 2=off
 static NSString *g_read_key;
 static CGKeyCode g_read_code;
 static CGEventFlags g_read_mods;
 static BOOL g_dark_theme = NO;
 static BOOL g_haptics_enabled = YES;
-static BOOL g_sound_enabled = YES;
 static BOOL g_mute_during_record = NO;
 static int32_t g_asr_backend_mode = 0; // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood
 static NSString *g_lang_code = @"zh";
@@ -219,18 +218,6 @@ static NSColor *voco_emphasis(void) {
 static void voco_haptic(NSHapticFeedbackPattern pattern) {
     if (!g_haptics_enabled) return;
     [[NSHapticFeedbackManager defaultPerformer] performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeNow];
-}
-
-static void voco_play_cue(NSString *name, float volume) {
-    if (!g_sound_enabled || !name.length) return;
-    dispatch_block_t work = ^{
-        NSSound *snd = [[NSSound soundNamed:name] copy];
-        if (!snd) return;
-        snd.volume = volume;
-        [snd play];
-    };
-    if ([NSThread isMainThread]) work();
-    else dispatch_async(dispatch_get_main_queue(), work);
 }
 
 static AudioDeviceID voco_default_output_device(void) {
@@ -1194,22 +1181,9 @@ static const void *g_sv_handle = NULL;
 static BOOL g_sv_ready = NO;
 static dispatch_queue_t g_sv_queue = nil;
 
-static void voco_warm_sensevoice(void) {
-    if (!g_sv_queue) g_sv_queue = dispatch_queue_create("ai.qiaomu.voco.sensevoice", DISPATCH_QUEUE_SERIAL);
-    dispatch_async(g_sv_queue, ^{
-        if (g_sv_handle) { g_sv_ready = YES; return; }
-        NSString *res = voco_bundle_resources();
-        NSString *dir = [res stringByAppendingPathComponent:@"SenseVoice"];
-        NSString *model = [dir stringByAppendingPathComponent:@"model.int8.onnx"];
-        NSString *tokens = [dir stringByAppendingPathComponent:@"tokens.txt"];
-        if (![[NSFileManager defaultManager] fileExistsAtPath:model] ||
-            ![[NSFileManager defaultManager] fileExistsAtPath:tokens]) {
-            g_sv_ready = NO;
-            return;
-        }
-        g_sv_handle = voco_asr_open(model.UTF8String, tokens.UTF8String, "auto");
-        g_sv_ready = (g_sv_handle != NULL);
-    });
+static NSString *const kSenseVoiceId = @"sensevoice-builtin";
+static BOOL voco_use_sensevoice(void) {
+    return g_asr_backend_mode == 0 && voco_lang_supports_sv(g_lang_code) && g_sv_ready && g_sv_handle;
 }
 
 static NSData *voco_trim_silence_pcm16(NSData *pcm) {
@@ -1344,6 +1318,8 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic, strong) SFSpeechRecognizer *recognizer;
 @property (nonatomic, strong) SFSpeechAudioBufferRecognitionRequest *speechReq;
 @property (nonatomic, strong) SFSpeechRecognitionTask *speechTask;
+@property (nonatomic) BOOL waitingForApple;
+@property (nonatomic) BOOL appleFinished;
 @property (nonatomic, strong) NSMutableData *pcmBuf;
 @property (nonatomic, strong) NSLock *pcmLock;
 @property (nonatomic, strong) AVAudioConverter *converter;
@@ -1426,6 +1402,7 @@ static void voco_cancel_active_ai(void) {
 @end
 
 static VocoNative *g_native = nil;
+#import "voco_sounds.h"
 
 static CGEventRef voco_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     (void)proxy; (void)refcon;
@@ -1525,7 +1502,8 @@ static void voco_restore_output_mute(VocoNative *s) {
             [ws periodicCheck];
         }];
         [[NSRunLoop mainRunLoop] addTimer:_tickTimer forMode:NSRunLoopCommonModes];
-        voco_warm_sensevoice();
+        g_sv_queue = dispatch_queue_create("ai.qiaomu.voco.sensevoice", DISPATCH_QUEUE_SERIAL);
+        voco_asr_download_start(kSenseVoiceId.UTF8String);
         [self ensureTap];
     }
     return self;
@@ -1631,7 +1609,14 @@ static void voco_restore_output_mute(VocoNative *s) {
     if (self.tickTimer) { [self.tickTimer invalidate]; self.tickTimer = nil; }
     if (self.tap) { CGEventTapEnable(self.tap, false); CFMachPortInvalidate(self.tap); self.tap = NULL; }
     if (self.tapSource) { CFRunLoopRemoveSource(CFRunLoopGetMain(), self.tapSource, kCFRunLoopCommonModes); CFRelease(self.tapSource); self.tapSource = NULL; }
-    if (g_sv_handle) { voco_asr_close(g_sv_handle); g_sv_handle = NULL; }
+    voco_asr_download_cancel(kSenseVoiceId.UTF8String);
+    g_sv_ready = NO;
+    if (g_sv_handle) {
+        const void *handle = g_sv_handle;
+        dispatch_async(g_sv_queue, ^{ voco_asr_close(handle); });
+        g_sv_handle = NULL;
+    }
+    g_sv_queue = nil;
     voco_tinyasr_shutdown();
     voco_cohere_shutdown();
     [self.reader finish:nil];
@@ -2375,6 +2360,23 @@ static void voco_restore_output_mute(VocoNative *s) {
         [self.hud toast:@"请在设置中允许麦克风权限"];
         return;
     }
+    // ==== 默认模型尚未就绪时，先确认本次能用 Apple 听写 ====
+    if (g_asr_backend_mode != 2 && !voco_use_sensevoice()) {
+        SFSpeechRecognizerAuthorizationStatus auth = SFSpeechRecognizer.authorizationStatus;
+        if (auth == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
+            [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self.hud toast:status == SFSpeechRecognizerAuthorizationStatusAuthorized
+                        ? @"已允许语音识别，请重新听写" : @"请在系统设置中允许语音识别"];
+                });
+            }];
+            return;
+        }
+        if (auth != SFSpeechRecognizerAuthorizationStatusAuthorized) {
+            [self.hud toast:@"请在系统设置中允许 Voco 使用语音识别"];
+            return;
+        }
+    }
     [self prepareCaptureWithTrigger:trigger btn:btn locked:locked];
     NSUInteger sid = self.sessionId;
     NSRunningApplication *frontApp = [NSWorkspace sharedWorkspace].frontmostApplication;
@@ -2393,7 +2395,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [self.pcmLock unlock];
     voco_mute_output_if_needed(self);
     voco_haptic(NSHapticFeedbackPatternGeneric);
-    voco_play_cue(@"Tink", 0.18f);
+    voco_play_cue(VocoCueStart);
     [self updateMenuIcon];
 
     if (!self.collectSession && !self.annotationSession && voco_has_ax_permission()) {
@@ -2438,7 +2440,13 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.converter.primeMethod = AVAudioConverterPrimeMethod_None;
 
     NSLocale *loc = [NSLocale localeWithLocaleIdentifier:voco_lang_locale(g_lang_code)];
+    self.waitingForApple = NO;
+    self.appleFinished = NO;
     self.recognizer = [[SFSpeechRecognizer alloc] initWithLocale:loc];
+    if (!self.recognizer.isAvailable && g_asr_backend_mode != 2 && !voco_use_sensevoice()) {
+        [self cancelSessionWithToast:@"Apple 听写暂不可用，请稍后重试"];
+        return;
+    }
     self.speechReq = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
     self.speechReq.shouldReportPartialResults = YES;
     if (self.recognizer.supportsOnDeviceRecognition) {
@@ -2447,8 +2455,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     __weak VocoNative *ws = self;
     if (self.recognizer.isAvailable) {
         self.speechTask = [self.recognizer recognitionTaskWithRequest:self.speechReq resultHandler:^(SFSpeechRecognitionResult * _Nullable result, NSError * _Nullable error) {
-            (void)error;
-            if (!result) return;
+            if (!result && !error) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 VocoNative *s = ws;
                 if (!s || s.sessionId != sid) return;
@@ -2471,6 +2478,10 @@ static void voco_restore_output_mute(VocoNative *s) {
                         : s.segmentLiveText;
                     s.liveText = joined;
                     if (s.capturing && !s.finishing) [s showRecordingStatus];
+                }
+                if (result.isFinal || error) {
+                    s.appleFinished = YES;
+                    if (s.waitingForApple && s.finishing) [s finalizeTranscript:s.liveText fallback:nil];
                 }
             });
         }];
@@ -2536,7 +2547,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [self.engine.inputNode removeTapOnBus:0];
     [self.speechReq endAudio];
     voco_restore_output_mute(self);
-    voco_play_cue(@"Pop", 0.18f);
+    voco_play_cue(VocoCueStop);
     [self updateMenuIcon];
 
     [self.pcmLock lock];
@@ -2566,10 +2577,11 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
 
     // Mode 0: Local SenseVoice second pass (chunked for long recordings)
-    if (g_asr_backend_mode == 0 && voco_lang_supports_sv(g_lang_code) && g_sv_ready && g_sv_handle && pcm.length >= 3200) {
+    if (voco_use_sensevoice() && pcm.length >= 3200) {
         __weak VocoNative *ws = self;
+        const void *handle = g_sv_handle;
         dispatch_async(g_sv_queue, ^{
-            NSString *svText = voco_decode_pcm16_chunked(g_sv_handle, pcm);
+            NSString *svText = voco_decode_pcm16_chunked(handle, pcm);
             dispatch_async(dispatch_get_main_queue(), ^{
                 VocoNative *s = ws;
                 if (!s || s.sessionId != sid || !s.finishing) return;
@@ -2585,9 +2597,15 @@ static void voco_restore_output_mute(VocoNative *s) {
         return;
     }
 
-    // Otherwise give Apple Speech a brief grace window to emit final text
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.sessionId == sid && self.finishing) {
+    // ==== 优先等 Apple 的终稿。超时交付最近一次实时文本 ====
+    self.waitingForApple = YES;
+    if (self.appleFinished) {
+        [self finalizeTranscript:self.liveText fallback:nil];
+        return;
+    }
+    double grace = self.liveText.length ? 0.35 : 2.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(grace * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.sessionId == sid && self.finishing && !self.recognized) {
             [self finalizeTranscript:self.liveText fallback:nil];
         }
     });
@@ -2645,10 +2663,11 @@ static void voco_restore_output_mute(VocoNative *s) {
         voco_push_event(VOCO_EV_CLOUD_ASR_REQ, "", NULL, (int32_t)sid);
         return;
     }
-    if (voco_lang_supports_sv(g_lang_code) && g_sv_ready && g_sv_handle) {
+    if (voco_use_sensevoice()) {
         __weak VocoNative *ws = self;
+        const void *handle = g_sv_handle;
         dispatch_async(g_sv_queue, ^{
-            NSString *svText = voco_decode_pcm16_chunked(g_sv_handle, pcm);
+            NSString *svText = voco_decode_pcm16_chunked(handle, pcm);
             dispatch_async(dispatch_get_main_queue(), ^{
                 VocoNative *s = ws;
                 if (!s || s.sessionId != sid || !s.finishing) return;
@@ -2857,7 +2876,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.pendingReadyText = nil; self.pendingSelection = nil;
     [self updateMenuIcon];
     if (msg.length > 0) {
-        voco_play_cue(@"Basso", 0.14f);
+        voco_play_cue(VocoCueCancel);
         [self.hud toast:msg];
     } else {
         [self.hud hide];
@@ -3014,6 +3033,8 @@ void voco_sync_config(
     int32_t quick_button,
     int32_t haptics_enabled,
     int32_t sound_enabled,
+    int32_t sound_style,
+    int32_t sound_level,
     int32_t mute_during_record,
     int32_t asr_backend_mode,
     int32_t organize,
@@ -3041,7 +3062,7 @@ void voco_sync_config(
     g_hold_ms = hold_ms;
     g_quick_button = quick_button;
     g_haptics_enabled = (haptics_enabled != 0);
-    g_sound_enabled = (sound_enabled != 0);
+    voco_set_sounds(sound_enabled != 0, sound_style, sound_level);
     g_mute_during_record = (mute_during_record != 0);
     g_asr_backend_mode = asr_backend_mode;
     g_organize = organize != 0;
@@ -3063,6 +3084,8 @@ int32_t voco_save_dictionary(const char *path, const char *json) {
     if (!path || !*path || !json || !*json) return 0;
     return voco_save_private(@(path),[NSData dataWithBytes:json length:strlen(json)]);
 }
+
+#import "voco_history_export.h"
 
 void voco_sync_history_json(const char *json_lines) {
     NSData *data = [@(json_lines ?: "") dataUsingEncoding:NSUTF8StringEncoding];
@@ -3796,6 +3819,8 @@ int32_t voco_get_status_code(void) {
     if (voco_has_mic_permission()) bits |= 1;
     if (voco_has_ax_permission()) bits |= 2;
     if (g_sv_ready) bits |= 4;
+    if (NSApp.keyWindow && NSApp.keyWindow.windowNumber == g_settings_window_number &&
+        (NSApp.keyWindow.occlusionState & NSWindowOcclusionStateVisible)) bits |= 1 << 17;
     if (g_native.capturing) bits |= 8;
     if (g_native.reader.active) bits |= 16;
     if (g_native.finishing || VocoAnnotationBoard.shared.located) bits |= 32;
@@ -4001,7 +4026,7 @@ static BOOL voco_verify_cohere_runtime_dir(NSString *dir) {
 @property (nonatomic, strong) NSError *error;
 @property (nonatomic) BOOL done;
 @property (nonatomic, strong) dispatch_semaphore_t sem;
-@property (nonatomic) BOOL cancelled;
+@property (atomic) BOOL cancelled;
 @end
 
 @implementation VocoStreamDownload
@@ -4012,12 +4037,15 @@ static BOOL voco_verify_cohere_runtime_dir(NSString *dir) {
     self.lastEmit = now;
     self.lastPct = pct;
     NSString *msg;
-    if (self.expected > 0) {
-        double gotMb = (double)self.received / 1048576.0;
-        double totMb = (double)self.expected / 1048576.0;
+    if ([self.modelId isEqual:kSenseVoiceId] && self.expected < 1000000) {
+        msg = @"下载词表…";
+        pct = -1;
+    } else if (self.expected > 0) {
+        double gotMb = (double)self.received / 1000000.0;
+        double totMb = (double)self.expected / 1000000.0;
         msg = [NSString stringWithFormat:@"%@ · %.1f / %.1f MB", self.label ?: @"下载中", gotMb, totMb];
     } else if (self.received > 0) {
-        msg = [NSString stringWithFormat:@"%@ · %.1f MB", self.label ?: @"下载中", (double)self.received / 1048576.0];
+        msg = [NSString stringWithFormat:@"%@ · %.1f MB", self.label ?: @"下载中", (double)self.received / 1000000.0];
     } else {
         msg = self.label ?: @"下载中…";
     }
@@ -4032,6 +4060,11 @@ didReceiveResponse:(NSURLResponse *)response
     if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
         NSHTTPURLResponse *hr = (NSHTTPURLResponse *)response;
         self.httpStatus = hr.statusCode;
+        if ([self.modelId isEqual:kSenseVoiceId] && hr.expectedContentLength > 0 &&
+            hr.expectedContentLength != self.expected) {
+            completionHandler(NSURLSessionResponseCancel);
+            return;
+        }
         if (hr.statusCode >= 200 && hr.statusCode < 300 && hr.expectedContentLength > 0) {
             self.expected = hr.expectedContentLength;
         }
@@ -4051,7 +4084,7 @@ didReceiveResponse:(NSURLResponse *)response
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
     (void)session;
-    if (self.cancelled) {
+    if (self.cancelled || ([self.modelId isEqual:kSenseVoiceId] && self.received + (int64_t)data.length > self.expected)) {
         [dataTask cancel];
         return;
     }
@@ -4113,7 +4146,7 @@ static BOOL voco_download_url_to_file(NSString *urlStr, NSString *destPath, NSSt
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.URLCache = nil;
     cfg.HTTPCookieStorage = nil;
-    cfg.timeoutIntervalForRequest = 30;
+    cfg.timeoutIntervalForRequest = [modelId isEqual:kSenseVoiceId] ? 15 : 30;
     cfg.timeoutIntervalForResource = 3600;
     if (g_proxy_url.length > 0) {
         NSURL *pu = [NSURL URLWithString:g_proxy_url];
@@ -4159,8 +4192,9 @@ static BOOL voco_download_url_to_file(NSString *urlStr, NSString *destPath, NSSt
     g_dl_delegate = nil;
     [g_dl_lock unlock];
 
-    [fh synchronizeFile];
-    [fh closeFile];
+    NSError *writeError = nil;
+    if (![fh synchronizeAndReturnError:&writeError]) del.error = writeError;
+    if (![fh closeAndReturnError:&writeError]) del.error = writeError;
     [session finishTasksAndInvalidate];
 
     if (voco_dl_is_cancelled() || del.cancelled) {
@@ -4311,11 +4345,41 @@ static NSString *voco_find_existing_gguf(NSString *fname, const char *engine) {
     return nil;
 }
 
+#import "voco_sensevoice.h"
+
+static void voco_finish_download(NSString *mid, BOOL ok, NSString *finalPath, NSString *err, const void *handle) {
+    [g_dl_lock lock];
+    BOOL wasCancelled = g_dl_cancelled;
+    g_dl_active = NO;
+    g_dl_cancelled = NO;
+    g_dl_model_id = nil;
+    g_dl_task = nil;
+    g_dl_delegate = nil;
+    [g_dl_lock unlock];
+
+    if ([mid isEqual:kSenseVoiceId]) {
+        if (handle && !wasCancelled && g_sv_queue && !g_quitting) {
+            g_sv_handle = handle;
+            g_sv_ready = YES;
+        } else if (handle) {
+            voco_asr_close(handle);
+        }
+        if (!g_sv_queue || g_quitting) return;
+    }
+    if (wasCancelled) {
+        voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, "已取消下载", 2);
+    } else if (ok) {
+        voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, (finalPath ?: @"").UTF8String, 1);
+    } else {
+        voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, (err ?: @"下载失败").UTF8String, 0);
+    }
+}
+
 int32_t voco_asr_download_start(const char *model_id) {
     if (!model_id || !model_id[0]) return 0;
     if (!g_dl_lock) g_dl_lock = [[NSLock alloc] init];
     [g_dl_lock lock];
-    if (g_dl_active) {
+    if (g_dl_active || (g_sv_ready && !strcmp(model_id,kSenseVoiceId.UTF8String))) {
         [g_dl_lock unlock];
         return 0;
     }
@@ -4331,6 +4395,17 @@ int32_t voco_asr_download_start(const char *model_id) {
         [fm createDirectoryAtPath:modelsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
         NSString *err = nil;
+        if ([mid isEqual:kSenseVoiceId]) {
+            NSString *dir = [modelsDir stringByAppendingPathComponent:@"SenseVoice"];
+            const void *handle = voco_sv_prepare(dir, ^BOOL(NSString *url, NSString *path, NSString *label, int64_t size) {
+                voco_sv_phase(label);
+                return voco_download_url_to_file(url,path,mid,label,size,NULL);
+            }, &err);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                voco_finish_download(mid,handle != NULL,dir,err,handle);
+            });
+            return;
+        }
         NSString *finalPath = nil;
         BOOL ok = NO;
 
@@ -4363,29 +4438,12 @@ int32_t voco_asr_download_start(const char *model_id) {
                 }
                 [fm removeItemAtPath:gzPart error:nil];
             }
-        } else if ([mid isEqualToString:@"paraformer"] || [mid isEqualToString:@"qwen3-asr-q4"] || [mid isEqualToString:@"qwen3-asr"]) {
-            NSString *repo, *fname, *lbl;
-            const char *eng;
-            int64_t est;
-            if ([mid isEqualToString:@"paraformer"]) {
-                repo = @"cstr/paraformer-zh-GGUF";
-                fname = @"paraformer-zh-q4_k.gguf";
-                lbl = @"下载 Paraformer 中文";
-                eng = "paraformer";
-                est = 123LL * 1048576;
-            } else if ([mid isEqualToString:@"qwen3-asr-q4"]) {
-                repo = @"cstr/qwen3-asr-0.6b-GGUF";
-                fname = @"qwen3-asr-0.6b-q4_k.gguf";
-                lbl = @"下载 Qwen3-ASR Q4";
-                eng = "qwen3";
-                est = 500LL * 1048576;
-            } else {
-                repo = @"cstr/qwen3-asr-0.6b-GGUF";
-                fname = @"qwen3-asr-0.6b-q8_0.gguf";
-                lbl = @"下载 Qwen3-ASR Q8";
-                eng = "qwen3";
-                est = 960LL * 1048576;
-            }
+        } else if ([mid isEqualToString:@"qwen3-asr-q4"]) {
+            NSString *repo = @"cstr/qwen3-asr-0.6b-GGUF";
+            NSString *fname = @"qwen3-asr-0.6b-q4_k.gguf";
+            NSString *lbl = @"下载 Qwen3-ASR Q4";
+            const char *eng = "qwen3";
+            int64_t est = 500LL * 1048576;
             if (voco_ensure_crispasr_runtime(mid, &err)) {
                 NSString *existing = voco_find_existing_gguf(fname, eng);
                 if (existing.length > 0) {
@@ -4452,31 +4510,15 @@ int32_t voco_asr_download_start(const char *model_id) {
             err = @"不支持下载此模型";
         }
 
-        BOOL wasCancelled = voco_dl_is_cancelled();
-        [g_dl_lock lock];
-        g_dl_active = NO;
-        g_dl_cancelled = NO;
-        g_dl_model_id = nil;
-        g_dl_task = nil;
-        g_dl_delegate = nil;
-        [g_dl_lock unlock];
-
-        if (wasCancelled) {
-            voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, "已取消下载", 2);
-        } else if (ok) {
-            voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, (finalPath ?: @"").UTF8String, 1);
-        } else {
-            voco_push_event(VOCO_EV_DL_DONE, mid.UTF8String, (err ?: @"下载失败").UTF8String, 0);
-        }
+        voco_finish_download(mid,ok,finalPath,err,NULL);
     });
     return 1;
 }
 
 void voco_asr_download_cancel(const char *model_id) {
-    (void)model_id;
-    if (!g_dl_lock) return;
+    if (!model_id || !g_dl_lock) return;
     [g_dl_lock lock];
-    if (g_dl_active) {
+    if (g_dl_active && !strcmp(g_dl_model_id.UTF8String,model_id)) {
         g_dl_cancelled = YES;
         if (g_dl_delegate) g_dl_delegate.cancelled = YES;
         if (g_dl_task) [g_dl_task cancel];

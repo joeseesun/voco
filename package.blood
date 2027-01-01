@@ -1,5 +1,6 @@
 Package {
     name: "voco"
+    src: "src"
     entry: "voco.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]

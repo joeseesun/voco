@@ -1,0 +1,25 @@
+# [INPUT]: 读取只读构建源码和 GitHub 公开发布数据。
+# [OUTPUT]: 单次更新独立目录中的官网。
+# [POS]: 由同名定时器触发，不持有 GitHub 凭据。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+[Unit]
+Description=Sync Voco public GitHub release assets
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vocosync
+Group=vocosync
+WorkingDirectory=/opt/qiaomu-apps/voco/source
+StateDirectory=voco-release-sync
+StateDirectoryMode=0755
+UMask=0022
+ExecStart=/usr/local/bin/node sync.mjs --analytics-outage
+TimeoutStartSec=12min
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

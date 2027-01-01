@@ -1,0 +1,45 @@
+// [INPUT]: 使用本地图标、设置页配色和共用按钮。
+// [OUTPUT]: 绘制四款应用。官网与源码共用产品标识。
+// [POS]: 仅点击按钮时发送 OpenUrl。页面不访问网络。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn app_row(p: Palette, mut v: ui.View<voco.Msg>, slug: str, icon: ui.ImageId, name: str, category: str, description: str) {
+    let title = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+    let muted = st_muted(p, mut v)
+    let body = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.secondary) })
+    let height = if v.height() < 608.0 { 88.0 + (v.height() - 520.0) / 4.0 } else { 110.0 }
+    v.row(slug, ui.Box { w: .Fill, h: .Fixed(height), gap: 14.0, align: .Center }) { mut v =>
+        if !ui.ImageId.is_none(icon) {
+            v.image("logo", ui.Size { w: 62.0, h: 62.0 }, icon)
+        }
+        v.col("details", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            v.row("heading", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.text("name", name, title)
+                v.text("category", category, muted)
+            }
+            v.text("description", description, body)
+        }
+        v.col("links", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            ghost_btn(p, mut v, "site", "官网 ↗", .OpenUrl("https://${slug}.qiaomu.ai/"))
+            v.describe_label("访问 ${name} 官网")
+            quiet_btn(p, mut v, "source", "源码", .OpenUrl("https://github.com/joeseesun/${slug}"))
+            v.describe_label("查看 ${name} 源码")
+        }
+    }
+}
+
+fn draw_more_apps(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let intro = st_secondary(p, mut v)
+    let card = st_card_grouped(p, mut v)
+    v.text("intro", "和 Voco 一样，这四款工具都是我为自己做的，也都开源了。 —— 向阳乔木", intro)
+    v.col("apps", ui.Box { w: .Fill, style: card }) { mut v =>
+        app_row(p, mut v, "capwise", s.imgs.capwise, "Capwise", "录屏与剪辑", "录屏时自动放大点击区域，录完按文字剪辑。")
+        divider(p, mut v, "after_capwise")
+        app_row(p, mut v, "rockshot", s.imgs.rockshot, "Rockshot", "截图与标注", "截取长网页，标出重点，把参考图钉在屏幕上。")
+        divider(p, mut v, "after_rockshot")
+        app_row(p, mut v, "subcast", s.imgs.subcast, "SubCast", "双语播客", "对照双语字幕听海外播客、看 YouTube。")
+        divider(p, mut v, "after_subcast")
+        app_row(p, mut v, "sip", s.imgs.sip, "Sip", "阅读与播客", "读 RSS 和电子书，听播客，回顾划线和生词。")
+    }
+}

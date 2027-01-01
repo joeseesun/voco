@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 声明目标架构、带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 提供目标架构。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -79,6 +79,7 @@ void voco_show_main_window(void);
 void voco_hide_main_window(void);
 void voco_set_window_theme(int32_t is_dark);
 void voco_install_close_to_hide(void);
+void voco_preview_sound(int32_t cue);
 void voco_sync_config(
     int32_t enabled,
     const char *lang_code,
@@ -92,6 +93,8 @@ void voco_sync_config(
     int32_t quick_button,     // 0=side, 1=middle, 2=off
     int32_t haptics_enabled,
     int32_t sound_enabled,
+    int32_t sound_style,
+    int32_t sound_level,
     int32_t mute_during_record,
     int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood
     int32_t organize,
@@ -109,6 +112,7 @@ int32_t voco_recovery_error(void);
 void voco_retry_failed(int32_t index);
 void voco_clear_audio(void);
 int32_t voco_accept_draft(int32_t session_id, const char *text, int32_t proofread);
+void voco_export_history(const char *rows, int32_t pdf);
 void voco_sync_history_json(const char *json_lines);
 
 // Event queue (Blood polls on tick)
@@ -185,7 +189,7 @@ void voco_set_launch_at_login(int32_t enabled);
 int32_t voco_set_app_icon(const char *png_path);
 int32_t voco_resource_dir(char *out_path, int32_t out_cap);
 int32_t voco_load_png_rgba(const char *png_path, uint8_t *out_rgba, int32_t max_bytes, int32_t *out_w, int32_t *out_h);
-int32_t voco_get_status_code(void); // bit0=mic, bit1=ax, bit2=sensevoice, bit3=listening, bit4=speaking, bit5=finishing, bit6=ready, bit7=locked, bits8..15=level (0..100), bit16=语音标注
+int32_t voco_get_status_code(void); // bit0=mic, bit1=ax, bit2=sensevoice, bit3=listening, bit4=speaking, bit5=finishing, bit6=ready, bit7=locked, bits8..15=level (0..100), bit16=语音标注, bit17=设置窗口可见
 
 #ifdef __cplusplus
 }

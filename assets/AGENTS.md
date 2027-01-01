@@ -11,6 +11,7 @@
 - about-wechat-qr.png 保存公众号二维码原图。
 - about-wechat-qr-256.png 供关于页显示。
 - [icons](icons/AGENTS.md) 提供界面图标与模型品牌标记。
+- [sounds](sounds/AGENTS.md) 提供四组听写提示音。
 - tinyasr/silero_vad.onnx.gz 提供语音活动检测模型。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

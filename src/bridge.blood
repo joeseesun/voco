@@ -1,5 +1,5 @@
-// [INPUT]: 读取目标架构、原生 C 接口和事件队列。
-// [OUTPUT]: 区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [INPUT]: 读取原生 C 接口、事件队列、LocalEngine 和 AiHttpRequest。
+// [OUTPUT]: 提供目标架构。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
 // [POS]: 连接设置、标注、收纳与原生窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.bridge
@@ -50,6 +50,7 @@ pub extern service VocoMac {
     fn hide_main_window() = "voco_hide_main_window"
     fn set_window_theme(is_dark: i32) = "voco_set_window_theme"
     fn install_close_to_hide() = "voco_install_close_to_hide"
+    fn preview_sound(cue: i32) = "voco_preview_sound"
     fn sync_config(
         enabled: i32,
         lang_code: std.ffi.CStr,
@@ -63,6 +64,8 @@ pub extern service VocoMac {
         quick_button: i32,
         haptics_enabled: i32,
         sound_enabled: i32,
+        sound_style: i32,
+        sound_level: i32,
         mute_during_record: i32,
         asr_backend_mode: i32,
         organize: i32,
@@ -80,6 +83,7 @@ pub extern service VocoMac {
     fn retry_failed(index: i32) = "voco_retry_failed"
     fn clear_audio() = "voco_clear_audio"
     fn accept_draft(session_id: i32, text: std.ffi.CStr, proofread: i32) -> i32 = "voco_accept_draft"
+    fn export_history(rows: std.ffi.CStr, pdf: i32) = "voco_export_history"
     fn sync_history_json(lines: std.ffi.CStr) = "voco_sync_history_json"
 
     fn poll_event(@ptr out_a: [u8], cap_a: i32, @ptr out_b: [u8], cap_b: i32, mut out_int: i32) -> i32 = "voco_poll_event"
@@ -174,7 +178,7 @@ pub extern service VocoMac {
 pub fn with_cstr(s: str, f: |std.ffi.CStr| -> ()) {
     let clean = s.replace("\0", "")
     provide { std.mem.Arena } {
-        let cs = std.ffi.CStr.from_str(clean) catch { _ => c"" }
+        let cs = std.ffi.CStr.from_str(clean) catch { std.Malformed { .. } => return }
         f(cs)
     }
 }
@@ -184,11 +188,8 @@ pub fn buf_to_str(buf: [u8], len: i32) -> str {
     let n = len.to_u64()
     let max_n = buf.len()
     let take = if n < max_n { n } else { max_n }
-    let copy: Vec<u8> = Vec.with_capacity<u8>(take)
-    for i in 0..take {
-        copy.push(buf[i])
-    }
-    copy.view_of().to_str() catch { _ => "" }
+    // 密钥和待粘贴正文均需完整 UTF-8。拒绝截断字符。
+    buf[0..take].to_str() ?? ""
 }
 
 pub fn kc_set(account: str, secret: str) -> bool needs { VocoMac } {
@@ -316,10 +317,16 @@ pub fn pick_executable() -> str needs { VocoMac } {
     buf_to_str(buf.view_of(), n)
 }
 
-pub fn local_asr_transcribe_async(session_id: i32, engine: str, model_path: str, runtime_dir: str, lang: str, hotwords: str, fallback_text: str) needs { VocoMac } {
-    with_cstr(engine) { ec =>
-        with_cstr(model_path) { mc =>
-            with_cstr(runtime_dir) { rc =>
+pub struct LocalEngine {
+    pub engine: str
+    pub model_path: str
+    pub runtime_dir: str
+}
+
+pub fn local_asr_transcribe_async(session_id: i32, local: LocalEngine, lang: str, hotwords: str, fallback_text: str) needs { VocoMac } {
+    with_cstr(local.engine) { ec =>
+        with_cstr(local.model_path) { mc =>
+            with_cstr(local.runtime_dir) { rc =>
                 with_cstr(lang) { lc =>
                     with_cstr(hotwords) { hc =>
                         with_cstr(fallback_text) { fc =>
@@ -364,11 +371,18 @@ pub fn complete_ai_for_session(session_id: i32, text: str, fallback_err: str) ne
     }
 }
 
-pub fn ai_http_async(session_id: i32, url: str, headers_nl: str, body: str, proto: str, fallback_text: str, timeout_sec: i32) needs { VocoMac } {
-    with_cstr(url) { uc =>
-        with_cstr(headers_nl) { hc =>
-            with_cstr(body) { bc =>
-                with_cstr(proto) { pc =>
+pub struct AiHttpRequest {
+    pub url: str
+    pub headers: str
+    pub body: str
+    pub proto: str
+}
+
+pub fn ai_http_async(session_id: i32, request: AiHttpRequest, fallback_text: str, timeout_sec: i32) needs { VocoMac } {
+    with_cstr(request.url) { uc =>
+        with_cstr(request.headers) { hc =>
+            with_cstr(request.body) { bc =>
+                with_cstr(request.proto) { pc =>
                     with_cstr(fallback_text) { fc =>
                         VocoMac.ai_http_async(session_id, uc, hc, bc, pc, fc, timeout_sec)
                     }
@@ -386,4 +400,12 @@ pub fn ai_cli_async(session_id: i32, exe_path: str, args_json: str, fallback_tex
             }
         }
     }
+}
+
+test "原生缓冲区按长度解码，拒绝半个 UTF-8 字符" {
+    let bytes = std.bytes.of_str("中A")
+    assert(buf_to_str(bytes.view_of(), 2) == "")
+    assert(buf_to_str(bytes.view_of(), 3) == "中")
+    assert(buf_to_str(bytes.view_of(), 9) == "中A")
+    assert(buf_to_str(bytes.view_of(), -1) == "")
 }

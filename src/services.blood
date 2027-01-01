@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务商地址、协议参数与响应正文。
-// [OUTPUT]: 指定翻译目标和文体。限定精校只调整断句。构造服务请求并解析错误与文本。
+// [OUTPUT]: 指定翻译目标和文体。限定精校只调整断句。构造服务请求并解析错误与文本。校验模型列表的完整性。
 // [POS]: 服务协议与实际网络传输分离。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.services
@@ -90,35 +90,25 @@ pub fn parse_models_catalog(status: i32, body: str, is_gemini: bool) -> Result<V
     if status == 401 || status == 403 { return .Err("请检查密钥和服务权限") }
     if status == 429 { return .Err("请求太频繁，请稍后再试") }
     if status != 200 { return .Err("无法获取模型列表（${status}）") }
-    let raw = std.bytes.of_str(body)
-    let c = std.json.Cursor.new(raw.view_of())
-    let has_data = true
-    let d = c.field("data") catch { _ => { has_data = false; c } }
-    let arr = if has_data {
-        d
-    } else {
-        c.field("models") catch { _ => c }
-    }
+    let doc = std.json.Doc.parse(body) catch { std.json.Bad { .. } => return .Err("无法读取模型列表，请检查服务返回的格式") }
+    let root = doc.root()
+    let arr = root.get("data") ?? root.get("models") ?? root
+    if !(arr.kind() is .Array) { return .Err("服务未返回模型列表") }
     let out: Vec<str> = []
-    for idx in 0..150u64 {
-        let item = arr.index(idx) catch { _ => break }
-        let id_raw = (try { (item.field("id")?).as_str()? } catch { _ => "" })
-        if id_raw.is_empty() {
-            id_raw = (try { (item.field("model")?).as_str()? } catch { _ => "" })
-        }
-        if id_raw.is_empty() {
-            id_raw = (try { (item.field("name")?).as_str()? } catch { _ => "" })
-        }
-        let norm = id_raw.trim().clone()
+    let items = arr.elems()
+    for _ in 0..150u64 {
+        let item = items.next(arr) ?? break
+        let norm = for key in ["id", "model", "name"] {
+            let field = item.get(key) ?? continue
+            let value = field.as_str() ?? continue
+            if !value.trim().is_empty() { break value.trim().clone() }
+        } else { continue }
         if is_gemini && norm.starts_with("models/") {
             norm = norm[7..norm.len()].clone()
         }
         if norm.is_empty() { continue }
         if is_gemini && !is_gemini_chat_model(norm) { continue }
-        let dup = false
-        for j in 0..out.len() {
-            if out[j] == norm { dup = true; break }
-        }
+        let dup = out.contains(norm)
         if !dup {
             out.push(norm)
             if out.len() >= 120 { break }
@@ -299,25 +289,6 @@ pub fn parse_anthropic_reply(status: i32, body: str) -> Result<str, str> {
     } catch { _ => .Err("无法读取 Claude 的回复，请重试") }
 }
 
-pub fn validate_qwen_host(value: str) -> Result<str, str> {
-    let t = value.trim().clone()
-    if t.is_empty() { return .Err("请输入北京 Workspace ID 或域名") }
-    if t.starts_with("https://") { t = t[8..t.len()].clone() }
-    else if t.starts_with("wss://") { t = t[6..t.len()].clone() }
-    try {
-        let idx = t.find("/")?
-        t = t[0..idx].clone()
-    } catch { NotFound {} => () }
-    if !t.contains(".") {
-        t = "${t}.cn-beijing.maas.aliyuncs.com"
-    }
-    if t.ends_with(".cn-beijing.maas.aliyuncs.com") || t.ends_with(".ap-southeast-1.maas.aliyuncs.com") {
-        .Ok(t)
-    } else {
-        .Err("仅支持阿里云百炼北京/新加坡域名")
-    }
-}
-
 test "endpoint normalization and security checks" {
     assert(chat_endpoint("https://api.deepseek.com/v1/", "openai") is .Ok("https://api.deepseek.com/v1/chat/completions"))
     assert(chat_endpoint("https://api.anthropic.com", "anthropic") is .Ok("https://api.anthropic.com/v1/messages"))
@@ -339,10 +310,23 @@ test "parse llm replies" {
     assert(ok_ant is .Ok("OK"))
 }
 
-test "qwen workspace host validation" {
-    assert(validate_qwen_host("ws-abc123") is .Ok("ws-abc123.cn-beijing.maas.aliyuncs.com"))
-    assert(validate_qwen_host("wss://ws-abc123.ap-southeast-1.maas.aliyuncs.com/api-ws") is .Ok("ws-abc123.ap-southeast-1.maas.aliyuncs.com"))
-    assert(validate_qwen_host("example.com") is .Err(_))
+test "通义千问预设使用兼容模式，拒绝未加密的外部识别地址" {
+    if voco.presets.find_asr_preset("qwen-live") is .Some(p) {
+        assert(p.protocol == "qwen-asr")
+        assert(asr_endpoint(p.base_url, p.protocol) is .Ok("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"))
+        assert(asr_endpoint("http://dashscope.aliyuncs.com", p.protocol) is .Err(_))
+    } else { assert(false) }
+}
+
+test "模型列表兼容顶层数组和备用字段，拒绝截断响应" {
+    let raw = "[{\"id\":null,\"model\":\" m \"},{\"id\":\"\",\"name\":\"n\"},{\"id\":\"m\"},{}]"
+    match parse_models_catalog(200, raw, false) {
+        .Ok(ids) => assert(ids.len() == 2 && ids[0] == "m" && ids[1] == "n")
+        .Err(_) => assert(false)
+    }
+    assert(parse_models_catalog(200, "{\"data\":[{\"id\":\"a\"}", false) is .Err(_))
+    assert(parse_models_catalog(200, "{\"data\":{}}", false) is .Err(_))
+    assert(parse_models_catalog(200, "[]", false) is .Ok(_))
 }
 
 test "anti-injection transcript prompt wrapping" {

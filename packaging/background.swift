@@ -1,5 +1,5 @@
 // [INPUT]: 读取输出目录。使用 AppKit 字体和矢量路径。
-// [OUTPUT]: 生成 1x、2x 的 Finder 背景图。
+// [OUTPUT]: 生成 1x、2x 的 Finder 背景图。保留渐变，省去随机纸纹。
 // [POS]: 只绘制引导。Finder 负责两个真实的拖放对象。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import AppKit
@@ -198,16 +198,5 @@ for scale in [1,2] {
     draw()
     NSGraphicsContext.restoreGraphicsState()
     let name = scale == 1 ? "sky.png" : "sky@2x.png"
-    // ==== 极细的纸纹。两个倍率使用确定的噪点序列 ====
-    var seed: UInt32 = 92
-    let bytes = rep.bitmapData!
-    for row in 0..<rep.pixelsHigh {
-        for col in 0..<rep.pixelsWide {
-            seed = seed &* 1664525 &+ 1013904223
-            let d = Int(seed >> 28) / 2 - 4
-            let offset = row * rep.bytesPerRow + col * 4
-            for k in 0...2 { bytes[offset+k] = UInt8(clamping:Int(bytes[offset+k])+d) }
-        }
-    }
     try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent(name))
 }

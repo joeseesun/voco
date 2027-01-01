@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: 验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: 验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: 只供本地测试。与签名应用分开编译。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
@@ -36,6 +36,8 @@ static void capture(NSPanel *panel, NSString *name) {
 #import "annotations.m"
 #import "asr.m"
 #import "delivery.m"
+#import "history_export.m"
+#import "export_notice.m"
 #import "learning.m"
 // ==== 探测使用独立编号。非零退出不能把标准输出当成成功。 ====
 static void testCliProbe(void) {
@@ -124,6 +126,20 @@ static void testDrag(VocoShelfPanel *s) {
     [test mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.panel,a)];
     assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:s.items.lastObject]);
     [test removeFromSuperview];
+    // 复用真实按钮的合并稿和事件路径，拦截系统拖放会话。
+    VocoShelfRowButton *all = s.allButton;
+    assert([all.text isEqual:[s.items componentsJoinedByString:@"\n\n"]]);
+    TestDragSource *batch = [[TestDragSource alloc] initWithFrame:all.frame];
+    [s attach:batch to:all.superview title:all.title symbol:nil help:@"批量" action:all.action];
+    batch.text = all.text;
+    styleButton(batch,all.base,all.hover,all.contentTintColor);
+    NSPoint b = [batch convertPoint:NSMakePoint(21,16) toView:nil];
+    before = testBoard.changeCount;
+    [batch mouseDown:pointerEvent(NSEventTypeLeftMouseDown,s.panel,b)];
+    [batch mouseDragged:pointerEvent(NSEventTypeLeftMouseDragged,s.panel,NSMakePoint(b.x-20,b.y))];
+    [batch mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.panel,b)];
+    assert([batch.sent isEqual:all.text] && testBoard.changeCount == before);
+    [batch removeFromSuperview];
 }
 static void testOrder(VocoShelfPanel *s,NSArray<NSString *> *items) {
     assert(s.list.contentView.bounds.origin.y == 0);
@@ -155,7 +171,9 @@ static void testMotion(VocoShelfPanel *s, NSArray *items) {
         assert(s.motion);
         [s drawFold:0.5];
         CATransform3D frame = s.panel.contentView.layer.sublayerTransform;
-        assert(fabs(frame.m41+360*frame.m11-360)<0.01);
+        assert(fabs(frame.m41-(NSMinX(s.edge.frame)-NSMinX(s.panel.frame))/2)<0.01);
+        assert(fabs(frame.m42-(NSMaxY(s.panel.frame)-NSMaxY(s.edge.frame))/2)<0.01);
+        assert(fabs(frame.m11*NSWidth(s.panel.frame)-(NSWidth(s.edge.frame)+NSWidth(s.panel.frame))/2)<0.01);
     }
     [s open];
     pump(0.40);
@@ -177,13 +195,8 @@ static void testMotion(VocoShelfPanel *s, NSArray *items) {
     [still apply:items change:0 saved:YES];
     [still open];
     assert(still.expanded && !still.motion && !still.edge.isVisible);
-    still.previewing = YES;
-    [still scheduleReturn];
-    assert(still.hoverTimer.isValid);
-    [still cancelHover];
     [still togglePin:nil];
-    [still scheduleReturn];
-    assert(!still.hoverTimer && still.expanded);
+    assert(still.pinned && still.expanded);
     [still collapse];
     assert(!still.motion && !still.panel.isVisible && still.edge.isVisible);
     [still apply:@[] change:2 saved:YES];
@@ -240,16 +253,38 @@ static void testSettingsDock(void) {
 #import "shelf_edge.m"
 #import "reading.m"
 #import "writing.m"
+static void testSounds(void) {
+    assert(g_hold_ms == 0 && g_quick_button == 2);
+    NSString *directory = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/sounds"];
+    for (int style = 0; style <= 4; style++) {
+        for (int cue = VocoCueStart; cue <= VocoCueCancel; cue++) {
+            NSSound *sound = voco_load_cue(directory, style, cue);
+            assert(sound.duration > 0);
+            if (style < 4) assert(sound.duration <= 0.35);
+        }
+    }
+    voco_set_sounds(NO, 0, 0);
+    float low = g_sound_volume;
+    voco_set_sounds(NO, 0, 1);
+    float mid = g_sound_volume;
+    voco_set_sounds(NO, 0, 2);
+    assert(low < mid && mid < g_sound_volume && g_sound_volume < 0.4f);
+    voco_preview_sound(VocoCueStart);
+    assert(!g_playing_cue);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        if (getenv("VOCO_SETTINGS_ONLY")) { testSettingsDock(); return 0; }
+        if (getenv("VOCO_SETTINGS_ONLY")) { testHistoryExport(); testExportNotice(); testSounds(); testSettingsDock(); return 0; }
         testBoard = [NSPasteboard pasteboardWithUniqueName];
         method_setImplementation(class_getClassMethod(NSPasteboard.class,@selector(generalPasteboard)),(IMP)privateBoard);
         g_haptics_enabled = NO;
         g_sound_enabled = NO;
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
+        // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
         testCliProbe();
         testAsrProtocols();
         testRouting();
@@ -305,6 +340,7 @@ int main(void) {
         testMotion(s,items);
         s.pinned=NO;
         testShelfEdge(s,items);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
         testTabRoutes();
         testInputRouting();
         testAnnotationKey();
@@ -312,7 +348,7 @@ int main(void) {
         testMarkEditing();
         testReading();
         [testBoard releaseGlobally];
-        puts("OK: routing, UTF-8, newest first, oldest-first copy, drag, delete, hover, motion, reduce motion, permissions");
+        puts("OK: routing, UTF-8, newest first, oldest-first copy, drag, delete, click, motion, reduce motion, permissions");
         return 0;
     }
 }

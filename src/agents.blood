@@ -1,4 +1,4 @@
-// [INPUT]: 读取工具预设、程序路径、模型选项和提示词。
+// [INPUT]: 读取工具预设、程序路径、SavedProvider 和提示词。
 // [OUTPUT]: 解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
 // [POS]: 为 AI 模型页检测工具。由运行时调用已选工具。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -40,10 +40,7 @@ fn search_dirs() -> Vec<str> needs { std.sys.Env } {
         for i in 0..parts.len() {
             let d = parts[i].trim()
             if !d.is_empty() {
-                let exists = false
-                for j in 0..dirs.len() {
-                    if dirs[j] == d { exists = true; break }
-                }
+                let exists = dirs.contains(d)
                 if !exists { dirs.push(d.clone()) }
             }
         }
@@ -106,13 +103,13 @@ fn probe_version(path: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(path)
     std.sys.arg(mut cmd, "--version")
     std.sys.timeout(mut cmd, 2_000_000_000u64)
-    let out = std.sys.run_bytes(cmd, 4096u64) catch { _ => return "" }
+    let out = std.sys.run_bytes(cmd, 4096u64) catch { std.sys.IoError { .. } => return "" }
     if out.timed_out || out.truncated || !(out.status is .Code { code: 0 }) { return "" }
-    let text = out.stdout.to_str() catch { _ => "" }
+    let text = std.text.from_utf8_lossy(out.stdout.view_of())
     if !text.trim().is_empty() {
         clean_version(text)
     } else {
-        let err = out.stderr.to_str() catch { _ => "" }
+        let err = std.text.from_utf8_lossy(out.stderr.view_of())
         clean_version(err)
     }
 }
@@ -156,11 +153,11 @@ pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std
     move found
 }
 
-pub fn build_prompt_args(agent_id: str, model: str, effort: str, prompt: str) -> Vec<str> {
+pub fn build_prompt_args(agent: voco.config.SavedProvider, prompt: str) -> Vec<str> {
     let args: Vec<str> = []
-    let mdl = model.trim()
-    let eff = effort.trim()
-    match agent_id {
+    let mdl = agent.model.trim()
+    let eff = agent.effort.trim()
+    match agent.id {
         "cli-claude" => {
             args.push("-p")
             args.push(prompt.clone())
@@ -223,12 +220,12 @@ pub fn build_prompt_args(agent_id: str, model: str, effort: str, prompt: str) ->
 }
 
 // ==== 最近输入的手动操作限时 25 秒。 ====
-pub fn run_agent_prompt(agent_path: str, agent_id: str, model: str, effort: str, prompt: str) -> Result<str, str> needs { std.sys.Process } {
+pub fn run_agent_prompt(agent_path: str, agent: voco.config.SavedProvider, prompt: str) -> Result<str, str> needs { std.sys.Process } {
     if agent_path.trim().is_empty() {
         return .Err("找不到这个 AI 工具，请检查安装位置")
     }
     let cmd = std.sys.command(agent_path)
-    let args = build_prompt_args(agent_id, model, effort, prompt)
+    let args = build_prompt_args(agent, prompt)
     for i in 0..args.len() {
         std.sys.arg(mut cmd, args[i])
     }
@@ -236,12 +233,12 @@ pub fn run_agent_prompt(agent_path: str, agent_id: str, model: str, effort: str,
     let out = std.sys.run_bytes(cmd, 262_144u64) catch { _ => return .Err("无法启动这个 AI 工具，请检查安装位置") }
     if out.timed_out { return .Err("请求超时，请重试") }
     if out.truncated { return .Err("工具返回的文字过长") }
-    let text = (out.stdout.to_str() catch { _ => "" }).trim().clone()
+    let text = (out.stdout.to_str() catch { std.Malformed { .. } => return .Err("无法读取工具返回的文字，请检查 UTF-8 编码") }).trim().clone()
     if !(out.status is .Code { code: 0 }) || text.is_empty() {
-        let err = out.stderr.to_str() catch { _ => "" }
+        let err = std.text.from_utf8_lossy(out.stderr.view_of())
         return .Err(friendly_error("${err}\n${text}"))
     }
-    if agent_id == "cli-antigravity" && warning(text) { return .Err(friendly_error(text)) }
+    if agent.id == "cli-antigravity" && warning(text) { return .Err(friendly_error(text)) }
     .Ok(text)
 }
 
@@ -321,18 +318,18 @@ pub fn parse_models(raw: str) -> Vec<ModelGroup> {
 }
 
 test "build prompt args for major cli agents" {
-    let claude = build_prompt_args("cli-claude", "claude-sonnet-5-5", "medium", "hello")
+    let claude = build_prompt_args(voco.config.SavedProvider { id: "cli-claude", model: "claude-sonnet-5-5", effort: "medium" }, "hello")
     assert(claude.len() == 6)
     assert(claude[0] == "-p")
     assert(claude[2] == "--model")
     assert(claude[4] == "--effort")
 
-    let codex = build_prompt_args("cli-codex", "gpt-5.6-codex", "high", "hi")
+    let codex = build_prompt_args(voco.config.SavedProvider { id: "cli-codex", model: "gpt-5.6-codex", effort: "high" }, "hi")
     assert(codex[0] == "exec")
     assert(codex[1] == "-m")
     assert(codex[3] == "-c")
 
-    let opencode = build_prompt_args("cli-opencode", "", "", "test")
+    let opencode = build_prompt_args(voco.config.SavedProvider { id: "cli-opencode" }, "test")
     assert(opencode.len() == 2)
     assert(opencode[0] == "run")
 }
@@ -346,13 +343,13 @@ test "clean_version truncates long utf8 safely" {
 }
 
 test "Antigravity 使用长参数，保留旧模型和思考深度" {
-    let agy = build_prompt_args("cli-antigravity", "gemini-4-hydrogen", "high", "测试")
+    let agy = build_prompt_args(voco.config.SavedProvider { id: "cli-antigravity", model: "gemini-4-hydrogen", effort: "high" }, "测试")
     assert(agy.len() == 7 && agy[0] == "--disable-slash-commands")
     assert(agy[1] == "--model" && agy[2] == "gemini-4-hydrogen")
     assert(agy[3] == "--effort" && agy[4] == "high" && agy[5] == "-p" && agy[6] == "测试")
-    let exact = build_prompt_args("cli-antigravity", "gemini-4-neon-xhigh", "", "OK")
+    let exact = build_prompt_args(voco.config.SavedProvider { id: "cli-antigravity", model: "gemini-4-neon-xhigh" }, "OK")
     assert(exact.len() == 5 && exact[2] == "gemini-4-neon-xhigh" && exact[3] == "-p")
-    let def = build_prompt_args("cli-antigravity", "", "", "OK")
+    let def = build_prompt_args(voco.config.SavedProvider { id: "cli-antigravity" }, "OK")
     assert(def.len() == 3 && def[1] == "-p")
 }
 

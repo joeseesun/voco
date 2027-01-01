@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、配置、窗口资源和平台服务。
-// [OUTPUT]: 启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -107,6 +107,7 @@ fn load_voco_icons(mut sh: ui.Window, res_dir: str) -> VocoIcons needs { ui.Wind
         cpu: upload_icon_variants(mut sh, "${d}/cpu.png")
         audio_lines: upload_icon_variants(mut sh, "${d}/audio-lines.png")
         info: upload_icon_variants(mut sh, "${d}/info.png")
+        grid: upload_icon_variants(mut sh, "${d}/layout-grid.png")
         moon: upload_icon_pair(mut sh, "${d}/moon.png", mut_l, mut_d)
         sun: upload_icon_pair(mut sh, "${d}/sun.png", mut_l, mut_d)
         pause: upload_icon_pair(mut sh, "${d}/pause.png", mut_l, mut_d)
@@ -160,6 +161,7 @@ fn initial_tab_from_args() -> AppTab needs { std.sys.Env } {
             "--tab=voice" => return .Voice
             "--tab=tts" => return .ReadAloud
             "--tab=about" => return .About
+            "--tab=apps" => return .MoreApps
             _ => ()
         }
     }
@@ -225,6 +227,8 @@ fn initial_theme_from_args(default_theme: str) -> str needs { std.sys.Env } {
 pub fn main() -> u8 {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
         let cfg = voco.config.load()
+        let existing = std.sys.Fs.exists(voco.config.config_path()) catch { std.sys.IoError { .. } => true }
+        let guide = start_guide(!existing, std.os.args())
         let eff_theme = initial_theme_from_args(cfg.theme)
         cfg.theme = eff_theme.clone()
         cfg.asr_mode = initial_asr_mode_from_args(cfg.asr_mode)
@@ -237,15 +241,24 @@ pub fn main() -> u8 {
         }
         if !sh.is_open() { return 2u8 }
         defer sh.close()
-
         let res_dir = voco.bridge.resource_dir()
         let has_neutts = try { std.sys.Fs.exists("${res_dir}/../Frameworks/libneutts.dylib")? } catch { std.sys.IoError { .. } => false }
         select_bundled_voice(mut cfg, has_neutts)
+        // 首次配置跟随包内引擎。启动参数不写回磁盘。
+        if !existing {
+            let defaults = voco.config.default_config()
+            select_bundled_voice(mut defaults, has_neutts)
+            let _ = voco.config.save(defaults)
+        }
         let imgs = VocoImages {
             icon_default: upload_png(mut sh, "${res_dir}/assets/voco-icon-default-256.png")
             icon_comic: upload_png(mut sh, "${res_dir}/assets/voco-icon-comic-256.png")
             qr_wechat: upload_png(mut sh, "${res_dir}/assets/about-wechat-qr-256.png")
             qr_reward: upload_png(mut sh, "${res_dir}/assets/about-reward-qr-256.png")
+            capwise: upload_png(mut sh, "${res_dir}/assets/icons/app-capwise.png")
+            rockshot: upload_png(mut sh, "${res_dir}/assets/icons/app-rockshot.png")
+            subcast: upload_png(mut sh, "${res_dir}/assets/icons/app-subcast.png")
+            sip: upload_png(mut sh, "${res_dir}/assets/icons/app-sip.png")
         }
         let icons = load_voco_icons(mut sh, res_dir)
 
@@ -256,6 +269,7 @@ pub fn main() -> u8 {
         let start_exp_ag = initial_expand_agent_from_args()
         let state = AppState {
             has_neutts
+            guide
             tab: start_tab
             model_tab: start_model_tab
             provider_view_mode: start_pv
@@ -302,22 +316,20 @@ pub fn main() -> u8 {
         state.has_ax = (bits & 2) != 0
         state.sv_ready = (bits & 4) != 0
 
-        state.local_asr_models = voco.local_asr.scan_local_asr_models(state.res_dir, state.sv_ready)
+        state.local_asr_models = voco.local_asr.scan_local_asr_models(state.sv_ready)
         let norm_id = voco.local_asr.normalize_local_asr_id(state.cfg.local_asr_id)
         state.cfg.local_asr_id = norm_id.clone()
-        let matched_saved = false
-        for i in 0..state.local_asr_models.len() {
+        let matched_saved = for i in 0..state.local_asr_models.len() {
             let m = state.local_asr_models[i]
             if m.id == norm_id && (m.ready || m.id == "sensevoice-builtin" || m.id == "apple") {
                 state.cfg.local_asr_path = m.path.clone()
                 state.cfg.local_asr_engine = m.engine.clone()
-                matched_saved = true
-                break
+                break true
             }
-        }
+        } else { false }
         if !matched_saved && state.cfg.asr_mode != "cloud" {
             state.cfg.local_asr_id = "sensevoice-builtin"
-            state.cfg.local_asr_path = "${state.res_dir}/SenseVoice/model.int8.onnx"
+            state.cfg.local_asr_path = ""
             state.cfg.local_asr_engine = "sensevoice-onnx"
         }
 

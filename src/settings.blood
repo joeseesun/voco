@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 侧栏顶部只绘制 Voco 字标。提供写作与输入设置导航、听写状态、权限与收纳篮入口。
+// [OUTPUT]: 提供更多应用入口。矮窗口压缩侧栏行高。固定最近输入的搜索与选择工具栏。教程打开时以播放器替换设置视图。侧栏顶部只绘制 Voco 字标。顶栏显示识别模型进度。提供写作与输入设置导航、听写状态、权限与收纳篮入口。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -14,7 +14,13 @@ fn tab_name(tab: voco.AppTab) -> str {
         .ReadAloud => "朗读"
         .History => "最近输入"
         .About => "关于 Voco"
+        .MoreApps => "更多应用"
     }
+}
+
+fn sidebar_row_height(height: f32) -> f32 {
+    // 最小高度 520，十行均分增加的空间。
+    if height < 600.0 { 29.0 + (height - 520.0) / 10.0 } else { 37.0 }
 }
 
 fn nav_item(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, tab: voco.AppTab, icon: voco.IconVariants) {
@@ -31,7 +37,7 @@ fn nav_item(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, ta
         font: ui.Font.sized(13.5, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
         color: .Some(if selected { p.toolbar_active_fg } else { p.text })
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(37.0), gap: 10.0, align: .Center, style: bg }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(sidebar_row_height(v.height())), gap: 10.0, align: .Center, style: bg }) { mut v =>
         draw_icon(mut v, "icon", if selected { icon.accent(dark) } else { icon.muted(dark) }, 16.0)
         v.text("label", tab_name(tab), label)
     }
@@ -85,16 +91,17 @@ fn draw_sidebar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         })
         let shelf_title = st_label(p, mut v)
         let n = s.shelf.entries.len()
-        v.row("open_shelf", ui.Box { w: .Fill, h: .Fixed(37.0), gap: 10.0, align: .Center, style: shelf_style }) { mut v =>
+        v.row("open_shelf", ui.Box { w: .Fill, h: .Fixed(sidebar_row_height(v.height())), gap: 10.0, align: .Center, style: shelf_style }) { mut v =>
             draw_icon(mut v, "icon", if s.cfg.collect_to_shelf { s.icons.inbox.accent(s.cfg.theme == "dark") } else { s.icons.inbox.muted(s.cfg.theme == "dark") }, 16.0)
             v.text("label", "收纳篮", shelf_title)
             v.spacer("fill", .Fill, .Fixed(1.0))
             if n > 0 { v.text("count", "${n}", small) }
         }
         v.on_click(.OpenShelf)
-        v.describe_label("打开右侧收纳篮")
+        v.describe_label("打开收纳篮")
         nav_item(p, s, mut v, "tab_history", .History, s.icons.history)
         nav_item(p, s, mut v, "tab_about", .About, s.icons.info)
+        nav_item(p, s, mut v, "tab_apps", .MoreApps, s.icons.grid)
         v.spacer("fill", .Fixed(1.0), .Fill)
         divider(p, mut v, "line2")
         let toggle = v.style(ui.Style { hover_bg: .Some(p.surface_hover), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) })
@@ -129,6 +136,7 @@ fn draw_permissions(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let dark = s.cfg.theme == "dark"
     let p = palette(dark)
+    if !(s.guide.mode is .Closed) { draw_tutorial(p, s, mut v); return }
     let root = v.style(ui.Style { bg: .Some(p.toolbar_bg) })
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -138,6 +146,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.text("title", tab_name(s.tab), title)
                 v.describe_heading()
                 v.spacer("space", .Fill, .Fixed(1.0))
+                draw_sensevoice_progress(p, s, mut v)
                 let theme = if dark { s.icons.sun.pick(dark) } else { s.icons.moon.pick(dark) }
                 icon_square_btn(p, mut v, "hdr_theme", theme, if dark { "浅" } else { "深" }, 15.0, .ToggleTheme)
                 v.describe_label(if dark { "切换到浅色" } else { "切换到深色" })
@@ -146,6 +155,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     v.describe_label("关闭设置窗口")
                 }
             }
+            if s.tab is .History { history_toolbar(p, s, mut v) }
             v.scroll(tab_name(s.tab), ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("body_inner", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets { left: 26.0, top: 4.0, right: 26.0, bottom: 24.0 } }) { mut v =>
                     match s.tab {
@@ -156,6 +166,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         .Voice | .ReadAloud => draw_voice_tab(p, s, mut v)
                         .History => draw_history(p, s, mut v)
                         .About => draw_about_tab(p, s, mut v)
+                        .MoreApps => draw_more_apps(p, s, mut v)
                     }
                 }
             }

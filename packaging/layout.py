@@ -1,8 +1,9 @@
 # [INPUT]: 使用 dmgbuild 传入的签名应用与双分辨率背景。
-# [OUTPUT]: 指定 Finder 窗口和真实拖放目标的位置。
+# [OUTPUT]: 使用 LZMA 压缩，指定 Finder 窗口和拖放位置。
 # [POS]: 与 background.swift 共用 680 × 424 点画布。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
-format = 'UDZO'
+format = 'ULMO'
+compression_level = 9
 files = [defines['app']]
 symlinks = {'Applications': '/Applications'}
 icon = defines['app'] + '/Contents/Resources/Voco.icns'

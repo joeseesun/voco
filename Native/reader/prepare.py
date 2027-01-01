@@ -1,10 +1,10 @@
 # [INPUT]: 使用固定摘要的官方 NeuTTS wheel 与 Pokka Rust 构建。
-# [OUTPUT]: 复制 Pokka。在 Apple Silicon 上默认提取 NeuTTS 及其许可。
+# [OUTPUT]: 默认只打包 Pokka。可选 NeuTTS 和许可。生成词典与音色摘要，支持离线升级包。
 # [POS]: 在应用签名前运行。构建机无需安装 Python 推理依赖。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
-import os
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -19,7 +19,7 @@ lib.mkdir(exist_ok=True)
 target = sys.argv[2]
 shutil.copy2(here / "pokka.json", res)
 shutil.copy2(here / "target" / target / "release/libvoco_pokka.dylib", lib)
-if os.environ.get("VOCO_NEUTTS", "1" if target == "aarch64-apple-darwin" else "0") != "1":
+if os.environ.get("VOCO_NEUTTS") != "1":
     sys.exit(0)
 if target != "aarch64-apple-darwin":
     sys.exit("NeuTTS 仅提供 Apple Silicon 版。")
@@ -41,12 +41,18 @@ if not wheel.exists():
     wheel.write_bytes(blob)
 if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:
     raise ValueError("NeuTTS 运行库校验失败")
+bundled = os.environ.get("VOCO_BUNDLE_NEUTTS") == "1"
+resources = []
 with zipfile.ZipFile(wheel) as z:
     (lib / "libneutts.dylib").write_bytes(z.read("neutts/libneutts.dylib"))
     for filename in z.namelist():
         if filename.endswith("/"):
             continue
         if filename.startswith(("neutts/neutts-data/", "neutts/voices/")):
+            if not bundled and filename != "neutts/voices/VOICES.md":
+                resources.append({"path": filename[len("neutts/"):],
+                                  "sha256": hashlib.sha256(z.read(filename)).hexdigest()})
+                continue
             path = res / filename
         elif "/licenses/" in filename:
             path = res / "Notices/NeuTTS" / filename.split("/licenses/", 1)[1]
@@ -54,3 +60,6 @@ with zipfile.ZipFile(wheel) as z:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(z.read(filename))
+if not bundled and not resources:
+    raise ValueError("NeuTTS 资源清单为空")
+(res / "neutts.json").write_text(json.dumps({"files": resources}), encoding="utf-8")

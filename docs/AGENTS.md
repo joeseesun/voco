@@ -1,7 +1,7 @@
 # docs/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
-- settings-research.md 记录反馈样本、Tab 单句收纳、右缘唤出和 DMG 依据。
+- settings-research.md 记录导出后的文件入口、最近输入的多选范围、反馈样本、Tab 单句收纳、拖动定位与原位唤出和 DMG 依据。
 - dictate.webp 展示默认听写键。
 - dictionary.webp 展示项目词典。
 - translate.webp 展示翻译输入。
