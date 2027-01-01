@@ -1,0 +1,212 @@
+// [INPUT]: 使用真实教程视图、FakeShell 和 Tape，模拟首启、选片和回看。
+// [OUTPUT]: 验证两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
+// [POS]: 只执行播放状态更新，不向系统发送按键、权限或录音请求。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn guide_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
+    if msg is .Tutorial(a) { voco.guide_action(mut s.guide,a) } else { assert(false) }
+    move cmds
+}
+
+fn guide_click(r: ui.Rect) -> ui.Tape {
+    let x = r.x + r.w*0.5
+    let y = r.y + r.h*0.5
+    ui.Tape { steps: [ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+}
+
+test "新配置连播三段，末帧停留，已有配置不打扰" {
+    let g = voco.start_guide(true, ["Voco"])
+    assert(g.mode is .Quick && !g.paused)
+    assert(voco.start_guide(false, ["Voco"]).mode is .Closed)
+    assert(voco.start_guide(true, ["Voco","--tab=basic"]).mode is .Closed)
+    assert(voco.start_guide(false, ["Voco","--tab=tutorial"]).mode is .Library)
+    assert(voco.start_guide(false, ["Voco","--tab=guide"]).mode is .Quick)
+    let s = voco.AppState {}
+    assert(quick_lessons(s).len() == voco.QUICK_COUNT)
+    for i in 0..voco.QUICK_COUNT {
+        assert(g.clip == i && g.frame == 0)
+        for _ in 0..voco.GUIDE_END { voco.advance_guide(mut g) }
+    }
+    voco.advance_guide(mut g)
+    assert(g.frame == voco.GUIDE_END && g.paused)
+    voco.guide_action(mut g,.Replay)
+    voco.advance_guide(mut g)
+    voco.guide_action(mut g,.Toggle)
+    voco.advance_guide(mut g)
+    assert(g.paused && g.frame == 1)
+    voco.guide_action(mut g,.Open(.Library))
+    for i in 0..voco.REWRITE_COUNT {
+        assert(g.clip == i && g.frame == 0)
+        for _ in 0..voco.GUIDE_END { voco.advance_guide(mut g) }
+    }
+    assert(g.clip == 2 && g.paused)
+    voco.guide_action(mut g,.Play(1,0))
+    for _ in 0..150u64 { voco.advance_guide(mut g) }
+    assert(g.paused && g.clip == 0 && g.frame == voco.GUIDE_END)
+    voco.guide_action(mut g,.Close)
+    voco.advance_guide(mut g)
+    assert(g.mode is .Closed && g.frame == 0)
+}
+
+test "演示与生效键位一致，默认不启用鼠标录音" {
+    let s = voco.AppState {}
+    let clips = quick_lessons(s)
+    assert(clips.len() == 3 && clips[0].a == "右 Option")
+    assert(clips[1].demo is .Mouse && clips[1].b.contains("开启"))
+    assert(clips[2].demo is .Mark && clips[2].a == "左 Option")
+    let common = guide_lessons(s,1)
+    assert(common[3].a == "Tab" && common[4].demo is .Batch)
+    assert(guide_lessons(s,4)[1].demo is .Copy)
+    assert(guide_lessons(s,5)[3].name == "选中翻译")
+    s.cfg.hotkey_trigger = "left_option"
+    assert(mark_lesson(s).demo is .Menu)
+    assert(guide_lessons(s,3)[4].a == "右键标注")
+    s.cfg.annotation_hotkey = "right_control"
+    s.cfg.hold_preset_ms = 800
+    s.cfg.read_hotkey = "⌥ T"
+    assert(mark_lesson(s).a == "右 Control" && mouse_lesson(s).b.contains("0.8s"))
+    assert(writing_key(s,"⌥ T",true).contains("占用"))
+    assert(guide_lessons(s,7)[0].a == "⌥ T")
+    s.platform = .Windows
+    assert(mark_lesson(s).a == "右 Ctrl")
+    assert(keyboard_lesson(s,false).demo is .Menu)
+    assert(!guide_lessons(s,3)[4].a.contains("Option"))
+}
+
+test "关于页的两个入口能选片、暂停、重播和返回" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab: .About }
+    let row = ui.key("root").child("pane").child(tab_name(.About)).child("body_inner").child("about").child("ab_hero").child("tutorials")
+    let player = ui.key("tutorial").child("main").child("player")
+    for id in ["quick","library"] {
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let .Some(start) = scene.rect_of(row.child(id)) else { assert(false); return }
+        let _ = guide_click(start).run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+        assert(if id == "quick" { s.guide.mode is .Quick } else { s.guide.mode is .Library })
+        let .Some(second) = scene.rect_of(player.child("clips").child("line_0").child("clip_1")) else { assert(false); return }
+        let _ = guide_click(second).run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+        assert(s.guide.clip == 1)
+        for op in ["pause","replay"] {
+            let .Some(btn) = scene.rect_of(player.child("controls").child(op)) else { assert(false); return }
+            let _ = guide_click(btn).run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+            assert(s.guide.paused == (op == "pause"))
+        }
+        if id == "quick" {
+            let next = ui.Tape { steps: [ui.Input.Key { key: .Right },ui.Input.Key { key: .Right }] }
+            let _ = next.run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+            assert(s.guide.clip == 2)
+            assert(scene.rect_of(player.child("clips").child("line_0").child("clip_3")) is .None)
+        }
+        if id == "library" {
+            let .Some(btn) = scene.rect_of(ui.key("tutorial").child("index").child("group_3")) else { assert(false); return }
+            let _ = guide_click(btn).run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+            assert(s.guide.group == 3 && s.guide.clip == 0)
+        }
+        let escape = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+        let _ = escape.run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+        assert(s.guide.mode is .Closed && s.tab is .About && s.shelf.entries.is_empty())
+    }
+}
+
+test "同一选文依次翻译、润色、精简，海报批注不改原时间" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState {}
+    let stage = ui.key("tutorial").child("main").child("player").child("stage").child("scene")
+    let clips = guide_lessons(s,0)
+    assert(clips.len() == voco.REWRITE_COUNT)
+    let prompts = ["翻成英文","客气一点","缩成一句话"]
+    for i in 0..clips.len() {
+        assert(clips[i].a == "右 Option" && clips[i].b == prompts[i])
+        for frame in [0u64,44u64,108u64] {
+            s.guide = voco.Guide { mode: .Library, clip: i, frame }
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            assert((scene.rect_of(stage.child("original")) is .Some(_)) == (frame < 108))
+            assert((scene.rect_of(stage.child("selection")) is .Some(_)) == (frame == 44))
+            assert((scene.rect_of(stage.child("voice")) is .Some(_)) == (frame == 44))
+            assert((scene.rect_of(stage.child("revision")) is .Some(_)) == (frame == 108))
+        }
+    }
+    s.cfg.hotkey_trigger = "ctrl_space"
+    assert(guide_cue(s,rewrite_lessons(s)[0],41).contains("按一下"))
+    s.cfg.hotkey_trigger = "off"
+    s.cfg.quick_button = "middle"
+    assert(rewrite_lessons(s)[0].a == "鼠标中键")
+    for frame in [46u64,108u64] {
+        s.guide = voco.Guide { mode: .Quick, clip: 2, frame }
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        assert(scene.rect_of(stage.child("time")) is .Some(_))
+        assert((scene.rect_of(stage.child("voice")) is .Some(_)) == (frame == 46))
+        assert((scene.rect_of(stage.child("mark")) is .Some(_)) == (frame == 108))
+    }
+}
+
+test "教程分组的选中与悬停背景和文字共享垂直中心" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { guide: voco.Guide { mode: .Library } }
+    let index = ui.key("tutorial").child("index")
+    let _ = scene.step_with(s,mut shell,text,draw)
+    for i in 0..guide_groups().len() {
+        let key = index.child("group_${i}")
+        let .Some(row) = scene.rect_of(key) else { assert(false); return }
+        assert(row.h == 34.0 && row.y+row.h <= 520.0)
+        let x = row.x+row.w-4.0
+        let y = row.y+row.h*0.5
+        let hover = ui.Tape { steps: [ui.Input.Move { x,y }] }
+        let _ = hover.run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+        for selected in [false,true] {
+            if selected {
+                let click = ui.Tape { steps: [ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+                let _ = click.run_with(mut scene,mut s,mut shell,text,draw,guide_event)
+                assert(s.guide.group == i)
+            }
+            let .Some(label) = scene.rect_of(key.child("label")) else { assert(false); return }
+            let delta = label.y + label.h*0.5 - y
+            assert(delta >= -0.5 && delta <= 0.5)
+        }
+    }
+}
+
+test "完整教程逐段覆盖两平台明暗主题，最小窗口不裁切画面和操作区" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab: .About }
+    let player = ui.key("tutorial").child("main").child("player")
+    for platform in [voco.DesktopPlatform.Mac,voco.DesktopPlatform.Windows] {
+        s.platform = platform
+        if platform is .Windows {
+            s.cfg.hotkey_trigger = "right_control"
+            s.cfg.annotation_hotkey = "left_control"
+        }
+        for theme in ["light","dark"] {
+            s.cfg.theme = theme.clone()
+            for group in 0..guide_groups().len() {
+                let clips = guide_lessons(s,group)
+                assert(clips.len() > 0 && clips.len() <= 8)
+                for i in 0..clips.len() {
+                    for frame in [0u64,38u64,78u64,voco.GUIDE_END] {
+                        s.guide = voco.Guide { mode: .Library, group, clip: i, frame, paused: frame == voco.GUIDE_END }
+                        scene.invalidate()
+                        let _ = scene.step_with(s,mut shell,text,draw)
+                        let .Some(stage) = scene.rect_of(player.child("stage").child("scene")) else { assert(false); return }
+                        assert(stage.w == 456.0 && stage.x >= 162.0 && stage.x+stage.w <= 704.0)
+                        let .Some(controls) = scene.rect_of(player.child("controls")) else { assert(false); return }
+                        assert(controls.y >= stage.y+stage.h && controls.y+controls.h <= 520.0)
+                        let .Some(cue) = scene.rect_of(player.child("cue")) else { assert(false); return }
+                        assert(cue.y >= stage.y+stage.h && cue.y+cue.h <= controls.y)
+                    }
+                }
+            }
+        }
+    }
+}

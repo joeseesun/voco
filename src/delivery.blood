@@ -1,5 +1,5 @@
 // [INPUT]: 读取项目词典、配置、普通听写草稿与可选的本地快照。
-// [OUTPUT]: 返回唯一交付稿，按用户选择恢复历史与待重试录音。
+// [OUTPUT]: 返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
 // [POS]: 词表和场景只执行一次。原生层决定粘贴位置与超时回退。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -50,7 +50,7 @@ fn prepare_delivery(mut s: AppState, sid: i32, text: str, bid: str) needs { voco
         request = voco.bridge.VocoMac.accept_draft(sid, cs, if ai { 1 } else { 0 }) != 0
     }
     s.last_app_ctx = ctx.clone()
-    if request { dispatch_llm_async(mut s, sid, .Proofread, draft, "", ctx, draft) }
+    if request { dispatch_llm_async(mut s, sid, .Proofread, draft, "", ctx) }
 }
 
 test "词库、口癖和聊天标点在交付前处理，原文另存" {

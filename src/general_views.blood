@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和含源码入口的关于页。
+// [OUTPUT]: 关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -48,7 +48,8 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 divider(p, mut v, "sd2")
                 toggle_row(p, mut v, "hp_row", "触控板振动提示", "", s.cfg.haptics_enabled, .ToggleHaptics)
                 divider(p, mut v, "sd3")
-                toggle_row(p, mut v, "snd_row", "提示音", "开始、完成或取消听写时播放提示音", s.cfg.sound_enabled, .ToggleSound)
+                toggle_row(p, mut v, "snd_row", "听写提示音", "", s.cfg.sound_enabled, .ToggleSound)
+                if s.cfg.sound_enabled { sound_options(p, s, mut v) }
                 divider(p, mut v, "sd4")
                 toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
             }
@@ -201,10 +202,14 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.row("ab_trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 draw_wordmark(p, s, mut v, "ab_name", 25.0)
                 v.row("ab_ver_b", ui.Box { w: .Hug, h: .Hug, style: ver_pill }) { mut v =>
-                    v.text("ab_ver", "v1.0.0", mut_st)
+                    v.text("ab_ver", "v1.1.0", mut_st)
                 }
             }
             v.text("ab_desc", "语音输入、翻译与朗读", sec_st)
+            v.row("tutorials", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                ghost_btn(p, mut v, "quick", "快速上手", .Tutorial(.Open(.Quick)))
+                primary_btn(p, mut v, "library", "完整教程", .Tutorial(.Open(.Library)))
+            }
         }
 
         v.row("qr_row", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
@@ -235,13 +240,44 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 
         v.col("links_card", ui.Box { w: .Fill, gap: 10.0, style: card_st, align: .Center }) { mut v =>
             v.row("links_row", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                quiet_btn(p, mut v, "lnk_0", "qiaomu.ai", .OpenUrl(0))
-                quiet_btn(p, mut v, "lnk_1", "乔木博客", .OpenUrl(1))
-                quiet_btn(p, mut v, "lnk_2", "Next Token", .OpenUrl(2))
-                quiet_btn(p, mut v, "lnk_3", "X (@vista8)", .OpenUrl(3))
-                quiet_btn(p, mut v, "lnk_4", "源码与许可", .OpenUrl(4))
+                quiet_btn(p, mut v, "lnk_0", "qiaomu.ai", .OpenUrl("https://qiaomu.ai"))
+                quiet_btn(p, mut v, "lnk_1", "乔木博客", .OpenUrl("https://blog.qiaomu.ai"))
+                quiet_btn(p, mut v, "lnk_2", "Next Token", .OpenUrl("https://nexttoken.tv"))
+                quiet_btn(p, mut v, "lnk_3", "X (@vista8)", .OpenUrl("https://x.com/vista8"))
+                quiet_btn(p, mut v, "lnk_4", "源码与许可", .OpenUrl("https://github.com/joeseesun/voco"))
             }
             v.text("copyright", "© 2027 向阳乔木 · AGPL-3.0 · 不提供担保", mut_st)
+        }
+    }
+}
+
+fn sound_options(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let muted = st_muted(p, mut v)
+    let play = s.icons.play_ok.pick(s.cfg.theme == "dark")
+    let row = ui.Box { w: .Fill, gap: 6.0, align: .Center }
+    v.col("sounds", ui.Box { w: .Fill, gap: 9.0, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 11.0 } }) { mut v =>
+        v.row("style", row) { mut v =>
+            v.text("name", "音色", muted)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            let names = ["水泡", "木琴", "瓷铃", "轻弦", "经典"]
+            for i in 0..names.len() {
+                pill_btn(p, mut v, "style_${i}", names[i], s.cfg.sound_style == i, .SetSoundStyle(i))
+            }
+        }
+        v.row("level", row) { mut v =>
+            v.text("name", "音量", muted)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            let levels = ["轻柔", "适中", "清晰"]
+            for i in 0..levels.len() {
+                pill_btn(p, mut v, "level_${i}", levels[i], s.cfg.sound_level == i, .SetSoundLevel(i))
+            }
+        }
+        v.row("preview", row) { mut v =>
+            v.text("name", "试听", muted)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            icon_quiet_btn(p, mut v, "start", play, "开始", .PreviewSound(0))
+            icon_quiet_btn(p, mut v, "stop", play, "结束", .PreviewSound(1))
+            icon_quiet_btn(p, mut v, "cancel", play, "取消", .PreviewSound(2))
         }
     }
 }

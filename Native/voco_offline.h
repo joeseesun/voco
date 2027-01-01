@@ -1,4 +1,4 @@
-// [INPUT]: 读取签名包内运行库、固定摘要与本机权重。只读复用 Sip。
+// [INPUT]: 读取签名库与清单。复用本机缓存。NeuTTS 优先从 GitHub 下载。
 // [OUTPUT]: 合成 24 kHz WAV。串行队列独占模型，播放取消后丢弃迟到结果。
 // [POS]: 播放器按句调用。下载只请求模型文件，不携带朗读文本。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -24,6 +24,12 @@ static NSString *voco_voice_dir(BOOL pokka, BOOL sip) {
     NSString *base = sip ? [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/ai.qiaomu.sip/media-core"] : voco_support_dir();
     return [base stringByAppendingPathComponent:pokka ? @"tts-models/pokka" : @"neutts-mini-1-554a5b36"];
 }
+// ==== 离线升级包沿用内置资源。标准包使用经校验的模型目录 ====
+static NSString *voco_neu_resources(void) {
+    NSString *root = [voco_voice_resources() stringByAppendingPathComponent:@"neutts"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:@"neutts-data/zh_g2p.bin"]]) return root;
+    return voco_voice_dir(NO,NO);
+}
 static NSArray *voco_neu_files(void) {
     return @[
         @{@"path":@"neutts-backbone-q8_0.gguf", @"sha256":@"03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119"},
@@ -39,7 +45,6 @@ static BOOL voco_voice_valid(NSString *dir, NSArray *files) {
 
 typedef BOOL (^VocoVoiceProgress)(NSString *);
 static BOOL voco_voice_download(NSString *url, NSString *dest, VocoVoiceProgress progress) {
-    if (!progress(@"下载模型")) return NO;
     NSURLSessionConfiguration *cfg = voco_ephemeral_config(45);
     cfg.timeoutIntervalForResource = 900;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
@@ -60,12 +65,33 @@ static BOOL voco_voice_download(NSString *url, NSString *dest, VocoVoiceProgress
     return ok;
 }
 
-static BOOL voco_prepare_voice(BOOL pokka, VocoVoiceProgress progress) {
+// ==== 两个来源必须提供同一文件。取消时停止换源，校验失败先清理临时文件 ====
+static NSArray<NSString *> *voco_neu_urls(void) {
+    return @[
+        @"https://github.com/joeseesun/sip-models/releases/download/neutts-2.0.1/NeuTTS-Mini-1.sipvoice",
+        @"https://sip.qiaomu.ai/models/neutts/2.0.1/NeuTTS-Mini-1.sipvoice"
+    ];
+}
+
+typedef BOOL (*VocoVoiceFetch)(NSString *, NSString *, VocoVoiceProgress);
+static BOOL voco_voice_verified_download(NSArray<NSString *> *urls, NSString *dest, NSString *hash,
+                                         VocoVoiceProgress progress, VocoVoiceFetch fetch) {
+    for (NSString *url in urls) {
+        if (!progress(@"下载模型")) return NO;
+        if (fetch(url,dest,progress) && [voco_sha256_file_hex(dest) isEqual:hash]) return YES;
+        [NSFileManager.defaultManager removeItemAtPath:dest error:nil];
+    }
+    return NO;
+}
+
+static BOOL voco_prepare_voice_at(BOOL pokka, NSString *dir, NSString *source, VocoVoiceProgress progress) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = voco_voice_dir(pokka,NO), *source = voco_voice_dir(pokka,YES);
-    NSDictionary *manifest = pokka ? [NSJSONSerialization JSONObjectWithData:
-        [NSData dataWithContentsOfFile:[voco_voice_resources() stringByAppendingPathComponent:@"pokka.json"]] ?: NSData.data options:0 error:nil] : nil;
-    NSArray *files = pokka ? manifest[@"files"] : voco_neu_files();
+    NSString *name = pokka ? @"pokka.json" : @"neutts.json";
+    NSData *data = [NSData dataWithContentsOfFile:[voco_voice_resources() stringByAppendingPathComponent:name]];
+    NSDictionary *manifest = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSArray *files = manifest[@"files"];
+    if (!files) return NO;
+    if (!pokka) files = [voco_neu_files() arrayByAddingObjectsFromArray:files];
     if (!files.count || !progress(@"校验模型")) return NO;
     if (voco_voice_valid(dir,files)) return YES;
     if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
@@ -78,31 +104,31 @@ static BOOL voco_prepare_voice(BOOL pokka, VocoVoiceProgress progress) {
             if ([voco_sha256_file_hex(dest) isEqual:hash]) continue;
             if (!progress(@"准备模型")) return NO;
             NSString *cached = [source stringByAppendingPathComponent:path];
-            NSString *tmp = [stage stringByAppendingPathComponent:path.lastPathComponent];
-            if ([voco_sha256_file_hex(cached) isEqual:hash]) {
+            NSString *tmp = [stage stringByAppendingPathComponent:path];
+            if (![fm createDirectoryAtPath:tmp.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
+            // 整包已解压时直接校验，避免重复下载或覆盖同名词表。
+            BOOL staged = [fm fileExistsAtPath:tmp];
+            if (!staged && [voco_sha256_file_hex(cached) isEqual:hash]) {
                 if (![fm copyItemAtPath:cached toPath:tmp error:nil]) return NO;
-            } else if (pokka) {
-                BOOL got = NO;
-                for (NSString *host in @[@"huggingface.co",@"hf-mirror.com"]) {
-                    NSString *url = [NSString stringWithFormat:@"https://%@/%@/resolve/%@/%@",host,manifest[@"repo"],manifest[@"revision"],path];
-                    if (voco_voice_download(url,tmp,progress) && [voco_sha256_file_hex(tmp) isEqual:hash]) { got = YES; break; }
-                    [fm removeItemAtPath:tmp error:nil];
-                }
-                if (!got) return NO;
-            } else if (![fm fileExistsAtPath:tmp]) {
+            } else if (!staged && pokka) {
+                NSString *suffix = [NSString stringWithFormat:@"%@/resolve/%@/%@",manifest[@"repo"],manifest[@"revision"],path];
+                NSArray *urls = @[[@"https://huggingface.co/" stringByAppendingString:suffix],
+                                  [@"https://hf-mirror.com/" stringByAppendingString:suffix]];
+                if (!voco_voice_verified_download(urls,tmp,hash,progress,voco_voice_download)) return NO;
+            } else if (!staged) {
                 NSString *zip = [stage stringByAppendingPathComponent:@"model.zip"];
-                if (!voco_voice_download(@"https://sip.qiaomu.ai/models/neutts/2.0.1/NeuTTS-Mini-1.sipvoice",zip,progress) ||
-                    ![voco_sha256_file_hex(zip) isEqual:@"554a5b363beb5c7937691e5645939b93d84c1a37a0e50a91a8d0cbe3e8db802c"]) return NO;
+                NSString *digest = @"554a5b363beb5c7937691e5645939b93d84c1a37a0e50a91a8d0cbe3e8db802c";
+                if (!voco_voice_verified_download(voco_neu_urls(),zip,digest,progress,voco_voice_download)) return NO;
                 NSTask *task = [NSTask new];
                 task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/unzip"];
-                task.arguments = @[@"-oq",zip,@"*.gguf",@"model/*",@"-d",stage];
+                task.arguments = @[@"-oq",zip,@"*.gguf",@"model/*",@"neutts-data/*",@"voices/*",@"-d",stage];
                 if (![task launchAndReturnError:nil]) return NO;
                 [task waitUntilExit];
                 if (task.terminationStatus) return NO;
                 [fm moveItemAtPath:[stage stringByAppendingPathComponent:@"model"] toPath:[dir stringByAppendingPathComponent:@"model"] error:nil];
             }
             if (![voco_sha256_file_hex(tmp) isEqual:hash] || !progress(@"加载模型")) return NO;
-            [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+            if (![fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
             if (rename(tmp.fileSystemRepresentation,dest.fileSystemRepresentation)) return NO;
         }
         return YES;
@@ -137,7 +163,7 @@ static void voco_voice_unload(void) {
 static BOOL voco_voice_load(BOOL pokka, VocoVoiceProgress progress) {
     if (pokka ? pokkaReady : neuModel != NULL) return YES;
     voco_voice_unload();
-    if (!voco_prepare_voice(pokka,progress) || !progress(@"加载模型")) return NO;
+    if (!voco_prepare_voice_at(pokka,voco_voice_dir(pokka,NO),voco_voice_dir(pokka,YES),progress) || !progress(@"加载模型")) return NO;
     NSString *frameworks = [voco_voice_resources().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Frameworks"];
     static void *libs[2];
     NSString *path = [frameworks stringByAppendingPathComponent:pokka ? @"libvoco_pokka.dylib" : @"libneutts.dylib"];
@@ -157,7 +183,7 @@ static BOOL voco_voice_load(BOOL pokka, VocoVoiceProgress progress) {
 #undef VOCO_NEU
     if (strcmp(neu.version(),"2.0.1")) return NO;
     NSString *dir = voco_voice_dir(NO,NO);
-    NSString *data = [voco_voice_resources() stringByAppendingPathComponent:@"neutts/neutts-data"];
+    NSString *data = [voco_neu_resources() stringByAppendingPathComponent:@"neutts-data"];
     VocoNeuOptions opts = neu.options_default();
     opts.threads = 2; opts.neural = 2; opts.telemetry = 0;
     opts.data = data.fileSystemRepresentation;
@@ -178,7 +204,7 @@ static NSData *voco_local_audio(BOOL pokka, NSString *voice, NSString *text) {
         pcm.length = n*2;
     } else {
         NSString *name = en ? ([voice isEqual:@"mei"] ? @"amelia" : @"oscar") : voice;
-        NSString *dir = [voco_voice_resources() stringByAppendingPathComponent:@"neutts/voices"];
+        NSString *dir = [voco_neu_resources() stringByAppendingPathComponent:@"voices"];
         NSData *json = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"voices.json"]];
         NSDictionary *stock = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
         if (!stock[name]) return nil;

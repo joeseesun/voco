@@ -1,0 +1,58 @@
+// [INPUT]: 使用设置窗口、合成图标、FakeShell 和 Tape。
+// [OUTPUT]: 核对最小窗口侧栏、四行应用与八个外链。
+// [POS]: 截获点击消息，不调用默认浏览器。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn app_link_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
+    match move msg {
+        .SelectTab(tab) => s.tab = tab
+        .OpenUrl(url) => s.basic_status = move url
+        _ => ()
+    }
+    move cmds
+}
+
+test "更多应用在两平台最小窗口可进入，官网与源码一一对应" {
+    let sidebar = ui.key("root").child("sidebar")
+    let apps = ui.key("root").child("pane").child("更多应用").child("body_inner").child("apps")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let s = voco.AppState { platform, tab: .About }
+        let icon = ui.ImageId { raw: 1u32 }
+        s.imgs.capwise = icon
+        s.imgs.rockshot = icon
+        s.imgs.subcast = icon
+        s.imgs.sip = icon
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let .Some(about) = scene.rect_of(sidebar.child("tab_about")) else { assert(false); return }
+        let .Some(nav) = scene.rect_of(sidebar.child("tab_apps")) else { assert(false); return }
+        let .Some(toggle) = scene.rect_of(sidebar.child("enabled")) else { assert(false); return }
+        assert(about.y + about.h <= nav.y && nav.y + nav.h <= toggle.y && toggle.y + toggle.h <= 520.0)
+        let x = nav.x + nav.w * 0.5
+        let y = nav.y + nav.h * 0.5
+        let enter = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+        let _ = enter.run_with(mut scene, mut s, mut shell, text, draw, app_link_event)
+        assert(s.tab is .MoreApps && s.basic_status == "")
+        let bottom = 64.0
+        for slug in ["capwise", "rockshot", "subcast", "sip"] {
+            let row = apps.child(slug)
+            let .Some(logo) = scene.rect_of(row.child("logo")) else { assert(false); return }
+            let .Some(desc) = scene.rect_of(row.child("details").child("description")) else { assert(false); return }
+            assert(logo.y >= bottom && logo.x + logo.w <= desc.x)
+            bottom = logo.y + logo.h
+            for action in ["site", "source"] {
+                let .Some(r) = scene.rect_of(row.child("links").child(action)) else { assert(false); return }
+                assert(desc.x + desc.w <= r.x && r.x + r.w <= 680.0 && r.y + r.h <= 520.0)
+                let cx = r.x + r.w * 0.5
+                let cy = r.y + r.h * 0.5
+                let tap = ui.Tape { steps: [ui.Input.Move { x: cx, y: cy }, ui.Input.Down { x: cx, y: cy }, ui.Input.Up { x: cx, y: cy }] }
+                let _ = tap.run_with(mut scene, mut s, mut shell, text, draw, app_link_event)
+                let expected = if action == "site" { "https://${slug}.qiaomu.ai/" } else { "https://github.com/joeseesun/${slug}" }
+                assert(s.basic_status == expected)
+            }
+        }
+    }
+}

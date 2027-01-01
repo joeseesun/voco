@@ -1,0 +1,108 @@
+// [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
+// [OUTPUT]: 验证多平台选择、附件校验、缓存及撤包回退。
+// [POS]: 仅供 node --test 使用，不发布任何测试附件。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,readFileSync,readlinkSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+import {platform,listReleases,resolvePlatforms,verify} from './github.mjs'
+import {template} from './build.mjs'
+import {sync} from './sync.mjs'
+
+process.argv.push('--analytics-outage')
+const sha=createHash('sha256').update('abc').digest('hex')
+const arm='macos-arm64.dmg',intel='macos-x86_64.dmg',win='windows-x86_64.zip'
+let id=1
+function release(v,...suffixes) {
+  const tag_name='v'+v
+  return {tag_name,draft:false,prerelease:false,published_at:'2027-01-01T00:00:00Z',
+    assets:suffixes.map(s=>{
+      const name='Voco-'+v+'-'+s
+      return {name,id:id++,size:3,state:'uploaded',digest:'sha256:'+sha,
+        browser_download_url:'https://github.com/joeseesun/voco/releases/download/'+tag_name+'/'+name}
+    })}
+}
+function response(text='abc',status=200) {
+  const r=new Response(text,{status})
+  Object.defineProperty(r,'url',{value:'https://release-assets.githubusercontent.com/test'})
+  return r
+}
+const check=asset=>verify(asset,async()=>response())
+const versions=m=>m.platforms.map(p=>p.version)
+test('识别两种 Mac 安装包和 Windows 安装程序，排除补丁、混合架构及错版',()=>{
+  const cases={
+    'Voco-1.0.0-macos-arm64.dmg':'mac-arm64',
+    'Voco-1.0.0-macos-x86_64.dmg':'mac-x64',
+    'Voco_1.0.0_aarch64.dmg':'mac-arm64',
+    'Voco-Apple-Silicon.dmg':'mac-arm64',
+    'Voco-Intel.pkg':'mac-x64',
+    'Voco-Setup-1.0.0.exe':'windows',
+    'Voco-win-x64.msi':'windows',
+    'Voco-1.0.0-windows-x86_64.zip':'windows'
+  }
+  for (const [name,expected] of Object.entries(cases)) assert.equal(platform(name,'1.0.0'),expected,name)
+  for (const bad of ['Voco.dmg','Talpo-arm64.dmg','Voco-mac-x64.zip','Voco-arm64-x64.dmg',
+    'Voco-1.1.0-arm64.dmg','Voco-x64.dmg.sha256','Voco-1.0.0-macos-x64.delta',
+    'Voco-win-x64-patch.zip','Voco-setup-debug.exe','Voco-win-arm64.zip','Voco-Symbols.zip']) {
+    assert.equal(platform(bad,'1.0.0'),undefined,bad)
+  }
+})
+test('分页读取，接口异常或无效对象不会当作空列表',async()=>{
+  const mock=async url=>url.endsWith('=1')?Response.json([release('2.0.0',arm)],{headers:{Link:'<next>; rel="next"'}}):Response.json([release('1.0.0',intel)])
+  assert.equal((await listReleases(mock)).length,2)
+  await assert.rejects(listReleases(async()=>response('',403)),/403/)
+  await assert.rejects(listReleases(async()=>Response.json([{}])))
+})
+test('下载地址、大小、摘要和上传状态均参与判断',async()=>{
+  const r=release('1.0.0',arm,intel,win)
+  const asset={url:'https://github.com/',bytes:3,sha256:sha}
+  assert.equal(await check(asset),sha)
+  await assert.rejects(verify(asset,async()=>response('abd')))
+  await assert.rejects(verify(asset,async()=>response('a')))
+  await assert.rejects(verify(asset,async()=>response('abc',404)))
+  r.assets[0].browser_download_url='https://example.org/a'
+  r.assets[1].state='starter'
+  r.assets[2].size=0
+  assert.deepEqual(versions((await resolvePlatforms(template,[r],null,check)).manifest),[null,null,null])
+})
+test('单平台发版、同标签补包、跨版本保留、撤包、断网及部分失败',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'voco-sync-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const get=name=>readFileSync(join(dir,'current',name),'utf8')
+  const current=()=>readlinkSync(join(dir,'current'))
+  const first=release('1.0.0',arm)
+  const list=[first,{...release('3.0.0',win),draft:true},{...release('4.0.0',intel),prerelease:true},release('5.0.0-beta',win)]
+  let checks=0
+  const run=()=>sync(dir,{load:async()=>list,check:async a=>{checks++;return check(a)}})
+  assert.deepEqual(versions(await run()),['1.0.0',null,null])
+  const before=current()
+  await run()
+  assert.equal(checks,1)
+  assert.equal(current(),before)
+  first.assets.push(...release('1.0.0',intel).assets)
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0',null])
+  list.push(release('1.10.0',win),release('1.9.0',win))
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0'])
+  const next=release('1.11.0',arm,intel)
+  next.assets[0].digest='sha256:'+'0'.repeat(64)
+  list.push(next)
+  await assert.rejects(run(),/校验失败/)
+  assert.deepEqual(versions(JSON.parse(get('release.json'))),['1.0.0','1.11.0','1.10.0'])
+  for (const file of ['index.html','llms.txt','index.md','llms-full.txt']) {
+    assert.ok(get(file).includes(first.assets[0].browser_download_url))
+    assert.ok(get(file).includes(next.assets[1].browser_download_url))
+    assert.ok(!get(file).includes(next.assets[0].browser_download_url))
+  }
+  next.assets[0].digest='sha256:'+sha
+  assert.deepEqual(versions(await run()),['1.11.0','1.11.0','1.10.0'])
+  const last=current()
+  await assert.rejects(sync(dir,{load:async()=>{throw Error('GitHub Releases HTTP 404')}}))
+  assert.equal(current(),last)
+  list.pop()
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0'])
+  list.length=0
+  assert.deepEqual(versions(await run()),[null,null,null])
+})

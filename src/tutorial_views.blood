@@ -1,0 +1,134 @@
+// [INPUT]: 读取教程目录、播放状态与设置调色板。
+// [OUTPUT]: 绘制快速上手与完整教程。分组文字在整行点击区内垂直居中。
+// [POS]: 播放器替换设置表单。关闭后回到原页，恢复原来的设置导航。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn guide_font(mut v: ui.View<voco.Msg>, ink: ui.Color, size: f32, strong: bool) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, if strong { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }), color: .Some(ink) })
+}
+
+fn guide_index(p: Palette, g: voco.Guide, mut v: ui.View<voco.Msg>) {
+    let groups = guide_groups()
+    let rail = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.xy(12.0, 13.0) })
+    v.col("index", ui.Box { w: .Fixed(162.0), h: .Fill, gap: 3.0, style: rail }) { mut v =>
+        let heading = st_page_title(p, mut v)
+        v.row("header", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
+            v.text("heading","完整教程",heading)
+        }
+        for i in 0..groups.len() {
+            let current = g.group == i
+            let bg = v.style(ui.Style {
+                bg: .Some(if current { p.toolbar_active_bg } else { p.bg })
+                hover_bg: .Some(if current { p.toolbar_active_bg } else { p.surface_hover })
+                pressed_bg: .Some(p.surface_press)
+                radius: 7.0, pad: ui.Insets.xy(11.0, 0.0)
+            })
+            let label = guide_font(mut v,if current { p.text } else { p.secondary },13.5,current)
+            v.row("group_${i}",ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, style: bg }) { mut v =>
+                v.text("label",groups[i],label)
+            }
+            v.on_click(.Tutorial(.Play(i,0)))
+            v.describe_radio(current)
+        }
+    }
+}
+
+fn guide_picker(p: Palette, g: voco.Guide, lessons: Vec<Lesson>, mut v: ui.View<voco.Msg>) {
+    let cols = if lessons.len() == 6 { 3u64 } else if lessons.len() > 5 { 4u64 } else { lessons.len() }
+    let track = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 10.0, pad: ui.Insets.all(3.0) })
+    v.col("clips", ui.Box { gap: 2.0, style: track }) { mut v =>
+        for row in 0..((lessons.len()+cols-1)/cols) {
+            v.row("line_${row}", ui.Box { gap: 2.0, h: .Fixed(30.0), align: .Center }) { mut v =>
+                for col in 0..cols {
+                    let i = row*cols + col
+                    if i < lessons.len() {
+                        seg_btn(p, mut v, "clip_${i}", lessons[i].name, g.clip == i, .Tutorial(.Play(g.group,i)))
+                    } else { v.spacer("empty_${i}", .Fill, .Fixed(1.0)) }
+                }
+            }
+        }
+    }
+}
+
+fn player_controls(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, count: u64) {
+    let g = s.guide
+    let dark = s.cfg.theme == "dark"
+    let ended = g.frame == voco.GUIDE_END
+    let quick = g.mode is .Quick
+    let num = g.clip+1
+    let note = st_muted(p, mut v)
+    let play = if g.paused { s.icons.play_ok.pick(dark) } else { s.icons.pause.pick(dark) }
+    v.row("controls", ui.Box { h: .Fixed(40.0), gap: 6.0, align: .Center }) { mut v =>
+        if !ended {
+            icon_quiet_btn(p,mut v,"pause",play,if g.paused { "播放" } else { "暂停" },.Tutorial(.Toggle))
+        }
+        icon_quiet_btn(p,mut v,"replay",s.icons.rotate_ccw.pick(dark),"重播",.Tutorial(.Replay))
+        v.spacer("left",.Fill,.Fixed(1.0))
+        v.text("position","${num} / ${count}",note)
+        v.spacer("right",.Fill,.Fixed(1.0))
+        if quick {
+            quiet_btn(p,mut v,"all","完整教程",.Tutorial(.Open(.Library)))
+            primary_btn(p,mut v,"finish",if s.tab is .About { "完成" } else { "开始使用" },.Tutorial(.Close))
+        } else {
+            if g.clip > 0 { ghost_btn(p,mut v,"back","上一段",.Tutorial(.Play(g.group,g.clip-1))) }
+            if num < count { primary_btn(p,mut v,"next","下一段",.Tutorial(.Play(g.group,num))) }
+            else if g.group+1 < guide_groups().len() { primary_btn(p,mut v,"more","下一组",.Tutorial(.Play(g.group+1,0))) }
+            else { primary_btn(p,mut v,"done","完成",.Tutorial(.Close)) }
+        }
+    }
+}
+
+fn draw_tutorial(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let g = s.guide
+    let quick = g.mode is .Quick
+    let lessons = if quick { quick_lessons(s) } else { guide_lessons(s,g.group) }
+    let clip = lessons[g.clip]
+    let small = v.height() < 650.0
+    let gap = if small { 7.0 } else { 16.0 }
+    let paper = v.style(ui.Style { bg: .Some(p.toolbar_bg) })
+    let title = guide_font(mut v,p.text,if small { 21.0 } else { 25.0 },true)
+    let header = guide_font(mut v,p.secondary,14.0,true)
+    let bg = v.style(ui.Style { bg: .Some(p.surface), radius: 16.0, clip_children: true })
+    v.row("tutorial",ui.Box { h: .Fill, style: paper }) { mut v =>
+        v.key(.Escape,ui.Mods {},.Tutorial(.Close))
+        if g.clip > 0 { v.key(.Left,ui.Mods {},.Tutorial(.Play(g.group,g.clip-1))) }
+        if g.clip+1 < lessons.len() { v.key(.Right,ui.Mods {},.Tutorial(.Play(g.group,g.clip+1))) }
+        if !quick { guide_index(p,g,mut v) }
+        v.col("main",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(if quick { 42.0 } else { 22.0 },gap) }) { mut v =>
+            v.col("player",ui.Box { max_w: 660.0, h: .Fill, gap, align: .Center }) { mut v =>
+                v.row("head",ui.Box { h: .Fixed(40.0), gap: 12.0, align: .Center }) { mut v =>
+                    if quick {
+                        draw_wordmark(p,s,mut v,"logo",23.0)
+                        v.text("mode","快速上手  ·  动画演示",header)
+                    } else {
+                        let groups = guide_groups()
+                        v.text("mode",groups[g.group],header)
+                    }
+                    v.spacer("space",.Fill,.Fixed(1.0))
+                    if !quick || g.frame < voco.GUIDE_END {
+                        quiet_btn(p,mut v,"close",if quick { "跳过" } else if s.tab is .About { "返回关于" } else { "返回设置" },.Tutorial(.Close))
+                    }
+                }
+                guide_picker(p,g,lessons,mut v)
+                v.spacer("above",.Fixed(1.0),.Fill)
+                v.text("title",clip.title,title)
+                v.describe_heading()
+                v.col("stage",ui.Box { h: .Fixed(if small { 240.0 } else { 285.0 }), style: bg, align: .Center, justify: .Center }) { mut v =>
+                    guide_scene(p,s,clip,mut v)
+                }
+                let hint = guide_font(mut v,p.text,16.0,true)
+                v.text("cue",guide_cue(s,clip,g.frame),hint)
+                v.spacer("below",.Fixed(1.0),.Fill)
+                let fill = v.style(ui.Style { bg: .Some(p.primary_bg), radius: 2.0 })
+                let bar = v.style(ui.Style { bg: .Some(p.border), radius: 2.0 })
+                let width = v.width() - (if quick { 84.0 } else { 206.0 })
+                let length = if width < 660.0 { width } else { 660.0 }
+                v.row("progress",ui.Box { h: .Fixed(3.0), style: bar }) { mut v =>
+                    v.rect("elapsed",ui.Box { w: .Fixed(length*g.frame.to_f32()/voco.GUIDE_END.to_f32()), h: .Fill, style: fill })
+                }
+                player_controls(p,s,mut v,lessons.len())
+            }
+        }
+    }
+}

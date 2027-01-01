@@ -1,6 +1,6 @@
-// [INPUT]: 读取 16 kHz PCM、模型和语言，调用 SherpaONNX 与 TinyASR。
-// [OUTPUT]: 返回转写字节数和 UTF-8 文本。失败时返回错误码。
-// [POS]: 隔离识别引擎。录音和输入框操作留在原生窗口层。
+// [INPUT]: 读取模型文件、PCM16 音频和语言。依赖 SherpaONNX、TinyASR 和 Cohere 运行库。
+// [OUTPUT]: 校验模型文件，提供三种引擎的转写与释放接口。
+// [POS]: 供原生听写与 Blood 模型扫描共用。外部识别器由 Blood 启动。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "voco_bridge.h"
 #include "c-api.h"
@@ -170,7 +170,7 @@ int32_t voco_file_magic_ok(const char *path, const char *engine) {
     if (strcmp(engine, "qwen3") == 0) {
         return (sz >= 300ULL * 1048576ULL && memcmp(magic, "GGUF", 4) == 0) ? 1 : 0;
     }
-    if (strcmp(engine, "paraformer") == 0 || strcmp(engine, "sensevoice-gguf") == 0) {
+    if (strcmp(engine, "sensevoice-gguf") == 0) {
         return (sz >= 60ULL * 1048576ULL && memcmp(magic, "GGUF", 4) == 0) ? 1 : 0;
     }
     if (strcmp(engine, "whisper") == 0) {

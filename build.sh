@@ -1,7 +1,7 @@
 #!/bin/bash
-# [INPUT]: 使用 Blood、Xcode、Cargo 和 VOCO_ARCH 指定的 Mac 架构。
-# [OUTPUT]: 生成签名后的 Voco.app，内含源码地址和许可。
-# [POS]: 组装应用。编译灰阶图标供窗口和 Finder 共用。
+# [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
+# [OUTPUT]: 按架构打包 Pokka、听写提示音和许可。生成签名后的 Voco.app。
+# [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -19,7 +19,7 @@ mkdir -p "$dest"
 stage="$(mktemp -d "$dest/.voco.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Voco.app"
-mkdir -p "$app/Contents/"{MacOS,Resources,Resources/assets,Resources/assets/icons,Resources/SenseVoice,Resources/TinyASR}
+mkdir -p "$app/Contents/"{MacOS,Resources,Resources/assets,Resources/assets/icons,Resources/TinyASR}
 
 cp Info.plist "$app/Contents/"
 
@@ -53,17 +53,19 @@ else
   iconutil --convert icns "$stage/Voco.iconset" --output "$app/Contents/Resources/Voco.icns"
 fi
 
-# Prepare SherpaONNX SDK + verify SenseVoice assets
+# ==== 识别运行库与语音检测。首次启动另取 SenseVoice ====
 bash Native/prepare.sh
-assets="$PWD/../voco-assets"
-cp "$assets/model.int8.onnx" "$assets/tokens.txt" "$app/Contents/Resources/SenseVoice/"
-cp "$PWD/.voco-sdk/silero_vad.onnx" "$app/Contents/Resources/TinyASR/silero_vad.onnx"
+uv run --python 3.12 --script packaging/vad.py "$PWD/.voco-sdk/silero_vad.onnx" "$app/Contents/Resources/TinyASR/silero_vad.onnx"
 cp assets/icons/*.png "$app/Contents/Resources/assets/icons/"
+mkdir -p "$app/Contents/Resources/assets/sounds"
+for style in bubble wood bell pluck; do
+  cp assets/sounds/"$style"-{start,stop,cancel}.wav "$app/Contents/Resources/assets/sounds/"
+done
 notices="$app/Contents/Resources/Notices"
 mkdir -p "$notices"
 cp Native/Notices/*.txt Native/Notices/Blood-Third-Party.md LICENSE "$notices/"
 
-# ==== 两个推理库单独签名。权重由首次朗读按需准备 ====
+# ==== 推理库单独签名。权重由首次朗读按需准备 ====
 cargo build --target "$triple" --release --locked --manifest-path Native/reader/Cargo.toml
 python3 Native/reader/prepare.py "$app" "$triple"
 

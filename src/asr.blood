@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务预设、识别草稿、配置与凭据库。
-// [OUTPUT]: 切换识别服务。向原生层提交带会话编号的请求。
+// [OUTPUT]: 同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
 // [POS]: 浏览和编辑只改变草稿。保存后才切换听写引擎。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -221,4 +221,54 @@ test "掩码输入框在原始密钥上连续编辑" {
     })
     assert(s.asr_key_input.value == "demo-xz")
     assert(masked_asr_key(s.asr_key_input).value == "*******")
+}
+
+fn start_model_download(mut s: AppState, id: str) needs { voco.bridge.VocoMac } {
+    if !s.downloading_asr_id.is_empty() {
+        s.local_asr_status = "请等当前模型下载完成，或先取消下载"
+    } else if voco.bridge.asr_download_start(id) {
+        if id == "sensevoice-builtin" { s.sv_error = "" }
+        s.downloading_asr_id = id.clone()
+        s.downloading_asr_pct = -1
+        s.downloading_asr_msg = "准备下载…"
+        s.local_asr_status = ""
+    } else {
+        s.local_asr_status = "无法启动下载"
+    }
+}
+
+// ==== 原生层按就绪状态切换精校。后台完成不能改写用户选择 ====
+fn finish_sensevoice(mut s: AppState, result: i32, detail: str) {
+    s.sv_ready = result == 1
+    s.sv_error = if s.sv_ready { "" } else if result == 2 { "已取消下载" }
+        else if detail.is_empty() { "下载失败，请重试" } else { detail.clone() }
+    for i in 0..s.local_asr_models.len() {
+        if s.local_asr_models[i].id == "sensevoice-builtin" {
+            s.local_asr_models[i].ready = s.sv_ready
+            s.local_asr_models[i].installed = s.sv_ready
+            s.local_asr_models[i].downloadable = !s.sv_ready
+        }
+    }
+}
+
+test "SenseVoice 失败可重试，下载完成不改写用户选择" {
+    let s = AppState {}
+    s.local_asr_models = [voco.local_asr.LocalAsrModel {
+        id: "sensevoice-builtin", name: "SenseVoice Small", engine: "sensevoice-onnx",
+        path: "", runner_path: "builtin", size_mb: 240, source: "Voco", note: "",
+        installed: false, downloadable: true, ready: false
+    }]
+    finish_sensevoice(mut s, 0, "校验失败")
+    assert(!s.sv_ready && s.sv_error == "校验失败" && s.local_asr_models[0].downloadable)
+    assert(s.cfg.local_asr_id == "sensevoice-builtin")
+    finish_sensevoice(mut s, 2, "")
+    assert(!s.sv_ready && s.sv_error == "已取消下载")
+    s.cfg.local_asr_id = "apple"
+    finish_sensevoice(mut s, 1, "")
+    assert(s.cfg.local_asr_id == "apple" && s.sv_ready && s.sv_error.is_empty())
+    assert(s.local_asr_models[0].ready && s.local_asr_models[0].installed && !s.local_asr_models[0].downloadable)
+    s.cfg.asr_mode = "cloud"
+    s.browsing_cloud = true
+    finish_sensevoice(mut s, 1, "")
+    assert(s.cfg.asr_mode == "cloud" && s.browsing_cloud)
 }

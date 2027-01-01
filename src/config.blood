@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -28,8 +28,8 @@ pub struct AppConfig {
     pub hotkey_lock_mode: str = "single"
     pub collect_to_shelf: bool = false
     pub shelf_auto_hide: bool = false
-    pub hold_preset_ms: u64 = 350
-    pub quick_button: str = "side"
+    pub hold_preset_ms: u64 = 0
+    pub quick_button: str = "off"
     pub auto_learn: bool = true
     pub keep_recent: bool = false
     pub filler_scrub: bool = true
@@ -37,6 +37,8 @@ pub struct AppConfig {
     pub launch_at_login: bool = false
     pub haptics_enabled: bool = true
     pub sound_enabled: bool = true
+    pub sound_style: u64 = 0
+    pub sound_level: u64 = 1
     pub mute_during_record: bool = false
     pub proxy: str = ""
 
@@ -68,7 +70,7 @@ pub struct AppConfig {
     pub tts_confirmed: bool = false
     pub tts_engine: str = "neutts"
     pub tts_voice: str = "mei"
-    pub tts_model: str = ""
+    pub tts_model: str = "mini-1"
     pub tts_base_url: str = ""
     pub tts_rate: f64 = 1.0
 }
@@ -95,7 +97,9 @@ pub fn encode_json(cfg: AppConfig) -> str {
 }
 
 pub fn decode_json(text: str) -> AppConfig {
-    let cfg = std.json.decode<AppConfig>(text) catch { _ => default_config() }
+    let cfg = std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => default_config() }
+    if cfg.sound_style > 4 { cfg.sound_style = 0 }
+    if cfg.sound_level > 2 { cfg.sound_level = 1 }
     // 旧配置停用已移除的工具。由用户重新选择服务，避免自动转发文字。
     if cfg.default_provider == "cli-gemini" {
         cfg.default_provider = ""
@@ -127,13 +131,23 @@ pub fn decode_json(text: str) -> AppConfig {
 
 pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
     let path = config_path()
-    let raw = std.sys.Fs.read_text(path) catch { _ => return default_config() }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return default_config()
+        std.Malformed { .. } => return default_config()
+    }
     decode_json(raw)
 }
 
 pub fn save(cfg: AppConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = config_dir()
-    std.sys.Fs.create_dir(dir) catch { _ => () }
+    let ready = try {
+        std.sys.Fs.create_dir(dir)?
+        true
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => true
+        std.sys.IoError { .. } => false
+    }
+    if !ready { return false }
     let json = encode_json(cfg)
     let raw = std.bytes.of_str(json)
     try {
@@ -327,4 +341,43 @@ test "移除旧工具配置时不切换到其他服务，不影响已选的可�
     cfg.default_provider = "cli-gemini"
     let retired = decode_json(encode_json(cfg))
     assert(retired.default_provider.is_empty() && retired.default_model.is_empty())
+}
+
+test "新用户无需密钥即可选择本机听写和朗读，默认不占用鼠标" {
+    let cfg = default_config()
+    assert(cfg.enabled && cfg.asr_mode == "local" && cfg.local_asr_id == "sensevoice-builtin")
+    assert(cfg.hotkey_trigger == "right_option" && cfg.hotkey_lock_mode == "single")
+    assert(cfg.hold_preset_ms == 0 && cfg.quick_button == "off")
+    assert(cfg.paste_mode == "auto" && !cfg.collect_to_shelf && !cfg.mute_during_record)
+    assert(cfg.filler_scrub && cfg.auto_learn && !cfg.asr_proofread && !cfg.keep_recent)
+    assert(cfg.tts_engine == "neutts" && cfg.tts_voice == "mei" && cfg.tts_model == "mini-1")
+    assert(!cfg.tts_confirmed && cfg.tts_rate == 1.0 && cfg.read_hotkey == "⌥ R")
+    assert(cfg.sound_enabled && cfg.sound_style == 0 && cfg.sound_level == 1)
+}
+
+test "旧配置保留静音与鼠标选择，音色和音量可独立往返" {
+    let cfg = decode_json("{\"sound_enabled\":false,\"quick_button\":\"side\",\"hold_preset_ms\":350}")
+    assert(!cfg.sound_enabled && cfg.sound_style == 0 && cfg.sound_level == 1)
+    assert(cfg.quick_button == "side" && cfg.hold_preset_ms == 350)
+    for style in 0..5 {
+        cfg.sound_style = style
+        cfg.sound_level = style % 3
+        let saved = decode_json(encode_json(cfg))
+        assert(!saved.sound_enabled && saved.sound_style == style && saved.sound_level == cfg.sound_level)
+    }
+    let safe = decode_json("{\"sound_level\":9,\"sound_style\":8,\"sound_enabled\":false}")
+    assert(!safe.sound_enabled && safe.sound_level == 1 && safe.sound_style == 0)
+}
+
+test "配置首次保存和覆盖写入，损坏后使用默认值" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let cfg = default_config()
+        assert(save(cfg))
+        cfg.sound_enabled = false
+        assert(save(cfg))
+        assert(!load().sound_enabled)
+        let bad = std.bytes.of_str("{")
+        std.sys.Fs.write_atomic(config_path(), bad.view_of())?
+        assert(load().sound_enabled)
+    }
 }

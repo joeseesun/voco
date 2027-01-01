@@ -1,8 +1,12 @@
 // [INPUT]: 读取工具路径、保存的模型、原生进程回执。
-// [OUTPUT]: 请求模型列表和连接测试。按编号回填对应工具。
+// [OUTPUT]: 为测试和听写读取同一份工具配置。请求模型列表和连接测试。按编号回填对应工具。
 // [POS]: 设置页的异步请求独立于听写。切换模型后丢弃旧测试。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
+
+fn agent_options(cfg: voco.config.AppConfig, id: str) -> voco.config.SavedProvider {
+    voco.config.get_saved_provider(cfg, id) ?? voco.config.SavedProvider { id: id.clone() }
+}
 
 fn probe_agent(mut s: AppState, i: u64, list: bool) needs { voco.bridge.VocoMac } {
     if i >= s.agents.len() { return }
@@ -29,9 +33,7 @@ fn probe_agent(mut s: AppState, i: u64, list: bool) needs { voco.bridge.VocoMac 
         s.agents[i].test_ticket = ticket
         s.agents[i].started_ns = std.perf.now_ns()
         s.agents[i].status = ""
-        let model = voco.config.effective_agent_model(s.cfg, id)
-        let effort = voco.config.effective_agent_effort(s.cfg, id)
-        voco.services.encode_json_str_array(voco.agents.build_prompt_args(id, model, effort, "Reply OK only."))
+        voco.services.encode_json_str_array(voco.agents.build_prompt_args(agent_options(s.cfg, id), "Reply OK only."))
     }
     voco.bridge.ai_cli_async(ticket, s.agents[i].path, args, "", if list { 15 } else { 25 }, true)
 }
@@ -101,4 +103,14 @@ test "两个工具交错返回时保留各自的状态，旧回执不能覆盖�
     assert(s.agents[0].test_ticket == 4 && s.agents[0].status.contains("连接正常"))
     finish_agent_probe(mut s, 4, "⚠ Individual quota reached.", "")
     assert(s.agents[0].status.contains("额度"))
+}
+
+test "工具测试和听写共用已保存的模型与深度，未配置时保留工具 ID" {
+    let cfg = voco.config.default_config()
+    let id = "cli-claude"
+    let initial = agent_options(cfg, id)
+    assert(initial.id == id && initial.model.is_empty() && initial.effort.is_empty())
+    cfg.providers = [voco.config.SavedProvider { id: id.clone(), model: " alpha ", effort: " high " }]
+    let args = voco.agents.build_prompt_args(agent_options(cfg, id), "OK")
+    assert(args.len() == 6 && args[1] == "OK" && args[3] == "alpha" && args[5] == "high")
 }

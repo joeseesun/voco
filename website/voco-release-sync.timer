@@ -1,0 +1,14 @@
+# [INPUT]: 使用服务器日历时钟。
+# [OUTPUT]: 每五分钟拉取一次公开发布信息。
+# [POS]: 只触发同名服务，不监听网络端口。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+[Unit]
+Description=Check Voco releases every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,52 @@
+// [INPUT]: 使用最小设置窗口、FakeShell 和合成输入。
+// [OUTPUT]: 检查两平台的工具栏、搜索结果、勾选和导出格式。
+// [POS]: 分发实际选择消息。截获导出消息，不打开系统面板。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn history_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
+    match move msg {
+        .History(action) => voco.history_action(mut s, action)
+        .ExportHistory(format) => s.dictate_status = if format is .Pdf { "pdf" } else { "md" }
+        _ => ()
+    }
+    move cmds
+}
+
+test "最窄窗口勾选搜索结果后两种导出均可点击，Esc 退出多选" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let s = voco.AppState { platform, tab: .History, edit_history_search: "周" }
+        for i in 0..32u64 { s.history.save("本周计划 ${i}") }
+        s.history.save("隐藏")
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let pane = ui.key("root").child("pane")
+        let tools = pane.child("history_tools")
+        let search = tools.child("search")
+        let batch = tools.child("batch")
+        let list = pane.child(tab_name(.History)).child("body_inner").child("records")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let .Some(field) = scene.rect_of(search.child("hist_search")) else { assert(false); return }
+        assert(field.y >= 64.0 && field.w > 250.0 && field.h >= 30.0)
+        for key in [search.child("select"), list.child("pick_1"), batch.child("md"), batch.child("pdf"), batch.child("all")] {
+            let .Some(r) = scene.rect_of(key) else { assert(false); return }
+            assert(r.x >= 172.0 && r.x + r.w <= 680.0 && r.y + r.h <= 520.0)
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+            assert(s.selection.active)
+            if key == search.child("select") {
+                assert(scene.rect_of(batch.child("md")) is .None && scene.rect_of(list.child("pick_0")) is .None)
+            }
+            if key == list.child("pick_1") { assert(s.selection.has(1)) }
+            if key == batch.child("md") { assert(s.dictate_status == "md") }
+            if key == batch.child("pdf") { assert(s.dictate_status == "pdf") }
+        }
+        assert(s.selection.rows.len() == 32 && !s.selection.has(0))
+        let cancel = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+        let _ = cancel.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+        assert(!s.selection.active && s.selection.rows.is_empty())
+    }
+}

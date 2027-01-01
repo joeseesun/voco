@@ -1,0 +1,140 @@
+// [INPUT]: 读取配对历史、当前搜索词和临时勾选。
+// [OUTPUT]: 按显示顺序提取完整终稿。向本机保存面板提交快照。
+// [POS]: 选择只驻留内存。新增听写时按原文和终稿保留勾选。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(Copy)
+pub enum HistoryAction {
+    Start
+    Cancel
+    Toggle(u64)
+    ToggleAll
+}
+
+@derive(Copy)
+pub enum HistoryFormat { Markdown, Pdf }
+
+pub struct HistorySelection {
+    pub active: bool = false
+    pub rows: Vec<u64> = []
+}
+
+pub fn HistorySelection.has(sel: HistorySelection, index: u64) -> bool {
+    for row in sel.rows { if row == index { return true } }
+    false
+}
+
+fn record_history(mut s: AppState, text: str, raw: str) {
+    let selected = voco.core.TranscriptHistory {}
+    for i in s.selection.rows {
+        selected.entries.push(s.history.entries[i].clone())
+        selected.originals.push(s.history.originals[i].clone())
+    }
+    if raw == text { s.history.save(text) } else { s.history.save_pair(text, raw) }
+    if selected.entries.is_empty() { return }
+    s.selection.rows.clear()
+    for i in 0..s.history.entries.len() {
+        for j in 0..selected.entries.len() {
+            if s.history.entries[i] == selected.entries[j] && s.history.originals[i] == selected.originals[j] {
+                s.selection.rows.push(i)
+                break
+            }
+        }
+    }
+}
+
+fn selected_finals(s: AppState) -> Vec<str> {
+    let rows: Vec<str> = []
+    for i in voco.core.filter_history(s.history.entries, s.edit_history_search) {
+        if s.selection.has(i) { rows.push(s.history.entries[i].clone()) }
+    }
+    move rows
+}
+
+fn search_history(mut s: AppState, move query: str) {
+    if query != s.edit_history_search {
+        s.selection.rows.clear()
+        s.confirming_clear = false
+        s.edit_history_search = move query
+    }
+}
+
+pub fn history_action(mut s: AppState, action: HistoryAction) {
+    if !s.selection.active && !(action is .Start) { return }
+    match action {
+        .Start => {
+            s.confirming_clear = false
+            s.selection = HistorySelection { active: true }
+        }
+        .Cancel => s.selection = HistorySelection {}
+        .Toggle(i) => {
+            if i >= s.history.entries.len() { return }
+            for j in 0..s.selection.rows.len() {
+                if s.selection.rows[j] == i {
+                    let _ = s.selection.rows.remove(j) catch { std.NotFound {} => return }
+                    return
+                }
+            }
+            s.selection.rows.push(i)
+        }
+        .ToggleAll => {
+            let hits = voco.core.filter_history(s.history.entries, s.edit_history_search)
+            if s.selection.rows.len() == hits.len() { s.selection.rows.clear() }
+            else { s.selection.rows = move hits }
+        }
+    }
+}
+
+fn export_history(s: AppState, format: HistoryFormat) needs { voco.bridge.VocoMac } {
+    if !s.selection.active { return }
+    let rows = selected_finals(s)
+    if rows.is_empty() { return }
+    let payload = std.json.encode(rows)
+    let pdf = if format is .Pdf { 1i32 } else { 0i32 }
+    voco.bridge.with_cstr(payload) { cs => voco.bridge.VocoMac.export_history(cs, pdf) }
+}
+
+test "多选按原列表顺序导出完整终稿，搜索全选不含隐藏项" {
+    let s = AppState {}
+    let long = "项目交付前需要检查设计、配置、测试和文档，并在最后一步确认交付内容。\n保留换行。"
+    s.history.save_pair(long, "导出时不应看到这句原文")
+    s.history.save("无关")
+    s.history.save("项目安排")
+    history_action(mut s, .Start)
+    history_action(mut s, .Toggle(2))
+    history_action(mut s, .Toggle(0))
+    let rows = selected_finals(s)
+    assert(rows.len() == 2 && rows[0] == "项目安排" && rows[1] == long)
+    history_action(mut s, .Toggle(2))
+    assert(s.selection.rows.len() == 1)
+    search_history(mut s, "项目")
+    assert(selected_finals(s).is_empty())
+    history_action(mut s, .ToggleAll)
+    assert(selected_finals(s).len() == 2 && !s.selection.has(1))
+    history_action(mut s, .ToggleAll)
+    assert(s.selection.rows.is_empty())
+    search_history(mut s, "未匹配")
+    history_action(mut s, .ToggleAll)
+    assert(selected_finals(s).is_empty())
+    history_action(mut s, .Cancel)
+    assert(!s.selection.active)
+}
+
+test "插入、置顶去重、相同终稿和超出五十条时维持勾选身份" {
+    let s = AppState {}
+    for i in 0..48u64 { s.history.save("听写 ${i}") }
+    s.history.save_pair("同一终稿", "原文一")
+    s.history.save_pair("同一终稿", "原文二")
+    history_action(mut s, .Start)
+    history_action(mut s, .ToggleAll)
+    assert(selected_finals(s).len() == 50)
+    history_action(mut s, .ToggleAll)
+    history_action(mut s, .Toggle(1))
+    history_action(mut s, .Toggle(49))
+    record_history(mut s, "同一终稿", "原文一")
+    assert(s.selection.has(0) && !s.selection.has(1) && s.selection.has(49))
+    record_history(mut s, "新增", "新增")
+    assert(s.selection.rows.len() == 1 && s.selection.has(1))
+    assert(selected_finals(s)[0] == "同一终稿")
+}

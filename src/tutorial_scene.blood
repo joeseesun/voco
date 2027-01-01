@@ -1,0 +1,474 @@
+// [INPUT]: 读取分镜文案、当前帧和调色板。
+// [OUTPUT]: 绘制听写、选中改写、海报标注、收纳篮点击、移位、唤出与设置分镜。
+// [POS]: Blood 复用原生界面样式。演示层没有点击回调或系统调用。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn guide_cue(s: voco.AppState, l: Lesson, f: u64) -> str {
+    match l.demo {
+        .Hold | .Tap => if f < 53 { l.b.clone() } else if f < 73 { if l.demo is .Tap { "再按一次，结束听写" } else { "松开，结束听写" } } else { l.c.clone() }
+        .Mouse => if f < 25 { l.b.clone() } else if f < 47 { "在其他应用的空白处按住左键说话" } else if f < 66 { "松开左键，文字跟着鼠标走" } else { l.c.clone() }
+        .Mark => if f < 33 { l.b.clone() } else if f < 56 { "把鼠标指向「19:30」" } else { l.c.clone() }
+        .Rewrite => rewrite_cue(s,l,f)
+        .Save => if f < 32 { l.b.clone() } else if f < 68 { "按一下 Tab，收进篮子" } else { l.c.clone() }
+        .Switch | .Choices | .Pair | .Edge | .Playback | .Menu => if f < 63 { l.b.clone() } else { l.c.clone() }
+        .Speak => if f < 34 { l.b.clone() } else if f < 75 { "开始朗读" } else { l.c.clone() }
+        .Clear => if f >= 70 { l.c.clone() } else { l.b.clone() }
+        .Change => if l.a.contains("已关闭") || l.a.contains("已占用") { "到「输入方式」开启或更换快捷键" }
+            else if l.a == "暂不支持" { "当前平台暂不支持此快捷键" }
+            else if l.name == "修改上一句" { "说「改成四点」" }
+            else if l.name == "选中翻译" { "可朗读、复制或替换" }
+            else if l.name == "翻译输入" { "示例目标语言为英语" }
+            else if l.name == "自动学词" { "下次听写自动替换" }
+            else { l.a.clone() }
+        _ => if f < 34 { l.a.clone() } else if f < 72 { l.b.clone() } else { l.c.clone() }
+    }
+}
+
+// ==== 所有坐标相对 456 × 232 的示例舞台 ====
+fn at(x: f32, y: f32) -> ui.Box {
+    ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }
+}
+
+fn glide(frame: u64, start: u64, end: u64) -> f32 {
+    if frame <= start { return 0.0 }
+    if frame >= end { return 1.0 }
+    let t = (frame-start).to_f32() / (end-start).to_f32()
+    t*t*(3.0-2.0*t)
+}
+
+fn block(p: Palette, mut v: ui.View<voco.Msg>, id: str, x: f32, y: f32, w: f32, h: f32, text: str, strong: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if strong { p.primary_bg } else { p.card }), radius: 10.0
+        border: .Some(if strong { p.primary_bg } else { p.border }), border_w: 1.0
+        shadow_blur: 9.0, shadow_dy: 3.0, shadow_alpha: 0.07
+    })
+    let label = guide_font(mut v, if strong { p.primary_fg } else { p.text }, 14.0, true)
+    v.row(id,at(x,y)) { mut v =>
+        v.row("box",ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: st }) { mut v =>
+            if !text.is_empty() { v.text("text",text,label) }
+        }
+    }
+}
+
+fn note_at(mut v: ui.View<voco.Msg>, id: str, x: f32, y: f32, ink: ui.Color, size: f32, text: str) {
+    let st = guide_font(mut v,ink,size,true)
+    v.row(id,at(x,y)) { mut v => v.text("label",text,st) }
+}
+
+fn pointer(mut v: ui.View<voco.Msg>, x: f32, y: f32, pressed: bool) {
+    v.canvas("pointer",ui.Size { w: 456.0, h: 232.0 }) { mut c, _ =>
+        let white = ui.Color.from_rgb(0xffffffu32,1.0)
+        let black = ui.Color.from_rgb(0x191919u32,1.0)
+        let ink = ui.Color.from_rgb(0x476cf4u32,0.7)
+        let tip = ui.canvas.Pt { x,y }
+        if pressed { c.arc(tip,13.0,0.0,6.283,ui.canvas.StrokeStyle { ink, width: 2.5 }) }
+        let points = [tip,ui.canvas.Pt { x: x+18.0,y: y+13.5 },ui.canvas.Pt { x: x+9.0,y: y+14.5 },ui.canvas.Pt { x: x+3.5,y: y+22.0 }]
+        for i in 0..4u64 { c.line(points[i],points[(i+1)%4],ui.canvas.StrokeStyle { ink: white, width: 3.5 }) }
+        c.line(points[2],ui.canvas.Pt { x: x+13.5,y: y+23.0 },ui.canvas.StrokeStyle { ink: white, width: 7.0 })
+        c.tri(tip,points[1],points[2],black,black,black,0u32)
+        c.tri(tip,points[2],points[3],black,black,black,0u32)
+        c.line(points[2],ui.canvas.Pt { x: x+13.5,y: y+23.0 },ui.canvas.StrokeStyle { ink: black, width: 4.0 })
+    }
+}
+
+fn voice_bubble(p: Palette, mut v: ui.View<voco.Msg>, x: f32, y: f32, f: u64, text: str) {
+    let st = v.style(ui.Style { bg: .Some(p.card), radius: 13.0, border: .Some(p.border), border_w: 1.0,
+        shadow_blur: 12.0, shadow_alpha: 0.10, shadow_dy: 4.0, pad: ui.Insets.xy(15.0,0.0) })
+    let label = guide_font(mut v,p.text,14.0,true)
+    let wave = v.style(ui.Style { bg: .Some(p.text), radius: 1.5 })
+    v.row("voice",at(x,y)) { mut v =>
+        v.row("hud",ui.Box { w: .Hug, h: .Fixed(42.0), gap: 10.0, style: st, align: .Center }) { mut v =>
+            v.row("wave",ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                for i in 0..7u64 {
+                    let h = 5.0 + ((f/2 + i*3)%7).to_f32()*2.5
+                    v.rect("w_${i}",ui.Box { w: .Fixed(2.5), h: .Fixed(h), style: wave })
+                }
+            }
+            v.text("said",text,label)
+        }
+    }
+}
+
+fn keycap(p: Palette, mut v: ui.View<voco.Msg>, text: str, down: bool) {
+    let face = v.style(ui.Style {
+        bg: .Some(if down { p.primary_bg } else { p.card }), radius: 9.0,
+        border_w: 1.0, border: .Some(if down { p.primary_bg } else { p.border_hover }),
+        pad: ui.Insets.xy(23.0,0.0), shadow_dy: if down { 1.0 } else { 3.0 }, shadow_blur: 1.0, shadow_alpha: 0.20
+    })
+    let ink = guide_font(mut v,if down { p.primary_fg } else { p.text },17.0,true)
+    v.row("key",ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: if down { 182.0 } else { 179.0 }, bottom: 0.0 } }) { mut v =>
+        v.row("cap",ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, style: face }) { mut v =>
+            v.text("key",text,ink)
+        }
+    }
+}
+
+// ==== 录音状态、输入位置、标注落点 ====
+fn message_box(p: Palette, mut v: ui.View<voco.Msg>, text: str, focused: bool) {
+    let st = v.style(ui.Style { bg: .Some(p.card), radius: 13.0,
+        border: .Some(if focused { p.border_hi } else { p.border }), border_w: 1.2,
+        pad: ui.Insets.xy(18.0,0.0), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.065 })
+    let ink = guide_font(mut v,if text.is_empty() { p.muted } else { p.text },17.0,false)
+    let caret = v.style(ui.Style { bg: .Some(p.text) })
+    v.row("message",at(38.0,93.0)) { mut v =>
+        v.row("field",ui.Box { w: .Fixed(380.0),h: .Fixed(60.0),align: .Center,style: st }) { mut v =>
+            if focused && text.is_empty() { v.rect("start",ui.Box { w: .Fixed(1.5),h: .Fixed(22.0),style: caret }) }
+            v.text("value",if text.is_empty() { "输入消息…" } else { text },ink)
+            if focused && !text.is_empty() { v.rect("end",ui.Box { w: .Fixed(1.5),h: .Fixed(22.0),style: caret }) }
+            v.spacer("space",.Fill,.Fixed(1.0))
+            let send = guide_font(mut v,if text.is_empty() { p.muted } else { p.text },14.0,true)
+            v.text("send","发送",send)
+        }
+    }
+}
+
+fn dictation_scene(p: Palette, s: voco.AppState, l: Lesson, mut v: ui.View<voco.Msg>) {
+    let f = s.guide.frame
+    let mouse = l.demo is .Mouse
+    let click = mouse || voco.output_mode(s.cfg) is .Click
+    let collect = !mouse && voco.output_mode(s.cfg) is .Collect
+    let press = if mouse { 47u64 } else { 56u64 }
+    let ready = if click { 83u64 } else { 66u64 }
+    let phrase = "明天下午三点见。"
+    if mouse && f < 25 && (s.cfg.hold_preset_ms == 0 || s.cfg.collect_to_shelf) {
+        let disabled = s.cfg.hold_preset_ms == 0
+        block(p,mut v,"setup",40.0,51.0,376.0,130.0,"",false)
+        note_at(mut v,"area",61.0,72.0,p.muted,14.0,"输入方式")
+        note_at(mut v,"setting",61.0,121.0,p.text,16.0,if disabled { "长按鼠标左键" } else { "听写结束后" })
+        block(p,mut v,"time",271.0,108.0,123.0,46.0,if disabled { l.a } else { "点击粘贴" },f>=15)
+        pointer(mut v,218.0+128.0*glide(f,1,15),137.0,f>=15 && f<22)
+        return
+    }
+    if collect {
+        block(p,mut v,"shelf",72.0,87.0,312.0,69.0,"",false)
+        note_at(mut v,"name",94.0,111.0,p.muted,14.0,"收纳篮")
+        if f >= ready { note_at(mut v,"entry",168.0,109.0,p.text,16.0,phrase) }
+    } else { message_box(p,mut v,if f >= ready { phrase } else { "" },!click || f >= ready) }
+    if f >= (if l.b.starts_with("连按") { 21u64 } else { 13u64 }) && f < press {
+        let partial = if f < 23 { "明天" } else if f < 33 { "明天下午" } else { "明天下午三点见" }
+        voice_bubble(p,mut v,138.0,24.0,f,partial)
+    }
+    if click {
+        let t = glide(f,press+7,79)
+        let x = 83.0+82.0*t
+        let y = 28.0+91.0*t
+        if f >= press && f < ready {
+            block(p,mut v,"ready",x+20.0,y+14.0,234.0,40.0,"明天下午三点见。   Tab 收纳",false)
+        }
+        if mouse || f >= press { pointer(mut v,x+54.0*glide(f,87,98),y,(mouse && f >= 5 && f < press) || (f >= 81 && f < 88)) }
+    }
+    if mouse {
+        let down = f >= 5 && f < press
+        let st = v.style(ui.Style { bg: .Some(p.card), border: .Some(p.border_hover), border_w: 1.5, radius: 16.0 })
+        let left = v.style(ui.Style { bg: .Some(if down { p.primary_bg } else { p.surface_press }), radius: 7.0 })
+        v.row("mouse",at(163.0,176.0)) { mut v =>
+            v.row("body",ui.Box { w: .Fixed(34.0),h: .Fixed(49.0),style: st,pad: ui.Insets.all(3.0) }) { mut v =>
+                v.rect("left",ui.Box { w: .Fixed(14.0),h: .Fixed(22.0),style: left })
+            }
+        }
+        note_at(mut v,"button",211.0,190.0,p.text,16.0,"鼠标左键")
+    } else {
+        let tap = (f >= 7 && f < 13) || (f >= 54 && f < 62) || (l.b.starts_with("连按") && f >= 15 && f < 21)
+        keycap(p,mut v,l.a,if l.demo is .Tap { tap } else { f >= 7 && f < 55 })
+    }
+}
+
+// ==== 同一份草稿，用不同口令改写。蓝色范围跟随拖选 ====
+fn rewrite_tap(s: voco.AppState) -> bool {
+    voco.current_trigger(s.cfg.hotkey_trigger,s.platform) is .ControlSpace | .OptionSpace
+}
+
+fn rewrite_cue(s: voco.AppState, l: Lesson, f: u64) -> str {
+    if f < 27 { return "在输入框里选中要改的文字" }
+    let tap = rewrite_tap(s)
+    if f < 58 { return if tap { "按一下 ${l.a}，说出要求" } else { "按住 ${l.a}，说出要求" } }
+    if f < 73 { return if tap { "再按一下，结束听写" } else { "松开，结束听写" } }
+    if voco.output_mode(s.cfg) is .Click { return "单击输入框，填入改好的文字" }
+    "只改选中的文字"
+}
+
+fn rewrite_scene(p: Palette, s: voco.AppState, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let click = voco.output_mode(s.cfg) is .Click
+    let done = f >= (if click { 84u64 } else { 73u64 })
+    let setup = if s.cfg.collect_to_shelf { "先关闭连续收纳" }
+        else if l.a == "听写键" { "先在「输入方式」选择听写键" }
+        else { "需配置 AI 模型" }
+    block(p,mut v,"draft",12.0,9.0,432.0,100.0,"",false)
+    note_at(mut v,"source",32.0,24.0,p.secondary,13.0,"会议通知")
+    note_at(mut v,"setup",246.0,24.0,p.secondary,12.0,setup)
+    let width = 252.0*glide(f,4,23)
+    if !done && f > 4 {
+        let highlight = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x518affu32,0.32)), radius: 2.0 })
+        v.row("selection",at(32.0,55.0)) { mut v =>
+            v.rect("range",ui.Box { w: .Fixed(width),h: .Fixed(28.0),style: highlight })
+        }
+    }
+    if done {
+        note_at(mut v,"revision",32.0,57.0,p.text,16.0,l.c)
+    } else {
+        note_at(mut v,"original",32.0,57.0,p.text,18.0,"明天下午两点开会。请准时到。")
+    }
+    if f >= 32 && f < 62 { voice_bubble(p,mut v,157.0,124.0,f,l.b) }
+    if f >= 62 && f < 73 { note_at(mut v,"working",194.0,134.0,p.secondary,15.0,"改写中…") }
+    if click && f >= 73 && !done { block(p,mut v,"ready",18.0,120.0,420.0,44.0,l.c,false) }
+    let tap = rewrite_tap(s)
+    keycap(p,mut v,l.a,if tap { (f>=27 && f<34) || (f>=58 && f<66) } else { f>=27 && f<60 })
+    if f < 31 || (click && f>=72 && f<89) {
+        pointer(mut v,32.0+width,71.0,(f>=4 && f<24) || (f>=81 && f<87))
+    }
+}
+
+// ==== 海报和屏幕批注分层。改字、移动和清屏都保留原时间 ====
+fn concert_poster(p: Palette, mut v: ui.View<voco.Msg>) {
+    block(p,mut v,"poster",40.0,5.0,376.0,110.0,"",false)
+    v.canvas("sunset",ui.Size { w: 456.0,h: 232.0 }) { mut c, _ =>
+        let sky = ui.Color.from_rgb(0xffb384u32,1.0)
+        let lake = ui.Color.from_rgb(0xf2685au32,1.0)
+        let gold = ui.Color.from_rgb(0xffecadu32,1.0)
+        let violet = ui.Color.from_rgb(0x815079u32,1.0)
+        let navy = ui.Color.from_rgb(0x3a3158u32,1.0)
+        let a = ui.canvas.Pt { x: 50.0,y: 15.0 }
+        let b = ui.canvas.Pt { x: 190.0,y: 15.0 }
+        let d = ui.canvas.Pt { x: 50.0,y: 105.0 }
+        let e = ui.canvas.Pt { x: 190.0,y: 105.0 }
+        c.tri(a,b,d,sky,sky,lake,0u32)
+        c.tri(b,e,d,sky,lake,lake,0u32)
+        c.arc(ui.canvas.Pt { x: 130.0,y: 51.0 },12.0,0.0,6.283,ui.canvas.StrokeStyle { ink: gold,width: 24.0 })
+        for i in 0..5u64 {
+            let y = 73.0+i.to_f32()*5.0
+            let w = 28.0-i.to_f32()*5.0
+            c.line(ui.canvas.Pt { x: 130.0-w,y },ui.canvas.Pt { x: 130.0+w,y },ui.canvas.StrokeStyle { ink: gold,width: 1.6 })
+        }
+        c.tri(ui.canvas.Pt { x: 50.0,y: 40.0 },ui.canvas.Pt { x: 126.0,y: 79.0 },d,violet,violet,violet,0u32)
+        c.tri(ui.canvas.Pt { x: 190.0,y: 48.0 },e,ui.canvas.Pt { x: 138.0,y: 83.0 },violet,violet,violet,0u32)
+        c.tri(ui.canvas.Pt { x: 50.0,y: 65.0 },e,d,navy,navy,navy,0u32)
+        c.tri(ui.canvas.Pt { x: 190.0,y: 73.0 },e,ui.canvas.Pt { x: 98.0,y: 105.0 },navy,navy,navy,0u32)
+    }
+    note_at(mut v,"concert",216.0,22.0,p.text,24.0,"落日音乐会")
+    note_at(mut v,"day",217.0,63.0,p.secondary,18.0,"周六")
+    note_at(mut v,"time",270.0,60.0,p.text,22.0,"19:30")
+}
+
+fn annotation_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let mark = l.demo is .Mark
+    let clear = l.demo is .Clear
+    let edit = l.demo is .Edit
+    let red = ui.Color.from_rgb(0xef3838u32,1.0)
+    let x = if l.demo is .Move { 42.0 + 81.0*glide(f,30,65) } else { 92.0 }
+    let y = 130.0
+    concert_poster(p,mut v)
+    if mark && f >= 13 && f < 66 {
+        voice_bubble(p,mut v,145.0,124.0,f,if f < 22 { "改成" } else if f < 32 { "改成晚上" } else { "改成晚上八点" })
+    }
+    if (!mark || f >= 66) && (!clear || f < 60) {
+        let text = if edit && f < 51 { "改成晚上九点" } else { "改成晚上八点" }
+        if edit && f >= 24 && f < 71 { block(p,mut v,"editing",x-9.0,y-7.0,150.0,42.0,"",false) }
+        note_at(mut v,"mark",x,y,red,21.0,text)
+        if edit && f >= 24 && f < 71 { note_at(mut v,"caret",x+123.0,y,red,21.0,"│") }
+        v.canvas("arrow",ui.Size { w: 456.0,h: 232.0 }) { mut c, _ =>
+            let st = ui.canvas.StrokeStyle { ink: red, width: 3.4 }
+            let end = ui.canvas.Pt { x: 300.0,y: 91.0 }
+            c.line(ui.canvas.Pt { x: x+144.0,y: y+13.0 },end,st)
+            c.line(ui.canvas.Pt { x: 284.0,y: 94.0 },end,st)
+            c.line(ui.canvas.Pt { x: 297.0,y: 107.0 },end,st)
+        }
+    }
+    if mark {
+        let t = glide(f,33,54)
+        let away = glide(f,67,80)
+        pointer(mut v,146.0+154.0*t+55.0*away,65.0+26.0*t+47.0*away,false)
+        keycap(p,mut v,l.a,(f >= 6 && f < 15) || (f >= 58 && f < 66))
+    } else if clear {
+        keycap(p,mut v,l.a,(f >= 41 && f < 47) || (f >= 50 && f < 57))
+    } else {
+        pointer(mut v,x+102.0,y+23.0,if edit { (f >= 14 && f < 18) || (f >= 21 && f < 26) } else { f >= 16 && f <= 70 })
+        if edit && f >= 60 { keycap(p,mut v,"回车",f<72) }
+    }
+}
+
+// ==== 收纳与拖放。面板按倒序展示，输入框按正序合并 ====
+fn basket_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let save = l.demo is .Save
+    let single = l.demo is .Single
+    let copy = l.demo is .Copy
+    let a = "先定时间。"
+    let b = "再发邀请。"
+    let t = glide(f,32,if save { 67 } else { 71 })
+    let filled = if copy { f >= 87 } else { f >= 72 }
+    let arrived = !save || f >= 67
+    block(p,mut v,"basket",276.0,9.0,170.0,215.0,"",false)
+    note_at(mut v,"heading",293.0,23.0,p.text,16.0,"收纳篮")
+    note_at(mut v,"count",391.0,26.0,p.muted,12.0,if arrived { "2 条" } else { "1 条" })
+    if arrived {
+        block(p,mut v,"two",289.0,53.0,144.0,45.0,"02   再发邀请。",single && f >= 24 && f < 72)
+    }
+    block(p,mut v,"one",289.0,if save { 53.0+56.0*t } else { 109.0 },144.0,45.0,"01   先定时间。",false)
+    block(p,mut v,"all",289.0,171.0,144.0,39.0,if copy && f >= 34 { "已复制" } else { "全部复制" },true)
+    if save {
+        if f < 34 { voice_bubble(p,mut v,44.0,65.0,f,b) }
+        else if f < 67 { block(p,mut v,"flight",43.0+246.0*t,65.0-12.0*t,144.0,44.0,b,false) }
+        else { note_at(mut v,"saved",79.0,78.0,p.text,17.0,"已收下第 2 条") }
+        keycap(p,mut v,l.a,f>=31 && f<44)
+        return
+    }
+    block(p,mut v,"pad",10.0,33.0,231.0,126.0,"",false)
+    note_at(mut v,"heading_left",28.0,47.0,p.muted,12.0,"备忘录")
+    if filled {
+        if !single { note_at(mut v,"line1",28.0,77.0,p.text,16.0,a) }
+        note_at(mut v,"line2",28.0,if single { 77.0 } else { 118.0 },p.text,16.0,b)
+    } else { note_at(mut v,"insert",27.0,78.0,p.muted,16.0,"输入文字…") }
+    if copy {
+        pointer(mut v,369.0-261.0*t,190.0-100.0*t,f>=26 && f<36)
+        if f > 65 { block(p,mut v,"paste",65.0,176.0,120.0,40.0,l.c,f>=81 && f<90) }
+    } else {
+        let start = if single { 75.0 } else { 190.0 }
+        let x = 352.0 - 244.0*t
+        let y = start + (87.0-start)*t
+        if f > 32 && f < 72 { block(p,mut v,"payload",x-45.0,y-19.0,132.0,37.0,if single { b } else { "2 条文字" },true) }
+        pointer(mut v,x,y,f>=23 && f<72)
+    }
+}
+
+fn topic_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let t = glide(f,12,34)
+    let end = glide(f,46,72)
+    if l.demo is .Menu {
+        block(p,mut v,"panel",38.0,17.0,380.0,198.0,"",false)
+        note_at(mut v,"section",62.0,38.0,p.text,17.0,l.a)
+        block(p,mut v,"choice",58.0,78.0,340.0,52.0,l.b,f>=32 && f<65)
+        if f >= 46 {
+            let show = v.style(ui.Style { opacity: end })
+            v.row("result",at(58.0,162.0-12.0*end)) { mut v =>
+                v.row("center",ui.Box { w: .Fixed(340.0),style: show,justify: .Center }) { mut v =>
+                    let ink = guide_font(mut v,p.secondary,15.0,true)
+                    v.text("effect",l.c,ink)
+                }
+            }
+        }
+        pointer(mut v,112.0+234.0*t+53.0*end,50.0+60.0*t+45.0*end,(f>=31 && f<40))
+    } else if l.demo is .Speak {
+        block(p,mut v,"selection",60.0,32.0,336.0,54.0,"春天到了，我们去看海吧。",f >= 13)
+        if f >= 35 { voice_bubble(p,mut v,128.0,106.0,f,"上一句   暂停   下一句") }
+        keycap(p,mut v,l.a,f>=29 && f<40)
+    } else {
+        block(p,mut v,"before",50.0,15.0,356.0,50.0,l.b,false)
+        note_at(mut v,"down",215.0,67.0,p.muted,19.0,"↓")
+        if f >= 46 { block(p,mut v,"after",50.0,111.0-13.0*end,356.0,50.0,l.c,true) }
+        let double = l.name == "翻译输入" || l.name == "修改上一句"
+        if l.name == "自动整理" || l.name == "自动学词" {
+            note_at(mut v,"setting",113.0,182.0,p.secondary,15.0,l.a)
+        } else {
+            keycap(p,mut v,l.a,(double && f>=5 && f<14) || (f>=35 && f<46))
+        }
+    }
+}
+
+fn guide_scene(p: Palette, s: voco.AppState, l: Lesson, mut v: ui.View<voco.Msg>) {
+    let f = s.guide.frame
+    v.stack("scene",ui.Box { w: .Fixed(456.0), h: .Fixed(232.0) }) { mut v =>
+        match l.demo {
+            .Mouse | .Hold | .Tap => dictation_scene(p,s,l,mut v)
+            .Rewrite => rewrite_scene(p,s,l,mut v,f)
+            .Mark | .Clear | .Edit | .Move => annotation_scene(p,l,mut v,f)
+            .Save | .Batch | .Single | .Copy => basket_scene(p,l,mut v,f)
+            .Change | .Speak | .Menu => topic_scene(p,l,mut v,f)
+            .Switch | .Choices | .Pair => preference_scene(p,s,l,mut v,f)
+            .Edge => edge_scene(p,l,mut v,f)
+            .Playback => playback_scene(p,mut v,f)
+        }
+    }
+    v.describe_image("${l.title}，${l.a}，${l.b}，${l.c}")
+}
+
+// ==== 用示例控件展示选择、开关和双栏录入，不绑定实际设置 ====
+fn example_choices(l: Lesson, mac: bool) -> Vec<str> {
+    match l.name {
+        "换按键" => if mac { ["左 ⌃", "空格", "右 ⌥"] } else { ["左 Ctrl", "空格", "右 Ctrl"] }
+        "鼠标侧键" => ["关闭","中键","侧键"]
+        "粘贴方式" => ["自动粘贴","点击粘贴","存入收纳篮"]
+        "提示音" => ["水泡","木琴","瓷铃","轻弦","经典"]
+        "外观" => ["浅色","深色"]
+        "应用规则" => ["默认","简洁","正式","要点列表"]
+        "换语言" => ["英语","日语","韩语","法语"]
+        _ => ["中文","English","日本語"]
+    }
+}
+
+fn preference_scene(p: Palette, s: voco.AppState, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let t = glide(f,11,41)
+    let after = glide(f,45,64)
+    block(p,mut v,"panel",22.0,22.0,412.0,188.0,"",false)
+    note_at(mut v,"path",43.0,42.0,p.text,17.0,l.a)
+    if l.demo is .Switch {
+        note_at(mut v,"item",43.0,99.0,p.text,15.0,l.b)
+        let track = v.style(ui.Style { bg: .Some(if f>=42 { p.switch_on_bg } else { p.switch_off_bg }), radius: 13.0 })
+        let thumb = v.style(ui.Style { bg: .Some(if f>=42 { p.switch_thumb } else { p.card }), radius: 11.0 })
+        v.row("switch",at(355.0,96.0)) { mut v =>
+            v.row("track",ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: track, pad: ui.Insets {
+                left: 2.0+20.0*glide(f,40,47),top: 2.0,right: 0.0,bottom: 0.0
+            } }) { mut v =>
+                v.rect("thumb",ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: thumb })
+            }
+        }
+        if f>=56 { note_at(mut v,"result",43.0,154.0,p.secondary,14.0,l.c) }
+        pointer(mut v,246.0+130.0*t+23.0*after,143.0-34.0*t+40.0*after,f>=40 && f<48)
+    } else if l.demo is .Pair {
+        let phrase = l.name == "快捷短语"
+        note_at(mut v,"said",48.0,80.0,p.muted,13.0,if phrase { "说出的短语" } else { "识别成了" })
+        note_at(mut v,"insert",243.0,80.0,p.muted,13.0,if phrase { "要输入的内容" } else { "改成" })
+        block(p,mut v,"before",44.0,104.0,165.0,43.0,if f<14 { "│" } else if phrase { "我的地址" } else { "维可" },false)
+        block(p,mut v,"after",240.0,104.0,165.0,43.0,if f<42 { "" } else if phrase { "中山路 18 号" } else { "Voco" },false)
+        block(p,mut v,"save",302.0,161.0,103.0,34.0,if phrase { "添加" } else { "保存词典" },f>=65)
+        pointer(mut v,135.0+216.0*t,123.0+50.0*after,(f>=64 && f<72))
+    } else {
+        let options = example_choices(l,s.platform is .Mac)
+        let n = options.len()
+        let w = 372.0/n.to_f32()
+        let target = if l.name == "鼠标侧键" || l.name == "换按键" { 2u64 } else { 1u64 }
+        let selected = if f >= 42 { target } else { 0u64 }
+        for i in 0..n {
+            block(p,mut v,"value_${i}",43.0+w*i.to_f32(),93.0,w-6.0,42.0,options[i],selected == i)
+        }
+        if f>=58 { note_at(mut v,"tip",43.0,164.0,p.secondary,14.0,l.c) }
+        pointer(mut v,43.0+w*(0.5+target.to_f32()*t)+38.0*after,151.0-35.0*t+19.0*after,f>=40 && f<47)
+    }
+}
+
+fn edge_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
+    let hide = l.name == "自动隐藏"
+    let t = glide(f,3,29)
+    let show = glide(f,58,76)
+    let expanded = !hide && f>=34
+    block(p,mut v,"desk",14.0,14.0,426.0,202.0,"",false)
+    note_at(mut v,"title",35.0,34.0,p.muted,13.0,"桌面")
+    if l.name == "移动位置" {
+        let drag = glide(f,34,76)
+        block(p,mut v,"edge",394.0-256.0*drag,79.0+34.0*drag,46.0,73.0,"2",true)
+        pointer(mut v,218.0+196.0*t-256.0*drag,93.0+19.0*t+34.0*drag,f>=29 && f<78)
+        return
+    }
+    if hide && f>=29 && f<54 {
+        block(p,mut v,"menu",232.0,105.0,156.0,38.0,"隐藏收纳篮",f>=45)
+    }
+    if expanded {
+        block(p,mut v,"basket",212.0+57.0*(1.0-glide(f,34,45)),35.0,184.0,158.0,"",false)
+        if f>=45 {
+            note_at(mut v,"name",232.0,59.0,p.text,16.0,"收纳篮")
+            block(p,mut v,"pin",313.0,49.0,68.0,35.0,if f<80 { "图钉" } else { "已置顶" },f>=80)
+            block(p,mut v,"item",227.0,105.0,154.0,62.0,"先定时间。",false)
+        }
+    } else if !hide || f<54 || f>87 { block(p,mut v,"edge",394.0,79.0,46.0,73.0,"2",true) }
+    if hide {
+        pointer(mut v,238.0+170.0*t-93.0*glide(f,30,45)+99.0*show,90.0+28.0*t,(f>=27 && f<31) || (f>=45 && f<51))
+    } else { pointer(mut v,218.0+196.0*t-65.0*show,93.0+19.0*t-45.0*show,(f>=29 && f<34) || (f>=78 && f<84)) }
+}
+
+fn playback_scene(p: Palette, mut v: ui.View<voco.Msg>, f: u64) {
+    let t = glide(f,32,61)
+    block(p,mut v,"player",33.0,66.0,390.0,100.0,"",false)
+    note_at(mut v,"sentence",58.0,83.0,p.text,16.0,if f<29 { "第一句" } else { "第二句" })
+    note_at(mut v,"transport",58.0,127.0,p.secondary,14.0,"上一句       暂停       下一句")
+    block(p,mut v,"rate",312.0,111.0,83.0,40.0,if f<63 { "1×" } else { "1.25×" },f>=63)
+    pointer(mut v,222.0+132.0*t,141.0+26.0*glide(f,68,84),(f>=25 && f<32) || (f>=60 && f<68))
+}

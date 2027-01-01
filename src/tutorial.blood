@@ -1,0 +1,57 @@
+// [INPUT]: 读取首次启动条件、教程消息和运行时的 50 毫秒节拍。
+// [OUTPUT]: 定义快速上手与完整教程的共用播放状态。首启与选中改写各连播三段。
+// [POS]: 只推进示例画面，不发送听写、粘贴或修改设置的消息。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(Copy, Eq)
+pub enum GuideMode { Closed, Quick, Library }
+
+@derive(Copy)
+pub struct Guide {
+    pub mode: GuideMode = .Closed
+    pub group: u64 = 0
+    pub clip: u64 = 0
+    pub frame: u64 = 0
+    pub paused: bool = false
+}
+
+@derive(Copy)
+pub enum GuideAction { Open(GuideMode), Play(u64, u64), Toggle, Replay, Close }
+
+pub const GUIDE_END: u64 = 108
+pub const QUICK_COUNT: u64 = 3
+pub const REWRITE_COUNT: u64 = 3
+
+pub fn start_guide(fresh: bool, args: Vec<str>) -> Guide {
+    for arg in args {
+        if arg == "--tab=tutorial" { return Guide { mode: .Library } }
+        if arg == "--tab=guide" { return Guide { mode: .Quick } }
+        if arg.starts_with("--tab=") { return Guide {} }
+    }
+    Guide { mode: if fresh { .Quick } else { .Closed } }
+}
+
+pub fn guide_action(mut g: Guide, action: GuideAction) {
+    match action {
+        .Open(mode) => g = Guide { mode }
+        .Close => g = Guide {}
+        .Play(group, clip) => g = Guide { mode: g.mode, group, clip }
+        .Toggle => {
+            if g.frame == GUIDE_END { g.frame = 0 }
+            g.paused = !g.paused
+        }
+        .Replay => { g.frame = 0; g.paused = false }
+    }
+}
+
+pub fn advance_guide(mut g: Guide) {
+    if g.mode is .Closed || g.paused { return }
+    g.frame += 1
+    if g.frame < GUIDE_END { return }
+    let count = if g.mode is .Quick { QUICK_COUNT } else if g.group == 0 { REWRITE_COUNT } else { 1u64 }
+    if g.clip + 1 < count {
+        g.clip += 1
+        g.frame = 0
+    } else { g.paused = true }
+}

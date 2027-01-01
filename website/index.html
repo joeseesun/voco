@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- [INPUT] 构建脚本注入版本和功能数据。
+     [OUTPUT] 提供产品介绍、演示、分平台下载和 GitHub 发布记录。
+     [POS] 官网唯一 HTML 模板。
+     [PROTOCOL]: Update this header on change, then check AGENTS.md -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voco 全局语音输入法 · 开口说，落笔成文</title>
+<meta name="description" content="在邮件、聊天和文档里按住说话，Voco 把整理好的文字送到光标处。支持本机听写、翻译输入、语音标注、收纳篮和离线朗读。查看实机演示和 Mac、Windows 版本进度。">
+<meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://voco.qiaomu.ai/">
+<link rel="icon" href="/media/voco-192.png">
+<link rel="apple-touch-icon" href="/media/voco-180.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="alternate" type="text/markdown" href="/index.md">
+<link rel="describedby" type="text/plain" href="/llms.txt">
+<link rel="api-catalog" type="application/linkset+json" href="/.well-known/api-catalog">
+<link rel="agent-skills" type="application/json" href="/.well-known/agent-skills/index.json">
+<meta property="og:title" content="Voco · 开口说，落笔成文">
+<meta property="og:type" content="website">
+<meta property="og:description" content="按住说话，松开就把整理好的文字写到光标处。">
+<meta property="og:url" content="https://voco.qiaomu.ai/">
+<meta property="og:image" content="https://voco.qiaomu.ai/media/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Voco","url":"https://voco.qiaomu.ai/","image":"https://voco.qiaomu.ai/media/share.jpg","applicationCategory":"ProductivityApplication","description":"支持本机听写、翻译输入、语音标注和离线朗读的全局语音输入法。"}</script>
+<link rel="preload" as="font" type="font/woff2" href="/media/serif.woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=VERSION">
+<script defer src="/site.js?v=VERSION"></script>
+<!-- TRACKER -->
+</head>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+<symbol viewBox="0 0 24 24" id="arrow"><path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol viewBox="0 0 24 24" id="play"><path d="M7 4.5v15l12-7.5Z" fill="currentColor"/></symbol>
+<symbol viewBox="0 0 24 24" id="expand"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+<symbol viewBox="0 0 24 24" id="wave"><path d="M2 10v4m5-8v12m5-15v18m5-14v10m5-7v4"/></symbol>
+<symbol viewBox="0 0 24 24" id="mic"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v4"/></symbol>
+<symbol viewBox="0 0 24 24" id="close"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+</svg>
+<header><div class="wrap bar">
+<a href="#top" class="brand"><img src="/media/voco-192.png" width="39" height="39" alt=""><img src="/media/wordmark.svg" width="87" height="27" alt="Voco"></a>
+<nav aria-label="导航"><a href="#features">功能演示</a><a href="#guide">使用指南</a><a href="#faq">常见问题</a></nav>
+<a class="btn black" href="#download"><svg><use href="#arrow"/></svg>获取 Voco</a>
+<button id="menu" aria-expanded="false" aria-label="菜单"><svg><path d="M3 8h18M3 16h18"/></svg></button>
+</div></header>
+<main>
+<section class="wrap hero">
+<div class="lead">
+<div class="eyebrow"><svg><use href="#wave"/></svg>全局语音输入法</div>
+<h1>开口说，<br>落笔成文<span>。</span></h1>
+<p>写邮件、回消息、记灵感。按住说话，松开后，Voco 把整理好的文字送到光标处。</p>
+<div class="actions"><a class="btn primary" href="#download"><svg><use href="#arrow"/></svg>查看下载版本</a>
+<a class="btn outline" href="#features"><svg><use href="#play"/></svg>看演示</a></div>
+</div>
+<img class="art" src="/media/writer.webp" alt="说出口的话化成纸带，落在电脑屏幕上" width="1536" height="1024" fetchpriority="high">
+</section>
+<section class="wrap example" aria-label="口述整理示例">
+<div class="heard"><div class="label"><svg><use href="#mic"/></svg>你说</div>
+<p>周四下午三点，不对，周五三点。</p></div>
+<svg class="across" viewBox="0 0 46 24"><path d="M1 12h42m-9-9 9 9-9 9"/></svg>
+<div class="typed"><div class="label"><svg><use href="#wave"/></svg>Voco 输入</div>
+<p><span id="answer" aria-live="polite">周五下午三点。</span><span class="caret"></span></p></div>
+<div class="switch"><button aria-label="上一个示例" data-step="-1">←</button><span>01 / 03</span><button aria-label="下一个示例" data-step="1">→</button></div>
+</section>
+<section id="features" class="wrap block">
+<div class="section-title"><h2>说完这句，放在哪里？</h2><p>直接输入、暂存一句，或标在屏幕上。</p></div>
+<div class="demos">
+<article><h3>先收起来，稍后再用</h3><p>听写时按 <kbd>Tab</kbd>，这句话就留在收纳篮里。切到要用的窗口，再把它拖进输入框。</p>
+<!-- shelf --></article>
+<article><h3>指到哪里，标到哪里</h3><p>按左 <kbd>Option</kbd> 说出修改意见，指向目标再按一次。拖动文字，箭头依旧指着原处。</p>
+<!-- mark --></article>
+</div>
+<p class="caption">macOS 开发版实机演示 · 动图节选自操作录屏</p>
+</section>
+<section id="guide" class="wrap block guide">
+<div><h2>让 Voco 顺手一点</h2><p>点开一个功能，看看在 Mac 上怎么用。</p>
+<div class="choices"><!-- CHOICES --></div></div>
+<button class="shot" data-view aria-label="放大设置截图"><img src="/media/dictate.webp" alt="听写键和粘贴方式" width="1520" height="1320" loading="lazy"><span><svg><use href="#expand"/></svg></span></button>
+</section>
+<section id="download" class="wrap block">
+<div class="section-title"><h2>获取 Voco</h2><p><!-- STATUS --> <a class="releases" href="https://github.com/joeseesun/voco/releases">GitHub Releases ↗</a></p></div>
+<div class="platforms"><!-- PLATFORMS --></div>
+<div class="agent"><details><summary>交给 Agent 检查版本</summary><p id="prompt">请读取 https://voco.qiaomu.ai/release.json，确认我的系统和芯片对应的 Voco 安装包是否已发布。如果没有下载地址，请停止并说明。若已发布，请给出版本、官网链接、文件大小和 SHA-256。不要自行安装、授权或填写密钥。</p><button class="btn outline" data-copy="prompt">复制提示词</button> <a href="/llms.txt">查看说明 ↗</a></details></div>
+</section>
+<section id="faq" class="wrap block faq"><h2>常见问题</h2><div><!-- FAQ --></div></section>
+</main>
+<footer><div class="wrap bar">
+<a href="#top" class="brand"><img src="/media/wordmark.svg" width="74" height="23" alt="Voco"></a>
+<small>© 2027 向阳乔木</small>
+<div class="links"><a href="https://tuijian.qiaomu.ai/" title="推荐站维护中">乔木推荐<span class="down">（维护中）</span></a><a href="https://github.com/joeseesun/">GitHub</a><a href="https://x.com/vista8">X</a>
+<button title="关注向阳乔木" aria-label="关注向阳乔木" data-qr="follow.jpg"><svg><path d="M5 16a8 8 0 1 1 6 2L5 21l1-4Z"/><circle cx="9" cy="10" r=".7"/><circle cx="15" cy="10" r=".7"/></svg></button>
+<button title="打赏支持" aria-label="打赏支持" data-qr="reward.png"><svg><path d="M12 21 3 12a5.7 5.7 0 0 1 9-7 5.7 5.7 0 0 1 9 7Z"/></svg></button></div>
+</div></footer>
+<dialog aria-labelledby="light-title"><div class="viewer"><div><strong id="light-title"></strong><button aria-label="关闭" id="dismiss"><svg><use href="#close"/></svg></button></div><img alt=""><p></p></div></dialog>
+</body>
+</html>

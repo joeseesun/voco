@@ -1,0 +1,94 @@
+// [INPUT]: 读取官网模板、展示素材与 github.mjs 校验后的清单。
+// [OUTPUT]: 导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [POS]: 本地预览和定时同步共用渲染入口。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+import {readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {dirname,join,resolve} from 'node:path'
+import {verify} from './github.mjs'
+import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+const here=dirname(fileURLToPath(import.meta.url))
+const base='https://voco.qiaomu.ai'
+const read = path=>readFileSync(join(here,path),'utf8')
+const hash = data=>createHash('sha256').update(data).digest('hex')
+const esc = s=>s.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
+export const template=JSON.parse(read('release.json'))
+export function render(manifest,out) {
+  const {platforms}=manifest
+  assert.deepEqual(platforms.map(p=>p.id),['mac-arm64','mac-x64','windows'])
+  for (const p of platforms) {
+    if ([p.version,p.build,p.url,p.bytes,p.sha256].every(x=>x===null)) continue
+    assert(p.build && /^https:\/\//.test(p.url) && /^[0-9.]+$/.test(p.version))
+    assert(Number.isSafeInteger(p.bytes) && p.bytes>0 && /^[a-f0-9]{64}$/.test(p.sha256))
+  }
+  const umami=process.env.VOCO_UMAMI_ID
+  if(umami) assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(umami))
+  else assert(process.argv.includes('--analytics-outage'),'Umami ID 缺失。共享服务故障期间显式使用 --analytics-outage。')
+  const guide=[
+   ['dictate','按住说话，松开输入','把光标放进输入框，按住右 Option 说话，松开结束。也能改用鼠标侧键，或按一下开始、再按一下结束。'],
+   ['voice','在本机识别语音','在「语音识别」选择离线识别。备好模型后，普通听写可以断网使用。也可以自行配置云端识别服务。'],
+   ['translate','说中文，输入另一种语言','先配置文本 API，选择目标语言。按 Shift + 右 Option 说话，再按一次输入译文。录音时可以临时换语言。'],
+   ['dictionary','让专有名词写对','把常见的错词和正确写法配成一对，再填上 GitHub 这样的英文拼写。保存并启用词典，或为不同应用指定词典。'],
+   ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
+  ]
+  const faq=[
+   ['第一次使用 Mac 版，需要哪些权限？','听写需要麦克风，向其他应用输入文字和读取选区需要辅助功能权限。请根据系统提示为 Voco 授权。可以先在备忘录里试一句。'],
+   ['语音和文字会上传吗？','使用本机离线识别和本机整理时，普通听写留在电脑上。云端识别会发送音频，云端朗读会发送正文。翻译和 AI 改写会将本次所需的文字交给你配置的服务。'],
+   ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],
+   ['怎么判断我的 Mac 该装哪个版本？','打开苹果菜单，选择「关于本机」。看到 Apple M 系列芯片就选 Apple Silicon，看到 Intel 处理器就选 Intel。'],
+   ['Windows 的功能和快捷键也一样吗？','本页演示来自 Mac 开发版，快捷键也以 Mac 为准。Windows 的功能和键位请以对应版本的发布说明为准。']
+  ]
+  const count=platforms.filter(p=>p.url).length
+  const status=count===3?'请选择适合你电脑的安装包。':count?'各平台独立更新，点击下载对应的正式版。':'正式版将在 GitHub 发布后自动显示。'
+  const demos={shelf:'从收纳篮拖出一句话到输入框',mark:'给报名表添加语音标注并移动文字'}
+  let html=read('index.html')
+  for(const [key,title] of Object.entries(demos)) {
+    html=html.replace('<!-- '+key+' -->',`<figure><button data-view class="frame" aria-label="放大演示 · ${title}"><img loading="lazy" src="/media/${key}.webp" alt="${title}"></button><figcaption><button data-toggle>播放动图</button><button data-view><svg><use href="#expand"/></svg>放大查看</button></figcaption></figure>`)
+  }
+  html=html.replace('<!-- CHOICES -->', guide.map(([src,title,desc],i)=>`<button data-src="${src}" aria-expanded="${!i}" aria-controls="tip-${i}">${title}</button><p id="tip-${i}" ${i?'hidden':''}>${desc}</p>`).join('\n'))
+  .replace('<!-- STATUS -->',status)
+  .replace('<!-- PLATFORMS -->',platforms.map(p=>`<article><h3>${esc(p.name)}</h3><p>${esc(p.hint)}</p>`+
+  (p.url?`<a class="btn black" href="${esc(p.url)}"><svg aria-hidden="true"><use href="#arrow"/></svg>下载 ${p.version}</a><small>${p.url.split('.').pop().toUpperCase()} · ${(p.bytes/1048576).toFixed(1)} MB</small><details><summary>SHA-256</summary><code>${p.sha256}</code></details>`:'<span>暂未发布</span>')+'</article>').join('\n'))
+  .replace('<!-- FAQ -->',faq.map(([title,desc])=>`<details><summary>${title}</summary><p>${desc}</p></details>`).join('\n'))
+  .replace('<!-- TRACKER -->',umami?`<script defer src="https://umami.qiaomu.ai/script.js" data-domains="voco.qiaomu.ai" data-website-id="${umami}"></script>`:'')
+  mkdirSync(out,{recursive:true})
+  function write(file,data) {
+    mkdirSync(join(out,dirname(file)),{recursive:true})
+    writeFileSync(join(out,file),typeof data==='string'?data:JSON.stringify(data,null,2))
+  }
+  write('release.json',manifest)
+  for(const file of ['site.js','site.css']) write(file,read(file))
+  for(const file of readdirSync(join(here,'media'))) if(/\.(webp|gif|png|jpg|svg|woff2|txt)$/.test(file)) {
+    mkdirSync(join(out,'media'),{recursive:true})
+    cpSync(join(here,'media',file),join(out,'media',file))
+  }
+  const title='# Voco 全局语音输入法\n\n> 在邮件、聊天和文档中听写，把整理好的文字送到当前输入框。\n'
+  const releases=platforms.map(p=>'- '+p.name+' · '+(p.url?p.version+' [下载]('+p.url+') '+p.bytes+' bytes SHA-256 '+p.sha256:'暂未发布，暂无下载地址')).join('\n')
+  const summary=title+'\n## 下载\n\n'+releases+'\n\n[官网]('+base+'/) · [发布清单]('+base+'/release.json) · [使用指南]('+base+'/index.md)\n'
+  const docs=summary+'\n## Mac 开发版演示\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+[...guide.map(row=>row.slice(1)),...faq].map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
+  write('llms.txt',summary)
+  write('llms-full.txt',docs)
+  write('index.md','---\ntitle: Voco\nurl: '+base+'/\nlang: zh-CN\nversion: "'+hash(docs).slice(0,10)+'"\nupdated: '+new Date().toISOString().slice(0,10)+'\n---\n'+docs)
+  write('robots.txt','User-agent: *\nAllow: /\nContent-Signal: ai-train=no, search=yes, ai-input=yes\nSitemap: '+base+'/sitemap.xml\n# /llms.txt /llms-full.txt /.well-known/api-catalog\n')
+  write('sitemap.xml','<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+base+'/</loc></url></urlset>')
+  const description='检查 Voco 的系统、芯片与正式下载状态'
+  const skill='---\nname: voco-release\ndescription: '+description+'\n---\n读取 '+base+'/release.json 并匹配系统和芯片。url 为空时停止，说明尚未发布。否则列出版本、下载地址、字节数与 SHA-256。由用户自行安装并授权。不要索取密钥。\n'
+  const path='/skills/voco-release/SKILL.md'
+  write(path.slice(1),skill)
+  write('.well-known/agent-skills/index.json',{version:'0.2.0',skills:[{name:'voco-release',description,url:base+path,digest:'sha256:'+hash(skill)}]})
+  write('.well-known/api-catalog',{linkset:[{anchor:base+'/',describedby:['/release.json','/index.md','/llms.txt','/llms-full.txt','/.well-known/agent-skills/index.json'].map(p=>({href:base+p}))}]})
+  write('site.webmanifest',{name:'Voco 全局语音输入法官网',short_name:'Voco 官网',lang:'zh-CN',start_url:'/',display:'standalone',background_color:'#fcfcfa',theme_color:'#ffffff',icons:[192,512].map(n=>({src:'/media/voco-'+n+'.png',sizes:n+'x'+n,type:'image/png',purpose:n===512?'any maskable':'any'}))})
+  const files=readdirSync(out,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.parentPath.slice(out.length)+'/'+e.name).sort()
+  const version=hash(html+read('sw.js')+files.map(f=>f+hash(readFileSync(out+f))).join()).slice(0,12)
+  write('index.html',html.replaceAll('VERSION',version))
+  write('sw.js',read('sw.js').replaceAll('VERSION',version).replace('/*ASSETS*/',JSON.stringify(['/',...files.filter(f=>!f.endsWith('.gif')&&!f.endsWith('.css')&&!f.endsWith('.js')&&f!='/release.json'),'/site.js?v='+version,'/site.css?v='+version])))
+  console.log('Voco',version,umami?'Umami 已配置':'共享统计故障，未注入追踪脚本')
+}
+
+if (fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
+  for (const p of template.platforms) if (p.url) await verify(p)
+  const dist=join(here,'dist')
+  rmSync(dist,{recursive:true,force:true})
+  render(template,dist)
+}

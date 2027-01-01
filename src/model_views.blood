@@ -1,5 +1,5 @@
 // [INPUT]: 读取模型预设、账号草稿和工具探测结果。
-// [OUTPUT]: 按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
+// [OUTPUT]: 缺少密钥时说明本机听写可用。按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
 // [POS]: AI 模型页发出配置和测试消息。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -90,7 +90,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                     if k > 0 { divider(p, mut v, "ard_${k}") }
                     let pi = listed[k]
                     let pr = provs[pi]
-                    let selected = s.cfg.default_provider == pr.id
+                    let selected = s.cfg.default_provider == pr.id && (!pr.needs_key || is_llm_configured_ui(s, pr.id))
                     let eff_mdl = voco.config.effective_provider_model(s.cfg, pr.id)
                     let mdl_txt = if !eff_mdl.is_empty() { eff_mdl } else { pr.model.clone() }
                     let has_key = is_llm_configured_ui(s, pr.id)
@@ -497,9 +497,11 @@ fn draw_models_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.col("models", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         let id = s.cfg.default_provider
         let name = if voco.presets.find_agent_preset(id) is .Some(agent) { agent.name.clone() }
-            else if voco.presets.find_llm_preset(id) is .Some(api) { api.name.clone() }
+            else if voco.presets.find_llm_preset(id) is .Some(api) {
+                if api.needs_key && !is_llm_configured_ui(s, id) { "" } else { api.name.clone() }
+            }
             else { id.clone() }
-        let hint = if name.is_empty() { "选择帮你润色、翻译和改写的 AI。" } else { "选择帮你润色和改写的 AI。当前选择了 ${name}。" }
+        let hint = if name.is_empty() { "本机听写无需配置。需要润色、翻译或改写时，再选择 AI 服务。" } else { "选择帮你润色和改写的 AI。当前选择了 ${name}。" }
         caption(p, mut v, "m_hdr", hint)
         v.row("m_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
             mode_card(p, mut v, "mc_api", s.icons.cloud.pick(is_dark), "API", "AI 服务", "用密钥连接，或使用本机服务", s.model_tab is .Api, .SelectModelSub(.Api))

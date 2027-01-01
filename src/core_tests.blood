@@ -1,0 +1,274 @@
+// [INPUT]: 使用合成按键时序、指针坐标和转写片段。
+// [OUTPUT]: 验证长按、双击、组合键与转写覆盖的参考行为。
+// [POS]: 仅供 Blood 测试。实际按键由 Native 监听。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.core
+
+const HOLD_DEFAULT_SEC: f64 = 0.35
+const HOLD_RING_DELAY_SEC: f64 = 0.10
+const HOLD_JITTER_PT: f64 = 9.0
+
+const HOTKEY_HOLD_DELAY_SEC: f64 = 0.22
+const HOTKEY_DOUBLE_TAP_SEC: f64 = 0.42
+const HOTKEY_MAX_TAP_SEC: f64 = 0.28
+const COMBO_HOLD_THRESHOLD_SEC: f64 = 0.35
+
+@derive(Copy)
+struct Hold {
+    pub active: bool = false
+    pub origin_x: f64 = 0.0
+    pub origin_y: f64 = 0.0
+    pub duration: f64 = HOLD_DEFAULT_SEC
+    pub began: f64 = 0.0
+}
+
+fn Hold.down(mut h: Hold, x: f64, y: f64, t: f64, duration: f64) {
+    h.active = true
+    h.origin_x = x
+    h.origin_y = y
+    h.began = t
+    h.duration = if duration < 0.05 { 0.05 } else { duration }
+}
+
+fn Hold.moved(mut h: Hold, x: f64, y: f64) {
+    if !h.active { return }
+    let dx = x - h.origin_x
+    let dy = y - h.origin_y
+    if dx * dx + dy * dy > HOLD_JITTER_PT * HOLD_JITTER_PT {
+        h.active = false
+    }
+}
+
+fn Hold.remaining(h: Hold, t: f64) -> f64 {
+    let rem = h.began + h.duration - t
+    if rem < 0.0 { 0.0 } else { rem }
+}
+
+fn Hold.progress(h: Hold, t: f64) -> Option<f64> {
+    if !h.active { return .None }
+    let q = h.duration * 0.25
+    let delay = if HOLD_RING_DELAY_SEC < q { HOLD_RING_DELAY_SEC } else { q }
+    if t < h.began + delay { return .None }
+    let p = (t - h.began) / h.duration
+    if p > 1.0 { .Some(1.0) } else if p < 0.0 { .Some(0.0) } else { .Some(p) }
+}
+
+fn Hold.due(h: Hold, t: f64) -> bool {
+    h.active && h.remaining(t) == 0.0
+}
+
+@derive(Copy, Eq, Show)
+enum HotkeyDownResult {
+    Arm
+    DoubleTapLock
+}
+
+@derive(Copy)
+struct HotkeyGesture {
+    pub has_down: bool = false
+    pub down_at: f64 = 0.0
+    pub has_last_tap: bool = false
+    pub last_tap_up: f64 = 0.0
+    pub chorded: bool = false
+}
+
+fn HotkeyGesture.key_down(mut g: HotkeyGesture, t: f64) -> HotkeyDownResult {
+    if g.has_last_tap && (t - g.last_tap_up) <= HOTKEY_DOUBLE_TAP_SEC {
+        g.has_last_tap = false
+        g.has_down = false
+        g.chorded = false
+        return .DoubleTapLock
+    }
+    g.has_down = true
+    g.down_at = t
+    g.chorded = false
+    .Arm
+}
+
+fn HotkeyGesture.cancel_chord(mut g: HotkeyGesture) {
+    g.chorded = true
+    g.has_down = false
+    g.has_last_tap = false
+}
+
+fn HotkeyGesture.should_trigger_hold(g: HotkeyGesture, t: f64) -> bool {
+    !g.chorded && g.has_down && (t - g.down_at) >= HOTKEY_HOLD_DELAY_SEC
+}
+
+fn HotkeyGesture.key_up(mut g: HotkeyGesture, t: f64, was_capturing: bool) {
+    let had_down = g.has_down
+    let start = g.down_at
+    let was_chorded = g.chorded
+    g.has_down = false
+    g.chorded = false
+    if !was_capturing && !was_chorded && had_down && (t - start) <= HOTKEY_MAX_TAP_SEC {
+        g.has_last_tap = true
+        g.last_tap_up = t
+    } else {
+        g.has_last_tap = false
+    }
+}
+
+fn HotkeyGesture.reset(mut g: HotkeyGesture) {
+    g.has_down = false
+    g.has_last_tap = false
+    g.chorded = false
+}
+
+@derive(Copy)
+struct ComboHotkeyGesture {
+    pub active: bool = false
+    pub down_at: f64 = 0.0
+}
+
+fn ComboHotkeyGesture.down(mut g: ComboHotkeyGesture, t: f64) {
+    g.active = true
+    g.down_at = t
+}
+
+// 长按松开即结束。短按保持连续听写。
+fn ComboHotkeyGesture.up(mut g: ComboHotkeyGesture, t: f64) -> bool {
+    let was_active = g.active
+    let start = g.down_at
+    g.active = false
+    was_active && (t - start) >= COMBO_HOLD_THRESHOLD_SEC
+}
+
+struct TranscriptPart {
+    pub start: f64
+    pub end: f64
+    pub value: str
+    pub is_final: bool
+}
+
+struct Transcript {
+    priv parts: Vec<TranscriptPart> = []
+}
+
+fn parts_overlap(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool {
+    let diff = a_start - b_start
+    let ad = if diff < 0.0 { -diff } else { diff }
+    ad < 0.00005 || (a_start < b_end - 0.00005 && a_end > b_start + 0.00005)
+}
+
+fn Transcript.accept(mut tr: Transcript, start: f64, end: f64, value: str, is_final: bool) {
+    let e = if end > start + 0.0001 { end } else { start + 0.0001 }
+    if !is_final {
+        for i in 0..tr.parts.len() {
+            if tr.parts[i].is_final && parts_overlap(tr.parts[i].start, tr.parts[i].end, start, e) {
+                return
+            }
+        }
+    }
+    let kept: Vec<TranscriptPart> = []
+    for i in 0..tr.parts.len() {
+        let p = tr.parts[i]
+        if !parts_overlap(p.start, p.end, start, e) {
+            kept.push(TranscriptPart {
+                start: p.start
+                end: p.end
+                value: p.value.clone()
+                is_final: p.is_final
+            })
+        }
+    }
+    kept.push(TranscriptPart {
+        start
+        end: e
+        value: value.clone()
+        is_final
+    })
+    // 按片段开始时间插入排序。
+    let n = kept.len()
+    for i in 1..n {
+        loop (j: u64 = i) {
+            if j == 0 { break }
+            if kept[j - 1].start <= kept[j].start { break }
+            kept.swap(j - 1, j)
+            continue(j - 1)
+        }
+    }
+    tr.parts = move kept
+}
+
+fn clean_cjk_spacing(input: str) -> str {
+    let out = ""
+    let pending_spaces = 0u64
+    let i = 0u64
+    let n = input.len()
+    while (i < n) {
+        let b = input.byte(i)
+        if b == ' ' || b == '\t' {
+            pending_spaces += 1
+            i += 1
+            continue
+        }
+        // 仅检查三字节中文标点。 ，。！？、：；）】
+        let is_cjk_punct = if (b & 0xF0) == 0xE0 && i + 3 <= n {
+            let s = input[i..i + 3]
+            s == "，" || s == "。" || s == "！" || s == "？" || s == "、" || s == "：" || s == "；" || s == "）" || s == "】"
+        } else {
+            false
+        }
+        if !is_cjk_punct && pending_spaces > 0 {
+            for _ in 0..pending_spaces { out.push(" ") }
+        }
+        pending_spaces = 0
+        let step = if (b & 0x80) == 0 { 1u64 }
+            else if (b & 0xE0) == 0xC0 { 2u64 }
+            else if (b & 0xF0) == 0xE0 { 3u64 }
+            else { 4u64 }
+        let end = if i + step <= n { i + step } else { n }
+        out.push(input[i..end])
+        i = end
+    }
+    out.trim().clone()
+}
+
+fn Transcript.text(tr: Transcript) -> str {
+    let raw = ""
+    for i in 0..tr.parts.len() {
+        raw.push(tr.parts[i].value)
+    }
+    clean_cjk_spacing(raw)
+}
+
+test "hold timer and jitter reset" {
+    let h = Hold {}
+    h.down(100.0, 100.0, 1.0, 1.5)
+    assert(h.progress(1.05) is .None)
+    assert(h.progress(1.75) is .Some(_))
+    assert(!h.due(2.4))
+    assert(h.due(2.5))
+    h.moved(120.0, 100.0)
+    assert(!h.active)
+}
+
+test "hotkey hold and double tap lock" {
+    let g = HotkeyGesture {}
+    assert(g.key_down(1.0) == .Arm)
+    assert(!g.should_trigger_hold(1.18))
+    assert(g.should_trigger_hold(1.25))
+    g.key_up(1.15, false)
+    assert(g.key_down(1.50) == .DoubleTapLock)
+    g.reset()
+    assert(g.key_down(2.0) == .Arm)
+    g.cancel_chord()
+    assert(!g.should_trigger_hold(2.5))
+}
+
+test "combo hotkey short tap locks and hold finishes" {
+    let c = ComboHotkeyGesture {}
+    c.down(1.0)
+    assert(!c.up(1.2))
+    c.down(2.0)
+    assert(c.up(2.4))
+}
+
+test "transcript overlap merge and cjk punctuation" {
+    let tr = Transcript {}
+    tr.accept(0.0, 1.0, "你好 ", false)
+    tr.accept(0.0, 1.0, "你好 ，世界 ！", true)
+    tr.accept(0.0, 1.0, "旧预览", false)
+    assert(tr.text() == "你好，世界！")
+}

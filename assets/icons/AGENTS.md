@@ -20,6 +20,11 @@
 - ai-qwen.png · qwen 品牌标记
 - ai-siliconcloud.png · siliconcloud 品牌标记
 - ai-zhipu.png · zhipu 品牌标记
+- app-capwise.png · Capwise 应用图标。保留原色。
+- app-rockshot.png · Rockshot 应用图标。保留原色。
+- app-subcast.png · SubCast 应用图标。保留原色。
+- app-sip.png · Sip 应用图标。保留原色。
+- layout-grid.png · 更多应用侧栏图标
 - audio-lines.png · audio-lines 字形
 - check.png · check 字形
 - chevron-down.png · chevron-down 字形

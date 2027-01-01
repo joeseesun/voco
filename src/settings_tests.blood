@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: 检查两平台的清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -148,8 +148,8 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
     let st = voco.AppState { tab: .Voice }
     st.cfg.asr_mode = "local"
     st.local_asr_models = [
-        voco.local_asr.LocalAsrModel { id: "m0", name: "SenseVoice", engine: "sensevoice-onnx", path: "", runner_path: "builtin", size_mb: 230, source: "内置", note: "中英日韩粤", installed: true, downloadable: false, ready: true },
-        voco.local_asr.LocalAsrModel { id: "m1", name: "Paraformer", engine: "paraformer", path: "/tmp/p.gguf", runner_path: "/tmp/c", size_mb: 122, source: "Sip", note: "中文低延迟", installed: true, downloadable: true, ready: true },
+        voco.local_asr.LocalAsrModel { id: "m0", name: "SenseVoice Small", engine: "sensevoice-onnx", path: "", runner_path: "builtin", size_mb: 240, source: "Voco", note: "中英日韩粤", installed: true, downloadable: false, ready: true },
+        voco.local_asr.LocalAsrModel { id: "m1", name: "TinyASR 中文极速", engine: "tinyasr", path: "/tmp/tinyasr-zh.tzf", runner_path: "builtin", size_mb: 47, source: "Sip", note: "中文低延迟", installed: true, downloadable: true, ready: true },
         voco.local_asr.LocalAsrModel { id: "m2", name: "TinyASR 英文极速", engine: "tinyasr", path: "", runner_path: "builtin", size_mb: 32, source: "可下载", note: "英文听写", installed: false, downloadable: true, ready: false },
     ]
     let shell = ui.FakeShell {}
@@ -187,12 +187,14 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
         st.browsing_cloud = false
     }
 
-    // 2. Local ASR model row (lm_1) — clicking left side selects model 1; Download button triggers DownloadLocalAsr(2)
+    // 2. 折叠不改变行下标。展开后选择下载，收起后仍能取消。
     st.cfg.asr_mode = "local"
     st.cfg.local_asr_id = "m0"
     scene.invalidate()
     let _ = scene.step_with(st, mut shell, text, draw)
-    let lm1_id = ui.Id.root().child("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("loc_sec").child("loc_card").child("lm_row_1").child("lm_1")
+    let card = ui.key("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("loc_sec").child("loc_card")
+    let lm1_id = card.child("lm_row_1").child("lm_1")
+    assert(scene.rect_of(card.child("lm_row_2")) is .None)
     if scene.rect_of(lm1_id) is .Some(rect) {
         let tape = ui.Tape { steps: [
             ui.Input.Move { x: rect.x + 12.0, y: rect.y + rect.h * 0.5 },
@@ -204,10 +206,18 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
             move cmds
         })
         assert(st.cfg.local_asr_id == "m1")
-    } else {
-        assert(false)
-    }
-    let dl2_id = ui.Id.root().child("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("loc_sec").child("loc_card").child("lm_row_2").child("lm_dl_2")
+    } else { assert(false) }
+    if scene.rect_of(card.child("more")) is .Some(r) {
+        let x = r.x + 8.0
+        let y = r.y + r.h * 0.5
+        let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+        let _ = tape.run_with(mut scene, mut st, mut shell, text, draw, |mut s, move m, move cmds| {
+            if m is .ToggleLocalAsrList { s.local_asr_expanded = !s.local_asr_expanded }
+            move cmds
+        })
+        assert(st.local_asr_expanded && st.cfg.local_asr_id == "m1")
+    } else { assert(false) }
+    let dl2_id = card.child("lm_row_2").child("lm_dl_2")
     if scene.rect_of(dl2_id) is .Some(rect) {
         let tape = ui.Tape { steps: [
             ui.Input.Move { x: rect.x + rect.w * 0.5, y: rect.y + rect.h * 0.5 },
@@ -219,9 +229,19 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
             move cmds
         })
         assert(st.downloading_asr_id == "m2")
-    } else {
-        assert(false)
-    }
+        st.local_asr_expanded = false
+        scene.invalidate()
+        let _ = scene.step_with(st, mut shell, text, draw)
+        assert(scene.rect_of(card.child("lm_row_2").child("lm_cancel_2")) is .Some(_))
+        assert(scene.rect_of(card.child("more")) is .None)
+        st.downloading_asr_id = ""
+        st.local_asr_models[2].ready = true
+        st.cfg.local_asr_id = "m2"
+        scene.invalidate()
+        let _ = scene.step_with(st, mut shell, text, draw)
+        assert(scene.rect_of(card.child("lm_row_1")) is .None)
+        assert(scene.rect_of(card.child("lm_row_2").child("lm_act_2")) is .Some(_))
+    } else { assert(false) }
 
     // 3. Models mode card (mc_cli) — top-left & center switch to Agents
     st.tab = .Models
@@ -716,5 +736,64 @@ test "Antigravity 的四档选择在两平台最窄窗口内可点击并返回�
             })
             assert(s.edit_agent_model == "g-xhigh")
         } else { assert(false) }
+    }
+}
+
+test "小窗口显示 SenseVoice 进度与临时听写，失败可重试" {
+    let s = voco.AppState { tab: .Voice, downloading_asr_id: "sensevoice-builtin", downloading_asr_pct: 50 }
+    s.local_asr_models = [voco.local_asr.LocalAsrModel {
+        id: "sensevoice-builtin", name: "SenseVoice Small", engine: "sensevoice-onnx",
+        path: "", runner_path: "builtin", size_mb: 240, source: "Voco", note: "",
+        installed: false, downloadable: true, ready: false
+    }]
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let text = ui.OutlineText {}
+    let header = ui.Id.root().child("root").child("pane").child("topbar")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(header.child("sv_apple")) is .Some(_))
+    let bar = scene.rect_of(header.child("sv_progress").child("track").child("bar"))
+    assert(bar is .Some(_))
+    if bar is .Some(r) { assert(r.w >= 59.0 && r.w <= 61.0) }
+    s.cfg.asr_mode = "cloud"
+    s.downloading_asr_id = ""
+    s.sv_error = "下载失败"
+    let failed = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let _ = failed.step_with(s, mut shell, text, draw)
+    assert(failed.rect_of(header.child("sv_apple")) is .None)
+    assert(failed.rect_of(header.child("sv_retry")) is .Some(_))
+    s.sv_ready = true
+    let ready = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let _ = ready.step_with(s, mut shell, text, draw)
+    assert(ready.rect_of(header.child("sv_progress")) is .None)
+}
+
+test "两平台最窄窗口显示全部音色，试听取消不改变开关" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let s = voco.AppState { tab: .Basic, platform: platform, has_mic: true, has_ax: true }
+        if platform is .Windows { s.cfg.theme = "dark" }
+        let panel = ui.key("root").child("pane").child(tab_name(.Basic)).child("body_inner").child("basic").child("smart_sec").child("smart_card").child("sounds")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let last = panel.child("style").child("style_4")
+        if scene.rect_of(last) is .Some(end) { assert(end.x + end.w <= 704.0) }
+        else { assert(false) }
+        if scene.rect_of(panel.child("preview").child("cancel")) is .Some(r) {
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
+                if msg is .PreviewSound(cue) { if cue == 2 { state.last_text = "取消" } }
+                if msg is .ToggleSound { state.cfg.sound_enabled = false }
+                move cmds
+            })
+            assert(s.last_text == "取消" && s.cfg.sound_enabled)
+        } else { assert(false) }
+        s.cfg.sound_enabled = false
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(panel) is .None)
     }
 }

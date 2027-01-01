@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、语音模型、字标和图标句柄。
-// [OUTPUT]: 记录可用朗读库。定义工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
+// [OUTPUT]: 记录可用朗读库。定义更多应用页、图标与外链消息。持有最近输入的临时选择和导出动作。保存离线列表的临时展开状态。持有教程播放状态和消息。定义提示音选择和试听消息。定义 SenseVoice 准备状态、工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
 // [POS]: 分离朗读、识别配置草稿和生效设置。缓存录音、重试队列和原文复制状态。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -35,6 +35,7 @@ pub enum AppTab {
     ReadAloud
     History
     About
+    MoreApps
 }
 
 @derive(Copy, Eq)
@@ -82,11 +83,14 @@ pub enum TtsKeyMode { View, Replace, ConfirmRemoval }
 
 pub enum Msg {
     Tick
+    Tutorial(GuideAction)
     Write(WritingAction)
     SelectTab(AppTab)
     SelectModelSub(ModelSubTab)
     ToggleEnabled
     OpenInputPanel(InputPanel)
+    History(HistoryAction)
+    ExportHistory(HistoryFormat)
     AskClearHistory(bool)
     ToggleTheme
     SetThemeDark(bool)
@@ -126,6 +130,9 @@ pub enum Msg {
     ToggleLaunchLogin
     ToggleHaptics
     ToggleSound
+    SetSoundStyle(u64)
+    SetSoundLevel(u64)
+    PreviewSound(i32)
     ToggleMuteDuringRecord
     SaveProxy
 
@@ -168,6 +175,7 @@ pub enum Msg {
 
     // ASR
     SetAsrModeCloud(bool)
+    ToggleLocalAsrList
     ScanLocalAsr
     SelectLocalAsr(u64)
     DownloadLocalAsr(u64)
@@ -196,7 +204,7 @@ pub enum Msg {
     ClearTtsKey
 
     // Links & text edits
-    OpenUrl(u64)
+    OpenUrl(str)
     EditField { field: FieldId, value: str }
 }
 
@@ -261,6 +269,7 @@ pub struct VocoIcons {
     pub cpu: IconVariants
     pub audio_lines: IconVariants
     pub info: IconVariants
+    pub grid: IconVariants
     // Header & status
     pub moon: IconPair
     pub sun: IconPair
@@ -321,6 +330,7 @@ pub fn VocoIcons.none() -> VocoIcons {
         cpu: iv
         audio_lines: iv
         info: iv
+        grid: iv
         moon: ip
         sun: ip
         pause: ip
@@ -369,17 +379,24 @@ pub struct VocoImages {
     pub icon_comic: ui.ImageId
     pub qr_wechat: ui.ImageId
     pub qr_reward: ui.ImageId
+    pub capwise: ui.ImageId = ui.ImageId.none()
+    pub rockshot: ui.ImageId = ui.ImageId.none()
+    pub subcast: ui.ImageId = ui.ImageId.none()
+    pub sip: ui.ImageId = ui.ImageId.none()
 }
 
 pub struct AppState {
     pub platform: DesktopPlatform = .Mac
+    pub guide: Guide = Guide {}
     pub tab: AppTab = .Dictate
     pub model_tab: ModelSubTab = .Api
     pub cfg: voco.config.AppConfig = voco.config.AppConfig {}
     pub shelf: Shelf = Shelf {}
     pub shelf_readable: bool = true
+    pub selection: HistorySelection = HistorySelection {}
     pub history: voco.core.TranscriptHistory = voco.core.TranscriptHistory {}
     pub agents: Vec<voco.agents.DetectedAgent> = []
+    pub local_asr_expanded: bool = false
     pub local_asr_models: Vec<voco.local_asr.LocalAsrModel> = []
     pub imgs: VocoImages = VocoImages {
         icon_default: ui.ImageId.none()
@@ -400,6 +417,7 @@ pub struct AppState {
     pub input_level: i32 = 0
     pub confirming_clear: bool = false
     pub sv_ready: bool = false
+    pub sv_error: str = ""
     pub last_text: str = ""
     pub last_latency_ms: i32 = 0
     pub last_app_ctx: str = ""
