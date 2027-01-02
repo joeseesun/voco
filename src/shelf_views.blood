@@ -1,0 +1,64 @@
+// [INPUT]: 读取收纳快照、显隐偏好、连续收纳和页面反馈。
+// [OUTPUT]: 提供收纳开关、内容列表、复制与移除确认。原始下标标识条目。
+// [POS]: 设置窗口的收纳篮正文。顶栏负责打开桌面浮窗。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn draw_shelf(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let card = st_card_grouped(p, mut v)
+    let muted = st_muted(p, mut v)
+    let label = st_label(p, mut v)
+    let hidden = s.cfg.shelf_auto_hide
+    let collect = s.cfg.collect_to_shelf
+    let edge = if s.platform is .Mac { "在屏幕右缘中段稍停即可唤出。" } else { "在屏幕右缘稍停即可唤出。" }
+    v.col("shelf_options", ui.Box { w: .Fill, style: card }) { mut v =>
+        toggle_row(p, mut v, "collect", "连续收纳", if collect { "每句都收下，关闭后恢复粘贴。" } else { "听写时按 Tab，只收下这一句。" }, collect, .ShelfAction(.Collect))
+        divider(p, mut v, "line")
+        toggle_row(p, mut v, "hide", "自动隐藏小篮子", edge, hidden, .ShelfAction(.Hide(!hidden)))
+    }
+    if !s.shelf_readable {
+        let warn = st_warn(p, mut v)
+        v.text("shelf_error", "无法读取本机收纳篮。新内容仅在本次运行中保留。", warn)
+    }
+    let n = s.shelf.entries.len()
+    if n == 0 {
+        v.col("empty_shelf", ui.Box { w: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(0.0, 40.0) }) { mut v =>
+            v.text("title", "收纳篮还是空的", label)
+            v.text("hint", if collect { "下一句听写会自动出现在这里。" } else { "听写时按 Tab，或从「最近输入」存入一条内容。" }, muted)
+        }
+        return
+    }
+    v.row("shelf_header", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+        v.text("title", "已收纳", label)
+        v.text("count", "${n} 条", muted)
+        v.spacer("space", .Fill, .Fixed(1.0))
+        ghost_btn(p, mut v, "copy_all", if s.shelf_page.copied is .All { "已复制" } else { "全部复制" }, .ShelfAction(.Copy(.All)))
+    }
+    let body = st_body(p, mut v)
+    let dark = s.cfg.theme == "dark"
+    let shown = if n < s.shelf_page.limit { n } else { s.shelf_page.limit }
+    v.col("shelf_entries", ui.Box { w: .Fill, style: card }) { mut v =>
+        for pos in 0..shown {
+            let i = n - 1 - pos
+            if pos > 0 { divider(p, mut v, "line_${i}") }
+            v.row("item_${i}", ui.Box { w: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 9.0) }) { mut v =>
+                v.col("body", ui.Box { w: .Fill }) { mut v =>
+                    v.text("text", s.shelf.entries[i], body)
+                }
+                if s.shelf_page.removing == voco.ShelfTarget.Entry(i) {
+                    ghost_btn(p, mut v, "confirm", "确认移除", .ShelfAction(.Remove(i)))
+                    quiet_btn(p, mut v, "cancel", "取消", .ShelfAction(.AskRemove(.None)))
+                } else {
+                    let copied = s.shelf_page.copied == voco.ShelfTarget.Entry(i)
+                    let icon = if copied { s.icons.check_ok.pick(dark) } else { s.icons.copy.pick(dark) }
+                    icon_square_btn(p, mut v, "copy", icon, "复制", 15.0, .ShelfAction(.Copy(.Entry(i))))
+                    v.describe_label(if copied { "已复制" } else { "复制这一条" })
+                    quiet_btn(p, mut v, "remove", "移除", .ShelfAction(.AskRemove(.Entry(i))))
+                }
+            }
+        }
+    }
+    if shown < n {
+        ghost_btn(p, mut v, "more_shelf", "显示更早的内容", .ShelfAction(.More))
+    }
+}

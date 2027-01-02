@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实标注视图、合成按键、虚拟屏幕和私有剪贴板。
-// [OUTPUT]: 检查两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
+// [OUTPUT]: 检查授权与设置跳转、两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
 // [POS]: shelf.m 的独立离屏进程。禁止显示窗口和请求屏幕权限。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface ShotKeys : AnnotationDictation
@@ -100,7 +100,43 @@ static NSUInteger shotRed(NSBitmapImageRep *bitmap, NSRect box) {
     return count;
 }
 
+// ==== 仅截获设置链接。禁止离屏测试打开真实窗口 ====
+static NSUInteger shotOpens;
+static BOOL shotCanOpen;
+static BOOL shotOpenSettings(id obj, SEL op, NSURL *url) {
+    assert(NSThread.isMainThread);
+    assert([url.absoluteString isEqual:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]);
+    shotOpens++;
+    return shotCanOpen;
+}
+
+static void checkShotPermission(void) {
+    Method open = class_getInstanceMethod(NSWorkspace.class,@selector(openURL:));
+    IMP original = method_setImplementation(open,(IMP)shotOpenSettings);
+    NSInteger revision = testBoard.changeCount;
+    __block NSString *message = nil;
+    captureMarkedScreens(@[],^(NSString *value){ message=value; });
+    assert([message containsString:@"没有标注"] && !shotRequests && !shotOpens);
+    shotAllowed=YES;
+    assert(!shotPermissionHint() && !shotRequests && !shotOpens);
+    shotAllowed=NO;
+    shotGrant=YES;
+    assert([shotPermissionHint() containsString:@"已授权"] && shotRequests==1 && !shotOpens);
+    shotGrant=NO;
+    shotCanOpen=YES;
+    assert([shotPermissionHint() containsString:@"请允许 Voco"] && shotRequests==2 && shotOpens==1);
+    shotCanOpen=NO;
+    assert([shotPermissionHint() containsString:@"隐私与安全"] && shotRequests==3 && shotOpens==2);
+    assert(shotAccessDenied([NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorUserDeclined userInfo:nil]));
+    assert(!shotAccessDenied([NSError errorWithDomain:NSCocoaErrorDomain code:SCStreamErrorUserDeclined userInfo:nil]));
+    assert(!shotAccessDenied([NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorMissingEntitlements userInfo:nil]));
+    assert(!shotAccessDenied(nil) && testBoard.changeCount==revision);
+    method_setImplementation(open,original);
+    puts("OK: no marks, granted, first grant, denied, recording settings link, fallback and capture errors");
+}
+
 static void testAnnotationShot(void) {
+    checkShotPermission();
     g_haptics_enabled = NO;
     g_sound_enabled = NO;
     method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)shotSkipFront);

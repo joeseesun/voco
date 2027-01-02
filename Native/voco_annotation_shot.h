@@ -1,5 +1,5 @@
-// [INPUT]: 读取当前空间的标注视图、屏幕坐标和 ScreenCaptureKit 单帧。
-// [OUTPUT]: 只截有标注的屏幕。叠加箭头和文字，复制一张 PNG。
+// [INPUT]: 读取当前空间的标注视图、屏幕坐标、录屏授权和 ScreenCaptureKit 单帧。
+// [OUTPUT]: 授权不足时打开录屏设置。只截有标注的屏幕。叠加箭头和文字，复制一张 PNG。
 // [POS]: 由 voco_annotations.m 引入。主线程冻结视图，后台拼图和编码。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <ImageIO/ImageIO.h>
@@ -8,6 +8,7 @@
 @interface VocoShotLayer : NSObject
 @property(nonatomic) NSRect frame;
 @property(nonatomic,strong) NSBitmapImageRep *bitmap;
+@property(nonatomic) BOOL accessDenied;
 @end
 @implementation VocoShotLayer
 @end
@@ -80,6 +81,24 @@ static NSString *copyMarkedPNG(NSData *png, NSPasteboard *board, NSInteger revis
     return [board setData:png forType:NSPasteboardTypePNG] ? @"已复制标注截图 · ⌘V 粘贴" : @"复制截图失败，请重试";
 }
 
+// ==== 请求授权或跳转后结束本次操作，避免把系统设置截进图片 ====
+static NSString *openShotPrivacy(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+    if (![NSWorkspace.sharedWorkspace openURL:url])
+        return @"请打开系统设置 → 隐私与安全 → 录屏与系统录音，允许 Voco";
+    return @"请允许 Voco 录屏，再连按两次右 Option";
+}
+
+static NSString *shotPermissionHint(void) {
+    if (CGPreflightScreenCaptureAccess()) return nil;
+    if (CGRequestScreenCaptureAccess()) return @"已授权，请再次连按两次右 Option";
+    return openShotPrivacy();
+}
+
+static BOOL shotAccessDenied(NSError *error) {
+    return [error.domain isEqualToString:SCStreamErrorDomain] && error.code == SCStreamErrorUserDeclined;
+}
+
 // ==== 先固定标注，再异步取各屏底图。缺少任意一屏时不交付残图 ====
 static void captureMarkedScreens(NSArray<VocoAnnotation *> *notes, void (^done)(NSString *)) {
     NSMutableArray<VocoAnnotation *> *visible = [NSMutableArray array];
@@ -87,11 +106,8 @@ static void captureMarkedScreens(NSArray<VocoAnnotation *> *notes, void (^done)(
         if (visibleMark(note)) [visible addObject:note];
     }
     if (!visible.count) { done(@"当前桌面没有标注"); return; }
-    if (!CGPreflightScreenCaptureAccess()) {
-        done(CGRequestScreenCaptureAccess() ? @"已授权，请再次连按右 Option" :
-            @"请在系统设置的「隐私与安全性」允许 Voco 录屏");
-        return;
-    }
+    NSString *hint = shotPermissionHint();
+    if (hint) { done(hint); return; }
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     NSInteger revision = board.changeCount;
     NSMutableArray<VocoShotLayer *> *marks = [NSMutableArray array];
@@ -122,6 +138,12 @@ static void captureMarkedScreens(NSArray<VocoAnnotation *> *notes, void (^done)(
     pid_t pid = NSProcessInfo.processInfo.processIdentifier;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
+        if (error) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                done(shotAccessDenied(error) ? openShotPrivacy() : @"截图失败，请重试");
+            });
+            return;
+        }
         NSMutableArray<SCWindow *> *excluded = [NSMutableArray array];
         for (SCWindow *window in content.windows) {
             // 保留设置主窗口，去掉原标注、收纳篮和状态浮窗。
@@ -140,12 +162,20 @@ static void captureMarkedScreens(NSArray<VocoAnnotation *> *notes, void (^done)(
             dispatch_group_enter(group);
             [SCScreenshotManager captureImageWithFilter:filter configuration:config
                 completionHandler:^(CGImageRef image, NSError *failure) {
+                layer.accessDenied = shotAccessDenied(failure);
                 if (image && !failure) layer.bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
                 dispatch_group_leave(group);
             }];
         }
         dispatch_group_notify(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            NSData *png = error ? nil : markedPNG(screens.allValues,marks);
+            // 多屏同时拒绝时只打开一次设置，不写入残图。
+            for (VocoShotLayer *screen in screens.allValues) {
+                if (screen.accessDenied) {
+                    dispatch_async(dispatch_get_main_queue(),^{ done(openShotPrivacy()); });
+                    return;
+                }
+            }
+            NSData *png = markedPNG(screens.allValues,marks);
             dispatch_async(dispatch_get_main_queue(),^{ done(copyMarkedPNG(png,board,revision)); });
         });
     }];
