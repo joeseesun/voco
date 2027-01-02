@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # [INPUT]: 读取打包版本、发布者公钥、官网版本和 GitHub 签名清单。
-# [OUTPUT]: 两种安装方式均在用户目录准备新版。下次启动选择已验证的新版本。
+# [OUTPUT]: 重装不完整的更新。保留运行版本。两种安装方式均在用户目录准备新版。下次启动选择已验证的新版本。
 # [POS]: 启动不等待网络。仅 GTK 的独立检查进程联网。系统目录保持只读。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import os
@@ -19,12 +19,18 @@ def version(text):
     return tuple(map(int, fields))
 
 
+def complete(folder, release):
+    return ((folder / 'version').read_text().strip() == release and
+            all((folder / name).is_file() for name in ('voco-bin', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco')) and
+            os.access(folder / 'voco-bin', os.X_OK) and os.access(folder / 'voco', os.X_OK))
+
+
 def selected(base, data):
     try:
         latest = (data / 'current').read_text().strip()
         if version(latest) > version((base / 'version').read_text().strip()):
             folder = data / latest
-            if os.access(folder / 'voco-bin', os.X_OK) and (folder / 'version').read_text().strip() == latest:
+            if complete(folder, latest):
                 return folder
     except (OSError, ValueError):
         pass
@@ -70,15 +76,17 @@ def install(work, data, key, release, fetch):
     folder = work / 'voco'
     with tarfile.open(archive, 'r:gz') as tar:
         tar.extractall(work, filter='data')
-    if (folder / 'version').read_text().strip() != release:
-        raise ValueError('程序版本不符')
-    for name in ['voco-bin', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco']:
-        if not (folder / name).is_file():
-            raise ValueError('更新包不完整')
+    if not complete(folder, release):
+        raise ValueError('程序版本不符或更新包不完整')
     check = subprocess.check_output([folder / 'voco-bin', '--version'], timeout=15, text=True)
     if check.strip() != 'Voco ' + release:
         raise ValueError('程序验证失败')
-    folder.rename(data / release)
+    # 只替换更新器自己留下的同版本残包。不会覆盖运行中的版本。
+    (folder / '.voco-update').write_text(release)
+    dest = data / release
+    if dest.exists() and not dest.is_symlink() and (dest / '.voco-update').read_text() == release:
+        dest.rename(work / 'incomplete')
+    folder.rename(dest)
     pointer = work / 'current'
     pointer.write_text(release)
     pointer.replace(data / 'current')
@@ -96,10 +104,22 @@ def update(base, data, fetch=download):
         fetch('https://voco.qiaomu.ai/release.json', site, 65536)
         row = next(r for r in json.loads(site.read_bytes())['platforms'] if r['id'] == 'linux-x64')
         release = row['version']
-        current = (selected(base, data) / 'version').read_text().strip()
+        active = selected(base, data)
+        current = (active / 'version').read_text().strip()
         if version(release) > version(current):
             install(work, data, base / 'update.pem', release, fetch)
             current = release
+            # 已经运行新版时才回收更早的完整包。保留当前程序和下一版。
+            if base.parent == data:
+                import shutil
+                for old in data.iterdir():
+                    try:
+                        if (not old.is_symlink() and old.is_dir() and old != active and
+                                version(old.name) < version(base.name) and
+                                (old / '.voco-update').read_text() == old.name):
+                            shutil.rmtree(old)
+                    except (ValueError, OSError):
+                        continue
         return ('已是最新版本' if current == (base / 'version').read_text().strip()
                 else current + ' 已就绪，重启后生效')
 

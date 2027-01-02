@@ -1,5 +1,5 @@
 # [INPUT]: 临时发布者、模拟官网和可执行的本机测试包。
-# [OUTPUT]: 验证跨版本选择、签名、损坏回退和禁止降级。
+# [OUTPUT]: 拒绝签名不符的清单。修复残包。验证跨版本选择、签名、损坏回退和禁止降级。
 # [POS]: 使用真实发布脚本。全程禁止读取正式密钥或访问网络。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import hashlib
@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (stage / 'voco-bin').chmod(0o755)
     for name in ['voco', 'model.int8.onnx', 'tokens.txt', 'update.pem']:
         (stage / name).touch()
+    (stage / 'voco').chmod(0o755)
     deb = root / 'Voco-1.1.6-linux-x64.deb'
     deb.write_bytes(b'deb')
     archive = root / 'Voco-1.1.6-linux-x64.tar.gz'
@@ -54,15 +55,19 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             assert '/linux-v1.1.6/' in url
             shutil.copy(root / url.split('/')[-1], dest)
+            if damaged == 'signature' and dest.name == 'manifest':
+                doc = json.loads(dest.read_bytes())
+                doc['signature'] = 'AA=='
+                dest.write_text(json.dumps(doc))
             if dest.name == damaged:
                 dest.write_bytes(b'{}')
 
     advertised = '1.1.6'
-    for damaged in ['manifest', 'portable.tar.gz']:
+    for damaged in ['manifest', 'signature', 'portable.tar.gz']:
         try:
             client['update'](base, data, fetch)
             raise AssertionError('损坏包不能安装')
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, subprocess.CalledProcessError):
             assert client['selected'](base, data) == base
     damaged = ''
     assert '1.1.6' in client['update'](base, data, fetch)
@@ -71,4 +76,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert '1.1.6' in client['update'](base, data, fetch)
     (data / '1.1.6/voco-bin').unlink()
     assert client['selected'](base, data) == base
+    advertised = '1.1.6'
+    assert '1.1.6' in client['update'](base, data, fetch)
+    assert client['selected'](base, data) == data / '1.1.6'
     print('OK: Linux update, verified install, restart selection, no downgrade, fallback')
