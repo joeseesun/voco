@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- [INPUT] 构建脚本注入版本和功能数据。
-     [OUTPUT] 提供产品介绍、演示、分平台下载、Windows 增量包和 GitHub 发布记录。
+     [OUTPUT] 提供按需播放的介绍片、功能演示、分平台下载、Windows 增量包和 GitHub 发布记录。
      [POS] 官网唯一 HTML 模板。
      [PROTOCOL]: Update this header on change, then check AGENTS.md -->
 <html lang="zh-CN">
@@ -52,7 +52,7 @@
 <h1>开口说，<br>落笔成文<span>。</span></h1>
 <p>写邮件、回消息、记灵感。按住说话，松开后，Voco 把整理好的文字送到光标处。</p>
 <div class="actions"><a class="btn primary" href="#download"><svg><use href="#arrow"/></svg>查看下载版本</a>
-<a class="btn outline" href="#features"><svg><use href="#play"/></svg>看演示</a></div>
+<a class="btn outline" id="intro" href="https://voco.qiaomu.ai/media/voco-intro.mp4" aria-label="播放 Voco 介绍片《键盘今天能下班吗？》，约两分钟"><svg aria-hidden="true"><use href="#play"/></svg>看演示 <small>2:06</small></a></div>
 </div>
 <img class="art" src="/media/writer.webp" alt="说出口的话化成纸带，落在电脑屏幕上" width="1536" height="1024" fetchpriority="high">
 </section>
@@ -94,6 +94,13 @@
 <button title="关注向阳乔木" aria-label="关注向阳乔木" data-qr="follow.jpg"><svg><path d="M5 16a8 8 0 1 1 6 2L5 21l1-4Z"/><circle cx="9" cy="10" r=".7"/><circle cx="15" cy="10" r=".7"/></svg></button>
 <button title="打赏支持" aria-label="打赏支持" data-qr="reward.png"><svg><path d="M12 21 3 12a5.7 5.7 0 0 1 9-7 5.7 5.7 0 0 1 9 7Z"/></svg></button></div>
 </div></footer>
-<dialog aria-labelledby="light-title"><div class="viewer"><div><strong id="light-title"></strong><button aria-label="关闭" id="dismiss"><svg><use href="#close"/></svg></button></div><img alt=""><p></p></div></dialog>
+<dialog id="lightbox" aria-labelledby="light-title"><div class="viewer"><div><strong id="light-title"></strong><button aria-label="关闭" id="dismiss"><svg><use href="#close"/></svg></button></div><img alt=""><p></p></div></dialog>
+<dialog id="cinema" aria-labelledby="film-title">
+<div class="viewer">
+<div><strong id="film-title">键盘今天能下班吗？</strong><button aria-label="关闭视频"><svg><use href="#close"/></svg></button></div>
+<video controls playsinline preload="none" aria-labelledby="film-title"></video>
+<p hidden>未能播放。<a target="_blank" rel="noopener">单独打开视频 ↗</a></p>
+</div>
+</dialog>
 </body>
 </html>

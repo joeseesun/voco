@@ -1,8 +1,8 @@
-// [INPUT]: 读取官网模板、展示素材与 github.mjs 校验后的清单。
+// [INPUT]: 读取官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
 // [OUTPUT]: 网页与文本下载入口共用 Windows 签名提示。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-import {readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {dirname,join,resolve} from 'node:path'
 import {verify} from './github.mjs'
@@ -83,7 +83,7 @@ export function render(manifest,out) {
   const title='# Voco 全局语音输入法\n\n> 在邮件、聊天和文档中听写，把整理好的文字送到当前输入框。\n'
   const releases=platforms.map(p=>'- '+p.name+' · '+(p.url?p.version+' [下载]('+p.url+') '+p.bytes+' bytes SHA-256 '+p.sha256+(signatureHint(p)?' · '+signatureHint(p):''):'暂未发布，暂无下载地址')).join('\n')
   const summary=title+'\n## 下载\n\n'+releases+'\n\n[官网]('+base+'/) · [发布清单]('+base+'/release.json) · [使用指南]('+base+'/index.md)\n'
-  const docs=summary+patchInfo+'\n## Mac 开发版演示\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+[...guide.map(row=>row.slice(1)),...faq].map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
+  const docs=summary+patchInfo+'\n\n[观看介绍片《键盘今天能下班吗？》]('+base+'/media/voco-intro.mp4)\n'+'\n## Mac 开发版演示\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+[...guide.map(row=>row.slice(1)),...faq].map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
   write('llms.txt',summary+patchInfo)
   write('llms-full.txt',docs)
   write('index.md','---\ntitle: Voco\nurl: '+base+'/\nlang: zh-CN\nversion: "'+hash(docs).slice(0,10)+'"\nupdated: '+new Date().toISOString().slice(0,10)+'\n---\n'+docs)
@@ -100,6 +100,9 @@ export function render(manifest,out) {
   const version=hash(html+read('sw.js')+files.map(f=>f+hash(readFileSync(out+f))).join()).slice(0,12)
   write('index.html',html.replaceAll('VERSION',version))
   write('sw.js',read('sw.js').replaceAll('VERSION',version).replace('/*ASSETS*/',JSON.stringify(['/',...files.filter(f=>!f.endsWith('.gif')&&!f.endsWith('.css')&&!f.endsWith('.js')&&f!='/release.json'),'/site.js?v='+version,'/site.css?v='+version])))
+  // 介绍片独立部署。生成离线资源表后再复制，避免安装时预下载。
+  const intro = 'media/voco-intro.mp4'
+  if (existsSync(join(here,intro))) cpSync(join(here,intro),join(out,intro))
   console.log('Voco',version,umami?'Umami 已配置':'共享统计故障，未注入追踪脚本')
 }
 

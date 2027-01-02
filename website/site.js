@@ -1,5 +1,5 @@
 // [INPUT]: 使用构建生成的演示、截图和版本描述。
-// [OUTPUT]: 提供示例切换、播放、放大、复制和只读查询。
+// [OUTPUT]: 按需加载介绍片，提供示例切换、播放、放大、复制和只读查询。
 // [POS]: 在静态文稿上增强交互，不读取麦克风。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 const one = selector => document.querySelector(selector)
@@ -35,12 +35,37 @@ for (const button of all('[data-step]')) {
     if (!reduce.matches) answer.animate([{opacity:0},{opacity:1}], {duration:400})
   }
 }
-const dialog = one('dialog')
-const full = one('.viewer img')
+const dialog = one('#lightbox')
+const cinema = one('#cinema')
+const intro = one('#intro')
+const film = one('#cinema video')
+const failure = one('#cinema p')
+one('#cinema a').href = intro.href
+intro.onclick = e => {
+  if (!cinema.showModal || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+  e.preventDefault()
+  failure.hidden = true
+  cinema.showModal()
+  demos.forEach(fn => fn())
+  film.src = intro.href
+  film.play().catch(error => {
+    if (cinema.open && error.name === 'NotSupportedError') failure.hidden = false
+  })
+}
+film.onerror = () => { if (cinema.open && film.hasAttribute('src')) failure.hidden = false }
+one('#cinema button').onclick = () => cinema.close()
+cinema.onclick = e => { if (e.target === cinema) cinema.close() }
+cinema.onclose = () => {
+  if (cinema.open) return
+  film.pause()
+  film.removeAttribute('src')
+  film.load()
+}
+const full = one('#lightbox img')
 function show(title, src, note = '') {
   one('#light-title').textContent = title
-  one('.viewer p').textContent = note
-  one('.viewer').classList.toggle('qr', Boolean(note))
+  one('#lightbox p').textContent = note
+  one('#lightbox .viewer').classList.toggle('qr', Boolean(note))
   full.src = src
   full.alt = title
   dialog.showModal()
@@ -61,7 +86,7 @@ for (const figure of all('figure')) {
   const poster = img.getAttribute('src')
   const gif = poster.replace('.webp','.gif')
   function refresh() {
-    const active = visible && play && !dialog.open && !document.hidden
+    const active = visible && play && !dialog.open && !cinema.open && !document.hidden
     const src = active ? gif : paused || poster
     if (img.getAttribute('src') !== src) img.src = src
     button.textContent = play ? 'Ⅱ　暂停动图' : '▷　播放动图'
