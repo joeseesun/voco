@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -306,6 +306,17 @@ static void testInputHandoff(void) {
 }
 static void testCapture(void) {
     testInputHandoff();
+    assert(strstr(voco_input_status(11,10,0,0),"连接"));
+    assert(strstr(voco_input_status(13,10,0,0),"未收到"));
+    assert(strstr(voco_input_status(16,10,15,0),"静音"));
+    assert(strstr(voco_input_status(17,10,14,14),"中断"));
+    assert(!*voco_input_status(17,10,17,17));
+    int16_t samples[16000] = {0};
+    assert(!voco_has_samples(samples,16000));
+    samples[4000]=samples[12000]=20000;
+    samples[0]=samples[15999]=1;
+    NSData *edges = [NSData dataWithBytes:samples length:sizeof samples];
+    assert(voco_has_samples(samples,16000) && [voco_trim_silence_pcm16(edges) isEqual:edges]);
     for (NSNumber *rate in @[@16000,@44100,@48000]) {
         AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate.doubleValue channels:1];
         VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:format speech:nil];

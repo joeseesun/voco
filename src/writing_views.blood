@@ -1,5 +1,5 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 显示写作快捷键的占用来源。绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
+// [OUTPUT]: 复用最近一次听写原文进行词典试验。显示写作快捷键的占用来源。绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
 // [POS]: 预览不写入配置。词典和应用规则共用 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -95,7 +95,7 @@ fn project_fields(p: Palette, editor: voco.WritingEditor, mut v: ui.View<voco.Ms
         v.text("label","英文拼写",label)
         v.text("tip","选填。多个词用逗号隔开，听写时保留指定的大小写。",note)
     }
-    v.field("value","例如 GitHub，iPhone，ChatGPT",editor.draft.value,ui.FieldSpec { style: if editor.draft.value.is_empty() { hint } else { field } }) { move val => .Write(.Value(move val)) }
+    v.field("value","例如 iTerm2，GPT-4o，Vue.js，C++",editor.draft.value,ui.FieldSpec { style: if editor.draft.value.is_empty() { hint } else { field } }) { move val => .Write(.Value(move val)) }
     v.describe_label("英文拼写")
 }
 
@@ -124,7 +124,12 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         }
         if s.input_panel is .DictionaryPreview {
             v.col("preview",ui.Box { w:.Fill,gap:8.0,style:group }) { mut v =>
-                v.text("title","同一句话的效果 · 只应用已保存的场景词典",note)
+                v.row("source",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>
+                    v.text("title","用听写键试说，或选最近一次原文",note)
+                    if !s.history.originals.is_empty() {
+                        ghost_btn(p,mut v,"last","用最近原文",.EditField { field:.DictionarySample,value:s.history.originals[0].clone() })
+                    }
+                }
                 v.field("sample","输入一句话，例如「我想了解苹果的新品」",s.dictionary_sample,ui.FieldSpec { style:st_field(p,mut v,s.dictionary_sample.is_empty()) }) { move val => .EditField { field:.DictionarySample,value:move val } }
                 if s.dictionary_sample.is_empty() { return }
                 let base = voco.scene_preview(s.writing,"",s.dictionary_sample)

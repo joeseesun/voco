@@ -1,5 +1,5 @@
 // [INPUT]: 使用 Blood 的写作规则、前台应用标识和 AX 局部文字。
-// [OUTPUT]: 列出正在运行的桌面应用和已安装常用工具。锁定本句场景、转写模型和翻译模型。按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
+// [OUTPUT]: 忠实原话仅用于普通听写。列出正在运行的桌面应用和已安装常用工具。锁定本句场景、转写模型和翻译模型。按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
 // [POS]: 原生层只保存运行快照。持久化、模型调用由 Blood 负责。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -112,7 +112,7 @@ static NSString *voco_phrase(NSString *text) {
 
 @interface VocoOutputPlan : NSObject
 @property(nonatomic,copy) NSString *target,*style,*input,*instruction;
-@property(nonatomic) BOOL preview, translating, literal, chat;
+@property(nonatomic) BOOL preview, translating, literal, chat, verbatim;
 @property(nonatomic,copy) NSDictionary *asr,*translation;
 @property(nonatomic) NSInteger scene;
 @property(nonatomic) int backend;
@@ -139,6 +139,7 @@ static VocoOutputPlan *voco_output_plan(NSString *bid, BOOL translate) {
                 if ([model isEqual:@"apple"]) plan.backend=1;
             }
         }
+        if (!translate && [rule[@"verbatim"] boolValue]) { plan.verbatim=YES; break; }
         if (!translate) plan.target=voco_language(rule[@"target"]);
         NSString *style=rule[@"style"];
         if (style.length && [@[@"简洁",@"正式",@"要点列表"] containsObject:style]) plan.style=style;

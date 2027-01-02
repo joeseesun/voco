@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
-// [OUTPUT]: 点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [OUTPUT]: 按应用控制原话保留。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
 // [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -127,7 +127,7 @@ fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         }
     }
     let hint = match voco.rule_scene(r) {
-        "chat" => "「马上到。」变成「马上到」，保留问号和感叹号。"
+        "chat" => "保留语气和重复表达，短句省略末尾句号。"
         "code" => "跳过自动精校和实时 AI 排版，保留代码和命令的写法。"
         _ => "保留完整标点，按「文字整理」中的偏好排版。"
     }
@@ -339,11 +339,13 @@ fn draw_rules(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         divider(p,mut v,"line2")
         rule_row(p,s,mut v,"dict",s.icons.globe.muted(dark),"场景词典",if r.project.is_empty() { "跟随默认" } else { r.project })
     }
-    if !r.style.is_empty() || !r.target.is_empty() { caption(p,mut v,"privacy","指定语言或写作风格后，听写文字会发送给相应的 AI 服务。") }
+    if !r.verbatim && (!r.style.is_empty() || !r.target.is_empty()) { caption(p,mut v,"privacy","指定语言或写作风格后，听写文字会发送给相应的 AI 服务。") }
     v.col("models",ui.Box { w:.Fill,style:group }) { mut v =>
         rule_row(p,s,mut v,"asr",s.icons.audio_lines.muted(dark),"转写模型",model_label(s,r.asr))
         divider(p,mut v,"line")
         rule_row(p,s,mut v,"translation",s.icons.cpu.muted(dark),"翻译模型",model_label(s,r.translation))
+        divider(p,mut v,"rawline")
+        toggle_row(p,mut v,"raw","忠实原话","普通听写直接使用转写原文，跳过词典、整理和自动翻译",r.verbatim,.Write(.Verbatim))
     }
     if s.tools.editing < s.writing.rules.len() {
         let i = s.tools.editing

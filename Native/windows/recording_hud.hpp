@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前会话、WinMM 端点和窗口客户区。
-// [OUTPUT]: 录音条只绑定起录应用的场景。菜单回执核对录音编号。分开录音条拖动、切麦与滑块。松手后保存位置。超过八行后自动跟随。滚轮和拖动共用首行位置。
+// [OUTPUT]: 显示实时收音故障。录音条只绑定起录应用的场景。菜单回执核对录音编号。分开录音条拖动、切麦与滑块。松手后保存位置。超过八行后自动跟随。滚轮和拖动共用首行位置。
 // [POS]: 仅录音阶段由 desktop.hpp 转发窗口消息。正文不进入窗口标题。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static int captionLines;
@@ -205,7 +205,7 @@ static int recordingText(HDC dc, RECT box, bool paint) {
             SelectObject(dc,pen);
             DeleteObject(stroke);
         }
-        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音" : wide(current.recordingTitle);
+        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音" : wide(current.health.empty() ? current.recordingTitle : current.health);
         DrawTextW(dc,message.c_str(),-1,&title,label);
         SetTextColor(dc,RGB(198,198,202));
         if (captionLines>8) {

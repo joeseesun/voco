@@ -1,5 +1,5 @@
 // [INPUT]: 场景解析器区分手动绑定和自动匹配。读取已保存的应用场景。读取项目词典、配置、普通听写草稿与可选的本地快照。
-// [OUTPUT]: 返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
+// [OUTPUT]: 聊天保留语气词，代码保留口述原句。返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
 // [POS]: 词表和场景只执行一次。原生层决定粘贴位置与超时回退。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -31,7 +31,7 @@ fn local_draft(cfg: voco.config.AppConfig, text: str, context: str) -> str {
     let replaced = voco.core.apply_vocab_replacements(text, rules)
     let terms = voco.core.parse_vocabulary(cfg.asr_terms)
     let spelled = voco.core.apply_local_spelling(replaced, terms)
-    let scrubbed = if cfg.filler_scrub { voco.core.scrub_fillers(spelled) } else { spelled }
+    let scrubbed = if cfg.filler_scrub && context != "chat" && context != "code" { voco.core.scrub_fillers(spelled) } else { spelled }
     if context == "chat" {
         voco.core.apply_chat_polish(scrubbed)
     } else { scrubbed }
@@ -58,7 +58,9 @@ test "词库、口癖和聊天标点在交付前处理，原文另存" {
     let cfg = voco.config.AppConfig { asr_terms: "维可=>Voco" }
     let raw = "嗯，打开维可。"
     let draft = local_draft(cfg, raw, "chat")
-    assert(draft == "打开Voco")
+    assert(draft == "嗯，打开Voco")
+    assert(local_draft(cfg,raw,"code") == "嗯，打开Voco。")
+    assert(local_draft(cfg,raw,"writing") == "打开Voco。")
     let h = voco.core.TranscriptHistory {}
     h.save_pair(draft,raw)
     h.save_pair(draft,"打开维可")

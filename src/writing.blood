@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 校验混合技术词。快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -12,6 +12,7 @@ pub struct WritingRule {
     pub target: str = ""
     pub style: str = ""
     pub scene: str = ""
+    pub verbatim: bool = false
     pub asr: RuleModel = RuleModel {}
     pub translation: RuleModel = RuleModel {}
     pub project: str = ""
@@ -58,6 +59,7 @@ pub enum WritingAction {
     ChooseApp(str,str)
     Panel(str)
     Model(str,str,str)
+    Verbatim
     Scene(str)
     AppLanguage(str)
     Style(str)
@@ -92,7 +94,7 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
 }
 
 fn copy_rule(r: WritingRule) -> WritingRule {
-    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
+    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), verbatim:r.verbatim, asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
 }
 
 fn copy_writing(w: Writing) -> Writing {
@@ -142,7 +144,7 @@ fn project_value(mut rule: WritingRule, pairs: Vec<voco.core.VocabReplacement>, 
             let saved = for j in 0..previous.len() {
                 if previous[j].trim() == word { break true }
             } else { false }
-            if !saved { return "英文拼写请填 2 至 96 个字母，中文请用纠错栏" }
+            if !saved { return "请填含字母的技术词（2 至 96 字符），中文请用纠错栏" }
         }
         entries.push(word.clone())
     }
@@ -244,6 +246,7 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             }
             return
         }
+        .Verbatim => { s.tools.draft.verbatim = !s.tools.draft.verbatim; return }
         .Scene(v) => { s.tools.draft.scene = move v; return }
         .Panel(id) => {
             if id == "asr" {

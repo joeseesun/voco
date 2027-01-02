@@ -1,8 +1,9 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
+#include "../voco_signal.h"
 
 struct Block {
     WAVEHDR h{};
@@ -141,6 +142,9 @@ static void audioTick() {
         int peak = 0;
         for (size_t i = 0; i < n; i++)
             peak = max(peak, abs(int(b.samples[i])));
+        if (n && !current.frameAt) voco_preview_sound(0);
+        if (n) current.frameAt = GetTickCount64()/1000.0;
+        if (peak) current.nonzeroAt = current.frameAt;
         level = min(100, peak / 150);
         audio.insert(audio.end(), b.samples, b.samples + n);
         if (peak >= 250)
@@ -155,6 +159,13 @@ static void audioTick() {
         if (audio.size() >= 16000 * 300) {
             submit();
             break;
+        }
+    }
+    if (mic) {
+        string status = voco_input_status(GetTickCount64()/1000.0,current.began/1000.0,current.frameAt,current.nonzeroAt);
+        if (status != current.health) {
+            current.health = status;
+            if (hud) InvalidateRect(hud,nullptr,FALSE);
         }
     }
 }
@@ -468,6 +479,11 @@ static void submit(bool markLocated) {
     }
     endMic();
     voco_preview_sound(1);
+    if (!voco_has_samples(audio.data(),audio.size())) {
+        current = Session{};
+        toast("未检测到语音");
+        return;
+    }
     recognize();
 }
 static string applyDictionary(const string& text);
@@ -654,6 +670,11 @@ static void onResult(Event e) {
         return;
     }
     current.raw = e.a;
+    if (!current.mark && !current.collect && !current.translation && current.selection.empty() &&
+        current.rule.contains("verbatim") && current.rule["verbatim"] == true) {
+        finish(e.a);
+        return;
+    }
     current.deadline = GetTickCount64() + 45000;
     bool styleOnly = false;
     auto instruction = renderInstruction(&styleOnly);
