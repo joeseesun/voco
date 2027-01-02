@@ -1,7 +1,7 @@
 # Voco 官网
 
 在本目录使用 Node.js 22 或更新版。构建只用标准库。
-运行 `node build.mjs` 生成 dist。用 `python3 -m http.server 48179 -b 127.0.0.1 -d dist` 预览。
+配置 VOCO_UMAMI_ID 后运行 `node build.mjs` 生成 dist。共享统计服务故障时使用 `node build.mjs --analytics-outage`。用 `python3 -m http.server 48179 -b 127.0.0.1 -d dist` 预览。
 正式站点为 https://voco.qiaomu.ai/ 。Nginx 直接读取静态目录。
 
 ## 桌面端发版
@@ -62,7 +62,22 @@ python3 packaging/appcast.py x86_64 "$INTEL_DMG" "$NOTES" "$PREVIOUS_INTEL_DMG"
 
 ## 素材
 
-截图来自 macOS 开发构建，使用测试配置。点击截图可放大。
+1.1.5 的 28 段动图中，19 段使用内置教程，9 段使用设置步骤。
+Mac 和 Windows 布局由同一份 Blood 代码离屏导出。Windows 图不代表 Windows 实机运行。
+另两段实机录屏来自原站。更新版本时核对 features.mjs 和 capture.mjs 的映射。
+在仓库根目录运行以下命令。需已准备 Blood 构建环境、ffmpeg、gifsicle、cwebp。
+只使用合成数据，不操作桌面或麦克风。
+
+```sh
+bash Native/prepare.sh
+work="$(mktemp -d)"
+mkdir "$work/shots" "$work/frames"
+VOCO_WEB_SHOTS=1 VOCO_SETTINGS_SHOTS="$work/shots" VOCO_TUTORIAL_FRAMES="$work/frames" \
+  blood test --timeout 150 -k 离屏画面
+node website/capture.mjs "$work/shots" "$work/frames"
+node --test website/sync.test.mjs
+```
+
 三段口述示例按原生 voco_organize 输出核对。
 media/serif.woff2 来源于 Noto Serif CJK SC Bold，使用 SIL OFL 1.1。
 修改标题后，用 pyftsubset 对新版文稿重新生成所需字符。
