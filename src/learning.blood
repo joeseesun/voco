@@ -318,6 +318,7 @@ fn plan_terms(s: AppState, draft: TermEditor, mut next: Dictionary) -> str {
         let old = s.dictionary.entries[i]
         if !draft.adding && old.wrong == draft.original && old.right == draft.previous {
             if !draft.removing && n==1 && next.entries[0].wrong==old.wrong && next.entries[0].right==old.right {
+                if !old.manual { manual_count-=1 }
                 next.entries[0]=old.clone()
                 next.entries[0].mode=draft.mode.clone()
             }
@@ -471,6 +472,19 @@ test "旧词默认自动，手动规则接管同名词，暂停学习和反向�
     assert(active_dictionary(s).contains("Voco 2") && !active_dictionary(s).contains("乔木"))
     let again = Dictionary {}
     assert(!edit_dictionary(s, mut again).is_empty())
+}
+
+test "只改应用方式保留学习来源，已确认词对满额仍可暂停自动词" {
+    let s=AppState {}
+    s.dictionary.entries.push(LearnedTerm { wrong:"维扣",right:"Voco",uses:3 })
+    for i in 0..256 { s.dictionary.entries.push(LearnedTerm {wrong:"词语$i",right:"术语$i",manual:true}) }
+    update_term_draft(mut s,.Open(0,false))
+    update_term_draft(mut s,.Mode("off"))
+    let result=Dictionary {}
+    assert(edit_dictionary(s,mut result).is_empty())
+    assert(!result.entries[0].manual && result.entries[0].uses==3 && result.entries[0].mode=="off")
+    s.dictionary=move result
+    assert(!active_dictionary(s).contains("维扣"))
 }
 
 test "批量校验箭头、表格、空行和冲突，错误行不改原词典" {

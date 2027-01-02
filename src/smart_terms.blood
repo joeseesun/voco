@@ -1,4 +1,4 @@
-// [INPUT]: 读取词对、当前应用、已授权的录音片段与用户选定的历史样本。
+// [INPUT]: 读取词对、当前应用、已授权的命中句子与用户预览的历史原文。
 // [OUTPUT]: 模型只选择编号。历史建议逐条验证，确认后整批落盘，支持一次撤销。
 // [POS]: 沿用 UI HTTP 票据。听写不等待网络。命中统计在空闲时写入本机。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md

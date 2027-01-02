@@ -1,5 +1,5 @@
 // [INPUT]: 原生面板提供 UTF-8 文件，读取已保存的词对和场景词典。
-// [OUTPUT]: 备份隔离本机使用记录。导入保留词对策略和统计。保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
+// [OUTPUT]: 备份隔离本机使用记录。导入仅保留词对、来源和应用方式。保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
 // [POS]: 复用 save_terms 和 store_writing，不迁移应用路径和服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
