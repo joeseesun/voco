@@ -1,0 +1,42 @@
+// [INPUT]: 接收本机识别原文、词典、整理偏好及原生输出缓冲区。
+// [OUTPUT]: 校验每行词对。按桌面版的词边界匹配，拒绝截断输出。
+// [POS]: 与 Mac、Windows 共用 core.blood，不读取文件或访问网络。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.linux
+
+fn parse(raw:str,mut rules:Vec<voco.core.VocabReplacement>) -> i32 {
+    let index=0i32
+    for line in raw.split("\n") {
+        index+=1
+        if line.trim().is_empty() { continue }
+        let .Some((wrong,right))=voco.core.split_vocab_arrow(line) else { return index }
+        if wrong==right || wrong.len()>144 || right.len()>144 || rules.len()>=256 { return index }
+        for old in rules {
+            if old.wrong==wrong || old.right.contains(wrong) || right.contains(old.wrong) { return index }
+        }
+        rules.push(voco.core.VocabReplacement {wrong:move wrong,right:move right})
+    }
+    0
+}
+
+@export("voco_linux_finish")
+pub fn finish(input:[u8],dictionary:[u8],clean:i32,mut output:[u8]) -> i32 {
+    let text=input.to_str() catch { std.Malformed { .. } => return -1 }
+    let raw=dictionary.to_str() catch { std.Malformed { .. } => return -1 }
+    let rules:Vec<voco.core.VocabReplacement>=[]
+    let invalid=parse(raw,mut rules)
+    if invalid>0 { return -invalid-1 }
+    let corrected=voco.core.apply_vocab_replacements(text.trim(),rules)
+    let result=if clean!=0 { voco.core.scrub_fillers(corrected) } else { move corrected }
+    if result.len()>=output.len() { return -1 }
+    for i in 0..result.len() { output[i]=result.byte(i) }
+    output[result.len()]=0
+    result.len().to_i32()
+}
+
+test "按整词替换并检查词对冲突" {
+    let rules:Vec<voco.core.VocabReplacement>=[]
+    assert(parse("维可 → Voco\ncodeex=>Codex",mut rules)==0)
+    assert(voco.core.apply_vocab_replacements("维可 codeex codeexTool",rules)=="Voco Codex codeexTool")
+    assert(parse("维可=>Voco2",mut rules)==1)
+}

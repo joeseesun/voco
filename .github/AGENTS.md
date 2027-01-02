@@ -1,6 +1,7 @@
 # .github/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- workflows/linux.yml 在 Ubuntu 虚拟桌面验收听写。仅向同提交的 Linux 草稿暂存。
 - ISSUE_TEMPLATE/bug.yml 收集版本、操作和脱敏的复现步骤。
 - ISSUE_TEMPLATE/feature.yml 收集场景和期望行为。
 - ISSUE_TEMPLATE/config.yml 关闭空白模板。

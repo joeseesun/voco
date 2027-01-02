@@ -1,5 +1,5 @@
 // [INPUT]: 读取 joeseesun/voco 的公开 Releases 与已验证的平台清单。
-// [OUTPUT]: 单独核验同版增量包。按平台选择正式安装包，流式校验新附件，保留其他平台的可用版本。
+// [OUTPUT]: 隔离 Linux 标签并单独核验 Windows 增量包。按平台选择正式安装包，流式校验新附件，保留其他平台的可用版本。
 // [POS]: 只读 GitHub，不上传、不执行安装包，不接收仓库凭据。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {createHash} from 'node:crypto'
@@ -17,6 +17,7 @@ const exclude = boundary('debug|test|nightly|alpha|beta|rc|preview|delta|patch|u
 
 // 发布者可以先发一种架构，之后向同一个标签补传其他附件。
 export function platform(name, version) {
+  if (name==="Voco-"+version+"-linux-x64.deb") return "linux-x64"
   if (!/^voco[._-][\w.-]+\.(dmg|pkg|exe|msi|zip)$/i.test(name) || exclude.test(name)) return
   const embedded = name.match(/(?:^|[-_.])v?(\d+\.\d+\.\d+(?:\.\d+)?)(?=[-_.]|$)/i)
   if (embedded && embedded[1] !== version) return
@@ -33,7 +34,7 @@ export function platform(name, version) {
 
 export async function listReleases(request=fetch) {
   const releases=[]
-  // 不用 latest，避免没有补齐三个安装包时丢失较早的下载入口。
+  // 不用 latest，避免没有补齐各个平台的安装包时丢失较早的下载入口。
   for (let page=1; ;page++) {
     const r=await request(endpoint+'?per_page=100&page='+page,{
       headers:{Accept:'application/vnd.github+json','User-Agent':'Voco-Release-Sync'},
@@ -46,22 +47,24 @@ export async function listReleases(request=fetch) {
       'GitHub 返回的发布数据不完整')
     releases.push(...batch)
     if (!/rel="next"/.test(r.headers.get('link') || '')) return releases
-    // 三端已齐时不再读取更早的发布页。
-    if (new Set(candidates(releases).map(row=>row.key)).size===3) return releases
+    // 四种安装包已齐时不再读取更早的发布页。
+    if (new Set(candidates(releases).map(row=>row.key)).size===4) return releases
     assert(page<4,'超过单轮分页预算，保留当前官网并检查 GitHub 限额')
   }
 }
 
 function candidates(releases) {
   const rows=[]
-  const priority={dmg:0,pkg:1,exe:0,msi:1,zip:2}
+  const priority={deb:0,dmg:0,pkg:1,exe:0,msi:1,zip:2}
   for (const r of releases) {
-    const version=stable.exec(r.tag_name)?.[1]
+    const linux=/^linux-v(\d+\.\d+\.\d+)$/.exec(r.tag_name)
+    const version=linux?.[1] ?? stable.exec(r.tag_name)?.[1]
     if (!version || r.draft || r.prerelease || !Date.parse(r.published_at)) continue
     for (const asset of r.assets) {
       const {id,name,size,state,digest,browser_download_url:url}=asset
       if (state!=='uploaded' || !Number.isSafeInteger(id) || !Number.isSafeInteger(size) || size<=0) continue
       const key=platform(name,version)
+      if ((key==='linux-x64')!==Boolean(linux)) continue
       if (!key || url!=='https://github.com/'+repo+'/releases/download/'+r.tag_name+'/'+name) continue
       if (digest && !/^sha256:[a-f0-9]{64}$/i.test(digest)) continue
       const format=name.split('.').pop().toLowerCase()

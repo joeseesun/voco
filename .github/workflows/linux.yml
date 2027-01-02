@@ -1,0 +1,93 @@
+# [INPUT]: Ubuntu 编译 Linux 客户端与共享词典。
+# [OUTPUT]: 虚拟声卡与隔离桌面验收通过后保留完整包。
+# [POS]: 手动暂存仅接受同一主干提交的 Linux 草稿。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+name: Linux x64
+on:
+  workflow_dispatch:
+    inputs:
+      stage_run:
+        description: 成功的主干构建编号。留空只做构建与验收。
+        type: string
+        required: false
+  push:
+    branches: [main, 'feat/linux-*']
+    paths:
+      - '.github/workflows/linux.yml'
+      - 'Native/linux/**'
+      - 'Native/c-api.h'
+      - 'Native/Notices/**'
+      - 'src/core.blood'
+      - 'packaging/linux.sh'
+      - 'tests/linux.sh'
+      - 'assets/voco-icon-default-256.png'
+      - 'LICENSE'
+      - '!**/AGENTS.md'
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: "!inputs.stage_run"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 libgtk-3-dev libxtst-dev pulseaudio pulseaudio-utils dbus-x11 xvfb xauth xdotool openbox fonts-noto-cjk python3-gi gir1.2-gtk-3.0 imagemagick weston librsvg2-common at-spi2-core adwaita-icon-theme
+      - name: Build Linux packages
+        run: bash packaging/linux.sh
+      - name: Verify installation, ASR and desktop input
+        run: |
+          sudo dpkg -i build/linux/release/*.deb
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x900x24' bash tests/linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-evidence
+          path: build/linux/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: build/linux/release/*
+          if-no-files-found: error
+          compression-level: 0
+  stage:
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_run != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.stage_run }}
+    steps:
+      - name: Verify main build and stage assets in matching draft
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg head "$GITHUB_SHA" '
+            .head_sha==$head and .head_branch=="main" and
+            (.event=="push" or .event=="workflow_dispatch") and
+            .path==".github/workflows/linux.yml" and .conclusion=="success"'
+          gh run download "$RUN_ID" --name linux-x64 --dir candidate
+          cd candidate
+          files=(Voco-*-linux-x64.deb)
+          [[ ${#files[@]} -eq 1 && "${files[0]}" =~ ^Voco-([0-9]+\.[0-9]+\.[0-9]+)-linux-x64\.deb$ ]]
+          tag="linux-v${BASH_REMATCH[1]}"
+          deb="${files[0]}"
+          portable="${deb%.deb}.tar.gz"
+          for file in "$deb" "$portable"; do
+            [[ -f "$file" && -f "$file.sha256" && ! -L "$file" && ! -L "$file.sha256" ]]
+            [[ "$(sha256sum "$file")" == "$(cat "$file.sha256")" ]]
+          done
+          gh release view "$tag" --json isDraft,targetCommitish,assets | jq -e --arg head "$GITHUB_SHA" '
+            .isDraft and .targetCommitish==$head and (.assets|length)==0'
+          gh release upload "$tag" "$deb" "$deb.sha256" "$portable" "$portable.sha256"
+          sha256sum "$deb" "$portable"

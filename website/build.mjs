@@ -1,5 +1,5 @@
 // [INPUT]: 读取 features.mjs 功能目录、官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 说明 Linux 离线听写与桌面限制。共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -17,7 +17,7 @@ const esc = s=>s.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<'
 export const template=JSON.parse(read('release.json'))
 export function render(manifest,out) {
   const {platforms}=manifest
-  assert.deepEqual(platforms.map(p=>p.id),['mac-arm64','mac-x64','windows'])
+  assert.deepEqual(platforms.map(p=>p.id),['mac-arm64','mac-x64','windows','linux-x64'])
   for (const p of platforms) {
     if ([p.version,p.build,p.url,p.bytes,p.sha256].every(x=>x===null)) continue
     assert(p.build && /^https:\/\//.test(p.url) && /^[0-9.]+$/.test(p.version))
@@ -51,6 +51,9 @@ export function render(manifest,out) {
    ['语音和文字会上传吗？','使用本机离线识别和本机整理时，普通听写留在电脑上。云端识别会发送音频，云端朗读会发送正文。翻译和 AI 改写会将本次所需的文字交给你配置的服务。'],
    ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],
    ['怎么判断我的 Mac 该装哪个版本？','打开苹果菜单，选择「关于本机」。看到 Apple M 系列芯片就选 Apple Silicon，看到 Intel 处理器就选 Intel。'],
+   ...(platforms.some(p=>p.id==='linux-x64' && p.url)?[
+    ['Linux 版怎么使用？','在 Ubuntu 24.04 x86_64 安装 DEB 后打开 Voco，点击「开始听写」。X11 按 Ctrl + Alt + 空格开始，再按一次结束，默认通过剪贴板粘贴。Wayland 可在系统设置里给 voco --toggle 分配快捷键，听写后手动复制。首版支持本机听写、纠错词典和最近输入，暂不含在线 AI、标注、翻译与朗读。']
+   ]:[]),
    ...(windows?[
     ['Windows 版怎么开始听写？','在 Windows 10 或 11 的 x64 电脑上安装 EXE，允许桌面应用使用麦克风。打开记事本，按住右 Ctrl 说话，松开输入。SenseVoice 随安装包提供，普通听写可以断网使用。关闭设置窗口后，单击托盘里的 V 可重新打开。'],
     ...(enhanced?[
@@ -62,7 +65,7 @@ export function render(manifest,out) {
    ]:[['Windows 版在哪里下载？','此页会在 Windows 正式包发布并通过校验后显示下载链接。']])
   ]
   const count=platforms.filter(p=>p.url).length
-  const status=count===3?'请选择适合你电脑的安装包。':count?'各平台独立更新，点击下载对应的正式版。':'正式版将在 GitHub 发布后自动显示。'
+  const status=count===platforms.length?'请选择适合你电脑的安装包。':count?'各平台独立更新，点击下载对应的正式版。':'正式版将在 GitHub 发布后自动显示。'
   const demos={shelf:'从收纳篮拖出一句话到输入框',mark:'给报名表添加语音标注并移动文字'}
   let html=read('index.html')
   for(const [key,title] of Object.entries(demos)) {

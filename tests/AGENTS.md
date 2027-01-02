@@ -1,6 +1,7 @@
 # tests/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- linux.sh 仅在托管 Linux runner 验证音频与桌面输入。
 - app_scenes.py 隔离进程核对应用场景、模型和纠错词对落盘。重启后验证自动与手动替换。
 - agent.py 用临时主目录验证 CLI、MCP、并发去重、词典权限与撤销。可接入 Python MCP SDK。
 - integration.py 在临时仓库核对漏合归档、等效补丁、未提交文件和日用包来源。
