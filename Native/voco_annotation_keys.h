@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注状态、修饰键事件、听写与标注键位。
-// [OUTPUT]: 确认独按后启停录音。已有标注时，连按左 Option 清屏，右 Option 复制截图。
+// [OUTPUT]: 确认独按后启停录音。有标注时按配置分配双击，组合键撤销待定动作。
 // [POS]: 由 VocoNative 引入。组合键和会话切换撤销待定单按。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 - (void)resetAnnotationTap {
@@ -12,9 +12,9 @@
 - (void)markHotkeyChorded {
     self.translationArmed=NO;
     [self resetAnnotationTap];
-    if (self.hotkeyDown && !self.capturing) {
+    self.hasLastTap = NO;
+    if (self.hotkeyDown) {
         self.hotkeyChorded = YES;
-        self.hasLastTap = NO;
         [self.hotkeyTimer invalidate];
         self.hotkeyTimer = nil;
     }
@@ -38,7 +38,7 @@
     [self beginCaptureWithTrigger:VocoTriggerAnnotation btn:0 locked:YES allowCopy:NO];
 }
 
-// ==== 两侧 Option 共用短按计时，但只有同侧能连按 ====
+// ==== 各修饰键共用短按计时。仅同一物理键能连按 ====
 - (BOOL)canUseMarkGesture {
     VocoAnnotationBoard *board = VocoAnnotationBoard.shared;
     return g_enabled && !self.capturing && !self.finishing && !self.ready &&
@@ -56,14 +56,14 @@
     });
 }
 
-- (void)finishOptionTap:(CGKeyCode)code {
+- (void)finishMarkTap:(CGKeyCode)code {
     BOOL second = self.annotationSecondTap;
     [self resetAnnotationTap];
     self.hasLastTap = NO;
     if (![self canUseMarkGesture]) return;
     if (second) {
-        if (code == voco_hotkey_code(0)) [self copyMarkedScreens];
-        else [VocoAnnotationBoard.shared clearAll:nil];
+        if (code == voco_hotkey_code(g_shot_hotkey)) [self copyMarkedScreens];
+        else if (code == voco_hotkey_code(g_clear_hotkey)) [VocoAnnotationBoard.shared clearAll:nil];
         return;
     }
     __weak VocoNative *weak = self;
@@ -72,7 +72,7 @@
         if (s.annotationTapTimer != timer) return;
         s.annotationTapTimer = nil;
         if (![s canUseMarkGesture]) return;
-        if (g_hotkey_mode == 0 && code == voco_hotkey_code(0)) {
+        if (code == voco_hotkey_code(g_hotkey_mode)) {
             if (g_hotkey_single_tap) [s beginCaptureWithTrigger:2 btn:0 locked:YES allowCopy:YES];
         } else if (code == voco_hotkey_code(g_annotation_hotkey)) {
             [s toggleVoiceAnnotationAt:s.annotationKeyPoint];
@@ -82,29 +82,25 @@
 }
 
 - (BOOL)handleAnnotationKey:(CGKeyCode)code flags:(CGEventFlags)flags location:(NSPoint)location {
-    BOOL right = code == voco_hotkey_code(0);
-    BOOL left = code == voco_hotkey_code(1);
-    BOOL dictation = right && g_hotkey_mode == 0;
-    // 右 Option 的长按、停录与松键仍走普通听写路径。
+    BOOL dictation = code == voco_hotkey_code(g_hotkey_mode);
+    BOOL mark = code == voco_hotkey_code(g_annotation_hotkey) && !dictation;
+    BOOL clear = code == voco_hotkey_code(g_clear_hotkey);
+    BOOL shot = code == voco_hotkey_code(g_shot_hotkey);
+    // 听写按下时启动长按计时，松开时才决定是否等待双击。
     if (dictation && self.hotkeyDown) return NO;
-    if (self.hotkeyDown && self.annotationKeyArmed) {
+    if (self.hotkeyDown || (self.annotationKeyArmed && self.annotationTapCode != code)) {
         [self markHotkeyChorded];
-        return YES;
+        return NO;
     }
-    BOOL gesture = [self canUseMarkGesture] && ((left && g_hotkey_mode != 1) ||
-        (right && VocoAnnotationBoard.shared.hasVisibleMarks));
-    BOOL markKey = code == voco_hotkey_code(g_annotation_hotkey) && voco_hotkey_flag(g_annotation_hotkey) != 0;
-    if (!gesture && !markKey) {
-        BOOL armed = self.annotationKeyArmed;
+    if (self.annotationTapTimer && self.annotationTapCode != code) [self resetAnnotationTap];
+    if (!dictation) self.hasLastTap = NO;
+    BOOL gesture = (clear || shot) && (!dictation || g_hotkey_single_tap) &&
+        [self canUseMarkGesture] && (!shot || VocoAnnotationBoard.shared.hasVisibleMarks);
+    if (!mark && !gesture) {
         [self resetAnnotationTap];
-        return armed;
+        return NO;
     }
-    if (self.hotkeyDown || (left && self.rightOptionDown) ||
-        (self.annotationKeyArmed && self.annotationTapCode != code)) {
-        [self markHotkeyChorded];
-        return YES;
-    }
-    CGEventFlags target = gesture ? kCGEventFlagMaskAlternate : voco_hotkey_flag(g_annotation_hotkey);
+    CGEventFlags target = voco_hotkey_flag(mark ? g_annotation_hotkey : clear ? g_clear_hotkey : g_shot_hotkey);
     CGEventFlags modifiers = flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
         kCGEventFlagMaskAlternate | kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn);
     if (modifiers & target) {
@@ -121,12 +117,12 @@
     }
     if (self.annotationKeyArmed && !modifiers) {
         if (gesture && CACurrentMediaTime() - self.annotationKeyDownAt <= 0.28) {
-            [self finishOptionTap:code];
-        } else if (markKey && !self.annotationSecondTap) {
+            [self finishMarkTap:code];
+        } else if (mark && !self.annotationSecondTap) {
             [self toggleVoiceAnnotationAt:self.annotationKeyPoint];
         }
     }
     self.annotationKeyArmed = NO;
     self.annotationSecondTap = NO;
-    return YES;
+    return !dictation;
 }

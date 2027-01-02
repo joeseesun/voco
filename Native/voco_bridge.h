@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 校验短词。删除最新记录时保留重试队列。事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 同步清屏和截图双击键。校验短词。删除最新记录时保留重试队列。事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -90,9 +90,11 @@ void voco_sync_config(
     int32_t output_mode,
     int32_t collect,
     int32_t shelf_auto_hide,
-    int32_t hotkey_mode,      // 0=right_option, 1=left_option, 2=right_command, 3=fn, 4=right_control, 5=opt_space, 6=ctrl_space, 7=off, 8=left_command, 9=left_control
+    int32_t hotkey_mode,      // 0=right_option, 1=left_option, 2=right_command, 3=fn, 4=right_control, 5=opt_space, 6=ctrl_space, 7=off, 8=left_command, 9=left_control, 10/11=左/右 Shift, 12/13=左/右 Alt
     int32_t hotkey_single_tap,
     int32_t annotation_hotkey, // 与 hotkey_mode 共用键码
+    int32_t clear_hotkey,
+    int32_t shot_hotkey,
     int32_t hold_ms,          // 0=off, 250, 350, 500, 800
     int32_t quick_button,     // 0=side, 1=middle, 2=off
     int32_t haptics_enabled,

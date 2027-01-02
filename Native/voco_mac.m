@@ -1,6 +1,6 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
 // [OUTPUT]: 改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
-// [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
+// [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
 #error "native/voco_mac.m requires -fobjc-arc"
@@ -194,6 +194,7 @@ static int32_t g_output_mode = VOCO_OUTPUT_AUTO;
 static int32_t g_hotkey_mode = 0;      // 0=R-Opt, 1=L-Opt, 2=R-Cmd, 3=Fn, 4=R-Ctrl, 5=Opt+Space, 6=Ctrl+Space, 7=off, 8=L-Cmd, 9=L-Ctrl
 static BOOL g_hotkey_single_tap = YES;
 static int32_t g_annotation_hotkey = 1;
+static int32_t g_clear_hotkey = 1, g_shot_hotkey = 0;
 enum { VocoTriggerAnnotation = 3, VocoTriggerTranslate };
 static BOOL g_collect = NO;
 static BOOL g_organize = YES;
@@ -1195,7 +1196,7 @@ static CGEventRef voco_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRe
 }
 
 static BOOL voco_hotkey_is_modifier_mode(void) {
-    return (g_hotkey_mode >= 0 && g_hotkey_mode <= 4) || g_hotkey_mode == 8 || g_hotkey_mode == 9;
+    return (g_hotkey_mode >= 0 && g_hotkey_mode <= 4) || (g_hotkey_mode >= 8 && g_hotkey_mode <= 11);
 }
 
 static CGKeyCode voco_hotkey_code(int32_t mode) {
@@ -1207,6 +1208,8 @@ static CGKeyCode voco_hotkey_code(int32_t mode) {
         case 4: return 62; // Right Control
         case 8: return 55; // Left Command
         case 9: return 59; // Left Control
+        case 10: return 56; // 左 Shift
+        case 11: return 60; // 右 Shift
         default: return 0xFFFF;
     }
 }
@@ -1220,6 +1223,8 @@ static CGEventFlags voco_hotkey_flag(int32_t mode) {
         case 3: return kCGEventFlagMaskSecondaryFn;
         case 4:
         case 9: return kCGEventFlagMaskControl;
+        case 10:
+        case 11: return kCGEventFlagMaskShift;
         default: return 0;
     }
 }
@@ -1452,14 +1457,20 @@ static void voco_restore_output_mute(VocoNative *s) {
         @[@3, @"fn", @"Fn"],
         @[@4, @"right_control", @"右 ⌃"],
         @[@9, @"left_control", @"左 ⌃"],
+        @[@10, @"left_shift", @"左 ⇧"],
+        @[@11, @"right_shift", @"右 ⇧"],
         @[@5, @"opt_space", @"⌥ Space"],
         @[@6, @"ctrl_space", @"⌃ Space"],
         @[@7, @"off", @"关闭"]
     ];
+    hkMenu.autoenablesItems = NO;
     for (NSArray *pair in hks) {
         NSMenuItem *it = [hkMenu addItemWithTitle:pair[2] action:@selector(onPickHotkey:) keyEquivalent:@""];
         it.target = self;
         it.representedObject = pair[1];
+        int key = [pair[0] intValue];
+        it.enabled = key == 7 || (key != g_annotation_hotkey && (g_hotkey_single_tap ||
+            (key != g_shot_hotkey && key != g_clear_hotkey)));
         it.state = (g_hotkey_mode == [pair[0] intValue]) ? NSControlStateValueOn : NSControlStateValueOff;
     }
     NSMenuItem *hkRoot = [[NSMenuItem alloc] initWithTitle:@"键盘热键" action:nil keyEquivalent:@""];
@@ -1703,7 +1714,7 @@ static void voco_restore_output_mute(VocoNative *s) {
             if (self.hotkeyDown && !isDown && !voco_hotkey_hardware_down()) {
                 // Target modifier was physically released while reporting another keycode
             } else {
-                if (!self.capturing && (flags & others) && self.hotkeyDown) {
+                if (self.hotkeyDown) {
                     [self markHotkeyChorded];
                 }
                 return YES;
@@ -1718,22 +1729,12 @@ static void voco_restore_output_mute(VocoNative *s) {
             if (self.hotkeyDown) return YES;
             self.hotkeyDown = YES;
             self.hotkeyChorded = NO;
-            if (self.capturing && !self.finishing && self.activeTrigger == 2 && self.locked) {
-                if ((now - self.captureStart) < 0.35 && !self.heardSignal) {
-                    return YES;
-                }
-                self.hotkeyChorded = YES;
-                self.hasLastTap = NO;
-                [self.hotkeyTimer invalidate]; self.hotkeyTimer = nil;
-                [self finishListening];
+            // 锁定录音也等独按松开，避免复制、切换输入法等组合键提前停录。
+            if (self.capturing && self.activeTrigger == 2 && self.locked) {
+                self.hotkeyChorded = (now - self.captureStart) < 0.35 && !self.heardSignal;
                 return YES;
             }
-            if (!self.annotationKeyArmed && !g_hotkey_single_tap && self.hasLastTap && (now - self.lastTapUp) <= 0.42) {
-                self.hasLastTap = NO;
-                self.hotkeyChorded = YES;
-                [self.hotkeyTimer invalidate]; self.hotkeyTimer = nil;
-                [self beginCaptureWithTrigger:2 btn:0 locked:YES allowCopy:YES];
-            } else {
+            {
                 self.hotkeyDownAt = now;
                 [self.hotkeyTimer invalidate];
                 __weak VocoNative *ws = self;
@@ -1752,13 +1753,16 @@ static void voco_restore_output_mute(VocoNative *s) {
             BOOL wasDown = self.hotkeyDown;
             self.hotkeyDown = NO;
             [self.hotkeyTimer invalidate]; self.hotkeyTimer = nil;
-            if (wasHoldCapturing) {
+            if (wasDown && !self.hotkeyChorded && self.capturing && !self.finishing &&
+                self.activeTrigger == 2 && self.locked) {
+                [self finishListening];
+            } else if (wasHoldCapturing) {
                 voco_diag(@"holdRelease src=flagsChanged");
                 [self finishListening];
             } else if (wasDown && !self.capturing && !self.finishing && !self.hotkeyChorded && (now - self.hotkeyDownAt) <= 0.28) {
-                if (self.annotationKeyArmed && targetCode == voco_hotkey_code(0)) {
-                    [self finishOptionTap:targetCode];
-                } else if (g_hotkey_single_tap) {
+                if (self.annotationKeyArmed && targetCode == self.annotationTapCode) {
+                    [self finishMarkTap:targetCode];
+                } else if (g_hotkey_single_tap || (self.hasLastTap && self.hotkeyDownAt - self.lastTapUp <= 0.42)) {
                     self.hasLastTap = NO;
                     voco_diag(@"singleTapLock trigger=2");
                     [self beginCaptureWithTrigger:2 btn:0 locked:YES allowCopy:YES];
@@ -2979,6 +2983,8 @@ void voco_sync_config(
     int32_t hotkey_mode,
     int32_t hotkey_single_tap,
     int32_t annotation_hotkey, // 与 hotkey_mode 共用键码
+    int32_t clear_hotkey,
+    int32_t shot_hotkey,
     int32_t hold_ms,
     int32_t quick_button,
     int32_t haptics_enabled,
@@ -3006,7 +3012,14 @@ void voco_sync_config(
         g_native.rightOptionDown=g_native.translationArmed=NO;
         [g_native closePreview];
     }
-    if (changedDictationKey || changedAnnotationKey || g_hotkey_single_tap != (hotkey_single_tap != 0) || !g_enabled) [g_native resetAnnotationTap];
+    if (changedDictationKey || changedAnnotationKey || g_clear_hotkey != clear_hotkey ||
+        g_shot_hotkey != shot_hotkey || g_hotkey_single_tap != (hotkey_single_tap != 0) || !g_enabled) {
+        [g_native markHotkeyChorded];
+        g_native.hotkeyDown = NO;
+        g_native.comboActive = NO;
+    }
+    g_clear_hotkey = clear_hotkey;
+    g_shot_hotkey = shot_hotkey;
     g_annotation_hotkey = annotation_hotkey;
     g_hotkey_single_tap = (hotkey_single_tap != 0);
     g_hold_ms = hold_ms;
@@ -3024,7 +3037,8 @@ void voco_sync_config(
         [VocoShelfPanel.shared configureCollect:g_collect dark:g_dark_theme];
         [g_native updateMenuIcon];
         if ((!g_enabled && (g_native.capturing || g_native.finishing || g_native.ready || VocoAnnotationBoard.shared.pending)) ||
-            (changedAnnotationKey && g_native.voiceAnnotationActive && !g_native.finishing)) {
+            (changedAnnotationKey && g_native.voiceAnnotationActive && !g_native.finishing) ||
+            (changedDictationKey && g_native.capturing && g_native.activeTrigger == 2 && !g_native.finishing)) {
             [g_native cancelSessionWithToast:nil];
         }
     });

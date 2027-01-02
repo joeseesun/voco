@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实标注视图、合成按键、虚拟屏幕和私有剪贴板。
-// [OUTPUT]: 检查授权与设置跳转、两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
+// [OUTPUT]: 检查自定义修饰键、授权与设置跳转、两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
 // [POS]: shelf.m 的独立离屏进程。禁止显示窗口和请求屏幕权限。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface ShotKeys : AnnotationDictation
@@ -59,12 +59,13 @@ static void checkShotKeys(VocoAnnotation *note) {
 
     g_hotkey_single_tap = NO;
     tapRightOption(native); tapRightOption(native);
-    assert(native.shots==2 && !native.capturing && !native.hasLastTap);
+    assert(native.shots==1 && native.capturing && native.locked && !native.hasLastTap);
+    [native cancelSessionWithToast:nil];
     g_hotkey_single_tap = YES;
     g_hotkey_mode = 4;
     g_annotation_hotkey = 0;
     tapRightOption(native); tapRightOption(native);
-    assert(native.shots==3 && !native.capturing);
+    assert(native.shots==2 && !native.capturing);
     tapRightOption(native); pump(.38);
     assert(native.annotationSession);
     [native cancelSessionWithToast:nil];
@@ -73,7 +74,7 @@ static void checkShotKeys(VocoAnnotation *note) {
     tapLeftOption(native,NSZeroPoint); tapLeftOption(native,NSZeroPoint);
     assert(!board.count);
     tapRightOption(native);
-    assert(native.capturing && native.locked && native.shots==3);
+    assert(native.capturing && native.locked && native.shots==2);
     [native cancelSessionWithToast:nil];
     puts("OK: double right captures, single/hold dictate, left clears, chords and active sessions isolated");
 }
