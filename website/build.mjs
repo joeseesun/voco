@@ -1,5 +1,5 @@
 // [INPUT]: 读取官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 按平台版本介绍标注快捷键。网页与文本共用 Windows 签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -33,7 +33,7 @@ export function render(manifest,out) {
    ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
   ]
   const windows=platforms.find(p=>p.id==='windows' && p.url)
-  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4'].includes(p.version)
+  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4','1.1.5'].includes(p.version)
     ? '未签名 · 安装前请核对 SHA-256' : ''
   const enhanced=windows && windows.version.split('.').reduce((n,v)=>1000*n+Number(v),0)>=1001002
   const patch=windows?.patch
