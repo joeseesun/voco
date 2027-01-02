@@ -1,5 +1,5 @@
 // [INPUT]: 使用显示器边界、可用区、入口位置、指针按键和单调时钟。
-// [OUTPUT]: 限制窗口边界，保存拖动位置，识别各屏右侧 36 点内停留、沿边换位和原位唤出。
+// [OUTPUT]: 限制窗口边界，保存拖动位置，每屏右缘中间 50% 支持停留和换位。原位可单独唤出。
 // [POS]: 收纳篮复用主循环采样。隐藏时没有透明窗口拦截点击。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -43,10 +43,12 @@ typedef struct {
 // ==== 用物理屏幕边缘触发。入口和面板仍在可用区内绘制 ====
 static NSRect shelfRightStrip(NSRect screen) {
     const CGFloat width = 36;
-    return NSMakeRect(NSMaxX(screen)-width,NSMinY(screen),width,NSHeight(screen));
+    // 纵向避开工具栏和底部控件。双屏接缝保留横向容差。
+    CGFloat height = NSHeight(screen) * 0.5;
+    return NSMakeRect(NSMaxX(screen)-width,NSMidY(screen)-height/2,width,height);
 }
 
-// ==== 贴边时扩大纵向范围，跨过 Dock 留白，止于本屏。内侧入口只在原位附近响应 ====
+// ==== 原位只覆盖按钮附近。贴边时横向跨过 Dock 留白，止于本屏 ====
 static NSRect shelfRevealZone(NSRect button, NSRect visible, NSRect screen) {
     NSRect zone = NSInsetRect(button,-20,-22);
     BOOL right = NSMaxX(button) >= NSMaxX(visible)-shelfMarginX-1;
@@ -54,7 +56,7 @@ static NSRect shelfRevealZone(NSRect button, NSRect visible, NSRect screen) {
     if (right || left) {
         CGFloat x = left ? NSMinX(screen) : NSMinX(zone);
         CGFloat end = right ? NSMaxX(screen) : NSMaxX(zone);
-        zone = NSMakeRect(x,NSMidY(button)-110,end-x,220);
+        zone = NSMakeRect(x,NSMinY(zone),end-x,NSHeight(zone));
     }
     return NSIntersectionRect(zone,screen);
 }

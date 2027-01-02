@@ -1,6 +1,6 @@
 // [INPUT]: 读取 Blood 的收纳快照、显隐偏好和当前听写状态。使用本机私有文件写入接口。
-// [OUTPUT]: 按落盘结果显示到达提示。逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
-// [POS]: 应用隐藏时独立显示入口和篮子。主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
+// [OUTPUT]: 展开或点按时接管设置快捷键。按落盘结果显示到达提示。逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
+// [POS]: 应用隐藏时独立显示入口和篮子。主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘中段按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_shelf.h"
 #import "voco_shelf_handle.h"
@@ -13,9 +13,12 @@
 @interface VocoFloatingPanel : NSPanel
 @property(nonatomic,weak) VocoShelfPanel *shelf;
 @property(nonatomic) BOOL showingMenu;
+@property(nonatomic) BOOL shortcutFocused;
 @end
 @implementation VocoFloatingPanel
 - (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)
+        self.shortcutFocused = YES;
     BOOL controlClick = event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl);
     if (!controlClick && event.type != NSEventTypeRightMouseDown) { [super sendEvent:event]; return; }
     NSMenu *menu = [NSMenu new];
@@ -154,6 +157,11 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
         _edge.title = @"Voco 收纳入口";
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screensChanged:)
             name:NSApplicationDidChangeScreenParametersNotification object:nil];
+        NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+        [workspace addObserver:self selector:@selector(workspaceChanged:)
+            name:NSWorkspaceDidActivateApplicationNotification object:nil];
+        [workspace addObserver:self selector:@selector(workspaceChanged:)
+            name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     }
     return self;
 }
@@ -257,7 +265,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     NSMenuItem *item = [menu addItemWithTitle:self.autoHide ? @"取消自动隐藏" : @"隐藏收纳篮"
         action:@selector(toggleVisibility:) keyEquivalent:@""];
     item.target = self;
-    item.toolTip = self.autoHide ? @"让小篮子保持显示" : @"隐藏后，鼠标移到屏幕右边缘或原位稍停即可唤出";
+    item.toolTip = self.autoHide ? @"让小篮子保持显示" : @"隐藏后，在屏幕右边缘中段或原位稍停即可唤出";
 }
 - (void)toggleVisibility:(id)sender {
     self.autoHide = !self.autoHide;
@@ -307,7 +315,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
             }
         }
     }
-    // 常显和自动隐藏共用每块屏幕的右缘。
+    // 常显和自动隐藏共用每块屏幕的右缘中段。
     VocoShelfHit hit = ShelfOutside;
     if (self.edge.isVisible && NSPointInRect(point,self.edge.frame)) {
         // 触发区覆盖按钮的一部分。此时保留原按钮，避免点击前移位或重建。
@@ -482,8 +490,16 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     self.motion = [self.panel displayLinkWithTarget:self selector:@selector(advanceMotion:)];
     [self.motion addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
+// ==== 非激活面板保留原输入框。置顶只保留可见性 ====
+- (void)workspaceChanged:(NSNotification *)note { self.panel.shortcutFocused = NO; }
+- (BOOL)shortcutFocused { return self.panel.shortcutFocused && self.expanded; }
+- (void)leaveShelf {
+    self.panel.shortcutFocused = NO;
+    if (!self.pinned) [self collapse];
+}
 - (void)open {
     if (self.receiving) return;
+    self.panel.shortcutFocused = YES;
     if (self.expanded) { [self.panel orderFrontRegardless]; return; }
     if (self.arrivalPoint && !self.revealPoint) self.revealPoint = self.arrivalPoint;
     self.arrivalPoint = nil;
@@ -506,16 +522,17 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     __weak VocoShelfPanel *weak = self;
     NSEventMask mask = NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown;
     if (!self.clickMonitor) self.clickMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e) {
-        if (!weak.pinned) [weak collapse];
+        [weak leaveShelf];
     }];
     if (!self.localMonitor) self.localMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask|NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         if (e.type == NSEventTypeKeyDown) {
             if (e.keyCode == 53) { [weak collapse]; return nil; }
-        } else if (e.window != weak.panel && !weak.pinned) [weak collapse];
+        } else if (e.window != weak.panel) [weak leaveShelf];
         return e;
     }];
 }
 - (void)collapse {
+    self.panel.shortcutFocused = NO;
     if (!self.expanded) return;
     if (self.clickMonitor) [NSEvent removeMonitor:self.clickMonitor];
     if (self.localMonitor) [NSEvent removeMonitor:self.localMonitor];

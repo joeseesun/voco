@@ -1,5 +1,5 @@
 // [INPUT]: 用独立窗口、合成鼠标坐标和真实 NSMenu 驱动收纳篮。
-// [OUTPUT]: 核对真实窗口不随应用隐藏。验证自动隐藏下的保存回执和遮挡恢复。拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
+// [OUTPUT]: 验证右缘中段和自选原位。核对真实窗口不随应用隐藏。验证自动隐藏下的保存回执和遮挡恢复。拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
 // [POS]: shelf.m 调用。测试不移动用户的鼠标。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void chooseVisibility(VocoShelfPanel *s, NSString *label) {
@@ -96,14 +96,16 @@ static void testShelfRevealZone(void) {
     NSRect visible = NSMakeRect(-1440,0,1360,870);
     NSRect strip = shelfRightStrip(screen);
     for (NSInteger y = 0; y < 900; ++y) {
-        assert(NSPointInRect(NSMakePoint(-36,y),strip));
-        assert(NSPointInRect(NSMakePoint(-0.5,y),strip));
+        BOOL middle = y >= 225 && y < 675;
+        assert(NSPointInRect(NSMakePoint(-36,y),strip) == middle);
+        assert(NSPointInRect(NSMakePoint(-0.5,y),strip) == middle);
         assert(!NSPointInRect(NSMakePoint(-36.5,y),strip));
         assert(!NSPointInRect(NSMakePoint(0,y),strip));
     }
     NSRect button = shelfFit(shelfCenter(nil,visible),NSMakeSize(46,60),visible);
     NSRect zone = shelfRevealZone(button,visible,screen);
-    NSPoint near = NSMakePoint(-1,NSMidY(button)+95);
+    assert(NSMidY(button)==NSMidY(visible) && NSMaxX(button)==NSMaxX(visible)-shelfMarginX);
+    NSPoint near = NSMakePoint(-1,NSMidY(button)+35);
     NSPoint home = NSMakePoint(NSMidX(button),NSMidY(button));
     assert(NSPointInRect(near,zone) && NSPointInRect(home,zone));
     assert(!NSPointInRect(NSMakePoint(1,home.y),zone));
@@ -115,6 +117,11 @@ static void testShelfRevealZone(void) {
     assert(!voco_shelf_track_edge(&state,away,ShelfOutside,NO,2));
     assert(!voco_shelf_track_edge(&state,home,ShelfNearButton,NO,2.35));
     assert(!voco_shelf_track_edge(&state,home,ShelfNearButton,NO,3) && state.revealed);
+    // 自选位置允许靠近顶部。沿边的原位范围不能扩到周围工具栏。
+    NSRect custom = shelfFit(NSMakePoint(-1,795),button.size,visible);
+    NSRect saved = shelfRevealZone(custom,visible,screen);
+    assert(NSPointInRect(NSMakePoint(-1,795),saved));
+    assert(!NSPointInRect(NSMakePoint(-1,865),saved));
     button.origin.x = -700;
     zone = shelfRevealZone(button,visible,screen);
     assert(!NSPointInRect(near,zone) && !NSPointInRect(home,zone));
@@ -155,7 +162,7 @@ static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
 
     // 隐藏后先移开。旧位置、按住经过和快速划过均不唤出。
     NSPoint home = NSMakePoint(NSMidX(saved),NSMidY(saved));
-    // 旧位置中心已在全高触发区内。取原按钮内侧且不落入右侧触发区的点。
+    // 旧位置中心已在中段触发区内。取原按钮内侧且不落入右侧触发区的点。
     NSPoint away = NSMakePoint(NSMinX(original)+4,NSMidY(original));
     [s resetEdgeAt:home];
     [s trackPointer:home dragging:NO now:1];
@@ -273,7 +280,47 @@ static void captureShelfMenu(id cls, SEL cmd, NSMenu *menu, NSEvent *event, NSVi
     capturedShelfMenu = menu;
 }
 
+// ==== 直接向拖动控件发送局部坐标。在隔离偏好域重建篮子 ====
+static void dragShelfHandle(VocoShelfHandle *handle, NSPoint to) {
+    NSWindow *window = handle.window;
+    NSPoint start = [handle convertPoint:NSMakePoint(NSMidX(handle.bounds),NSMidY(handle.bounds)) toView:nil];
+    [handle mouseDown:pointerEvent(NSEventTypeLeftMouseDown,window,start)];
+    [handle mouseDragged:pointerEvent(NSEventTypeLeftMouseDragged,window,[window convertPointFromScreen:to])];
+    [handle mouseUp:pointerEvent(NSEventTypeLeftMouseUp,window,[window convertPointFromScreen:to])];
+}
+
+static void testShelfPlacement(void) {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
+    StaticShelf *s = [StaticShelf new];
+    s.edge = [TestShelfSurface new];
+    s.panel = [TestShelfSurface new];
+    s.panel.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
+    s.edge.styleMask = s.panel.styleMask;
+    [s apply:@[@"位置测试"] change:0 saved:YES];
+    NSRect area = s.screen.visibleFrame;
+    assert(!s.position && fabs(NSMidY(s.edge.frame)-NSMidY(area))<=1);
+    assert(fabs(NSMaxX(area)-NSMaxX(s.edge.frame)-shelfMarginX)<=1);
+    for (NSScreen *screen in NSScreen.screens) {
+        area = screen.visibleFrame;
+        NSPoint corner = NSMakePoint(NSMinX(area)+50,NSMaxY(area)-60);
+        dragShelfHandle(s.entryHandle,corner);
+        assert([s.screen isEqual:screen] && NSPointInRect(corner,s.edge.frame));
+        assert(NSEqualRects([[StaticShelf new] frameFor:s.entrySize],s.edge.frame));
+        [s open];
+        VocoShelfHandle *title = (VocoShelfHandle *)[s.panel.contentView hitTest:NSMakePoint(66,NSHeight(s.panel.frame)-26)];
+        assert([title isKindOfClass:VocoShelfHandle.class]);
+        dragShelfHandle(title,NSMakePoint(NSMidX(area),NSMidY(area)+80));
+        [s collapse];
+        assert(fabs(NSMidX(s.edge.frame)-NSMidX(s.panel.frame))<=1);
+        assert(fabs(NSMidY(s.edge.frame)-NSMidY(s.panel.frame))<=1);
+        assert(NSEqualRects([[StaticShelf new] frameFor:s.entrySize],s.edge.frame));
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
+    puts("OK: default right center, cross-display handle and title drag, restored placement");
+}
+
 static void testShelfOffscreen(void) {
+    testShelfPlacement();
     testShelfArrival();
     testShelfRevealZone();
     StaticShelf *s = [StaticShelf new];
@@ -286,7 +333,7 @@ static void testShelfOffscreen(void) {
     [s apply:@[@"测试条目"] change:0 saved:YES];
     NSRect original = s.edge.frame;
     NSPoint away = NSMakePoint(NSMidX(s.screen.frame),NSMidY(s.screen.frame));
-    NSPoint near = NSMakePoint(NSMaxX(s.screen.frame)-36,NSMidY(original)+150);
+    NSPoint near = NSMakePoint(NSMaxX(s.screen.frame)-36,NSMidY(s.screen.frame)+NSHeight(s.screen.frame)*0.125);
     NSPoint home = NSMakePoint(NSMidX(original),NSMidY(original));
     NSPoint click = NSMakePoint(20,20);
     // 常显和自动隐藏都要沿边重新定位。两次停靠之间不离开右侧。
@@ -296,7 +343,16 @@ static void testShelfOffscreen(void) {
         CFTimeInterval time = 10;
         for (NSScreen *screen in NSScreen.screens) {
             NSRect area = screen.visibleFrame;
-            NSPoint edge = NSMakePoint(NSMaxX(screen.frame)-30,NSMidY(area)-140);
+            NSPoint edge = NSMakePoint(NSMaxX(screen.frame)-30,NSMidY(screen.frame)-144);
+            for (CGFloat fraction = 0.1; fraction < 1; fraction += 0.8) {
+                NSPoint corner = NSMakePoint(edge.x,NSMinY(screen.frame)+NSHeight(screen.frame)*fraction);
+                NSRect before = s.edge.frame;
+                BOOL visible = s.edge.isVisible;
+                [s trackPointer:corner dragging:NO now:time];
+                [s trackPointer:corner dragging:NO now:time+0.15];
+                assert(s.edge.isVisible == visible && NSEqualRects(s.edge.frame,before));
+                time += 0.2;
+            }
             for (int step = 0; step < 5; ++step) {
                 NSView *previous = s.edge.isVisible ? s.edge.contentView : nil;
                 edge.y += 36;
@@ -365,25 +421,15 @@ static void testShelfOffscreen(void) {
     [s trackPointer:away dragging:NO now:1.4];
     [s trackPointer:away dragging:NO now:1.9];
     assert(!s.edge.isVisible);
-    // 沿边快速上下移动不触发。靠近两端时，入口不能超出可用区。
+    // 在顶部或底部一直停留也不能唤出。中段内快速经过不触发。
     NSPoint top = NSMakePoint(near.x,NSMaxY(s.screen.frame)-1);
     NSPoint bottom = NSMakePoint(near.x,NSMinY(s.screen.frame));
     [s trackPointer:top dragging:NO now:2.01];
-    [s trackPointer:bottom dragging:NO now:2.12];
+    [s trackPointer:top dragging:NO now:2.31];
     assert(!s.edge.isVisible);
-    [s trackPointer:bottom dragging:NO now:2.23];
-    assert(s.edge.isVisible && NSContainsRect(s.screen.visibleFrame,s.edge.frame));
-    assert(fabs(NSMinY(s.edge.frame)-NSMinY(s.screen.visibleFrame)-shelfMarginY)<=1);
-    [s trackPointer:away dragging:NO now:2.3];
-    [s trackPointer:away dragging:NO now:2.8];
+    [s trackPointer:bottom dragging:NO now:2.4];
+    [s trackPointer:bottom dragging:NO now:2.7];
     assert(!s.edge.isVisible && !s.revealPoint && !s.position);
-    [s trackPointer:top dragging:NO now:2.9];
-    [s trackPointer:top dragging:NO now:3.0];
-    assert(s.edge.isVisible && NSContainsRect(s.screen.visibleFrame,s.edge.frame));
-    assert(fabs(NSMaxY(s.edge.frame)-NSMaxY(s.screen.visibleFrame)+shelfMarginY)<=1);
-    [s trackPointer:away dragging:NO now:3.1];
-    [s trackPointer:away dragging:NO now:3.6];
-    assert(!s.edge.isVisible);
     [s trackPointer:near dragging:NO now:3.61];
     [s trackPointer:away dragging:NO now:3.66];
     assert(!s.edge.isVisible);
@@ -437,5 +483,5 @@ static void testShelfOffscreen(void) {
     assert(s.expanded && NSPointInRect(NSMakePoint(NSMidX(revealed),near.y),s.panel.frame));
     [s collapse];
     assert(!s.revealPoint && NSEqualRects(saved,[s frameFor:s.entrySize]));
-    puts("OK: full-height 36pt strip, cursor position, bounds, restore, dwell, drag, hover, right/Control click, open and hide");
+    puts("OK: middle 50% strip (36pt wide), cursor position, bounds, restore, dwell, drag, hover, right/Control click, open and hide");
 }

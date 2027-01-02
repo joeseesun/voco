@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: VOCO_RUNTIME_OFFSCREEN 分发运行时测试。分发收纳篮离屏验证。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: VOCO_SHOT_OFFSCREEN 隔离截图测试。只供本地测试。与签名应用分开编译。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
@@ -265,6 +265,69 @@ static void testSettingsDock(void) {
 #import "shelf_list.m"
 #import "reading.m"
 #import "writing.m"
+// ==== 菜单不弹出。按键、连发和松开只交给测试进程 ====
+@interface SettingsTestMenu : NSMenu
+@property(nonatomic) NSUInteger cancellations;
+@end
+@implementation SettingsTestMenu
+- (void)cancelTrackingWithoutAnimation {
+    self.cancellations++;
+    [self.delegate menuDidClose:self];
+}
+@end
+
+static void testSettingsShortcut(void) {
+    assert(!voco_find_main_window() && !voco_events_pending());
+    VocoNative *native = [VocoNative alloc];
+    VocoShelfPanel *s = VocoShelfPanel.shared;
+    s.edge = [TestShelfSurface new];
+    s.panel = [TestShelfSurface new];
+    s.edge.shelf = s.panel.shelf = s;
+    [s apply:@[@"保留这条"] change:0 saved:YES];
+    CGEventFlags cmd = kCGEventFlagMaskCommand;
+    assert(s.edge.isVisible && !writingKey(native,kVK_ANSI_Comma,cmd));
+    [s open];
+    assert(s.expanded && !s.panel.canBecomeKeyWindow);
+    for (NSNumber *flags in @[@0,@(cmd|kCGEventFlagMaskShift),@(cmd|kCGEventFlagMaskControl),
+                               @(cmd|kCGEventFlagMaskAlternate),@(cmd|kCGEventFlagMaskSecondaryFn)])
+        assert(!writingKey(native,kVK_ANSI_Comma,flags.unsignedLongLongValue));
+    assert(!writingKey(native,kVK_ANSI_Period,cmd) && !voco_events_pending());
+    assert(writingKey(native,kVK_ANSI_Comma,cmd));
+    assert(voco_poll_event(NULL,0,NULL,0,NULL)==VOCO_EV_OPEN_SETTINGS && !voco_events_pending());
+    assert(!s.expanded && s.count==1 && !writingKey(native,kVK_ANSI_Comma,cmd));
+
+    [s open];
+    [s togglePin:nil];
+    [s leaveShelf];
+    assert(s.pinned && s.expanded && !writingKey(native,kVK_ANSI_Comma,cmd));
+    [s open];
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];
+    assert(!writingKey(native,kVK_ANSI_Comma,cmd));
+    // 菜单替身已在 testShelfOffscreen 中安装。直接向非激活面板分发点击。
+    [s.panel sendEvent:pointerEvent(NSEventTypeRightMouseDown,s.panel,NSMakePoint(20,20))];
+    assert(writingKey(native,kVK_ANSI_Comma,cmd));
+    assert(voco_poll_event(NULL,0,NULL,0,NULL)==VOCO_EV_OPEN_SETTINGS && !voco_events_pending());
+    assert(s.expanded && s.pinned && !writingKey(native,kVK_ANSI_Comma,cmd));
+    [s collapse];
+
+    SettingsTestMenu *menu = [SettingsTestMenu new];
+    menu.delegate = native;
+    // 构造真实菜单时不切换用户的输入源。
+    BOOL selected = paletteSelected;
+    paletteSelected = YES;
+    [native menuNeedsUpdate:menu];
+    paletteSelected = selected;
+    NSMenuItem *settings = [menu itemWithTitle:@"设置…"];
+    assert(settings.target==native && settings.action==@selector(onOpenSettings));
+    assert([settings.keyEquivalent isEqual:@","] && settings.keyEquivalentModifierMask==NSEventModifierFlagCommand);
+    assert(!writingKey(native,kVK_ANSI_Comma,cmd));
+    [native menuWillOpen:menu];
+    assert(writingKey(native,kVK_ANSI_Comma,cmd) && menu.cancellations==1);
+    assert(voco_poll_event(NULL,0,NULL,0,NULL)==VOCO_EV_OPEN_SETTINGS && !voco_events_pending());
+    assert(!writingKey(native,kVK_ANSI_Comma,cmd));
+    puts("OK: settings shortcut, menu dismissal, shelf focus, pinning, repeat and modifier isolation");
+}
+
 static void testSounds(void) {
     assert(g_hold_ms == 0 && g_quick_button == 2);
     NSString *directory = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/sounds"];
@@ -298,7 +361,7 @@ int main(void) {
         g_haptics_enabled = NO;
         g_sound_enabled = NO;
         if (getenv("VOCO_RUNTIME_OFFSCREEN")) { testRuntime(); [testBoard releaseGlobally]; return 0; }
-        if (offscreen) { testShelfOffscreen(); testShelfList(); [testBoard releaseGlobally]; return 0; }
+        if (offscreen) { testShelfOffscreen(); testShelfList(); testSettingsShortcut(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
         // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。
         [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
