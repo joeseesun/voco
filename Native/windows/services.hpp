@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: 用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -114,6 +114,8 @@ static string reply(const Response& r, const string& proto) {
         return {};
     }
 }
+// 仅 Mac 录音条提交预览请求。Windows 不发送录音中的文字。
+void voco_preview_http(int, const char*, const char*, const char*) {}
 void voco_ai_http_async(int id, const char* url, const char* headers, const char* body, const char* proto,
                         const char* fallback, int timeout) {
     background([=, u = string(url), h = string(headers), b = string(body), p = string(proto),

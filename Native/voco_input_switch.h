@@ -1,5 +1,5 @@
 // [INPUT]: 录音条选择设备。AVAudioEngine 交回音频与路由变更。
-// [OUTPUT]: 新设备首包通过转换后接续原听写。失败时只撤销候选设备。
+// [OUTPUT]: 录音条显示解析后的设备名。未知时显示跟随系统。新设备首包通过转换后接续原听写。失败时只撤销候选设备。
 // [POS]: 由 VocoNative 引入。录音编号、识别请求、输出去向均属于整句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -11,7 +11,8 @@
     AVAudioEngine *engine = self.engine;
     __weak VocoNative *ws = self;
     NSUInteger sid = self.sessionId;
-    self.hud.bubble.microphone = voco_device_text(actual,kAudioObjectPropertyName) ?: @"系统麦克风";
+    NSString *name = actual ? voco_device_text(actual,kAudioObjectPropertyName) : nil;
+    self.hud.bubble.microphone = name.length && !voco_private_input(name) ? name : @"跟随系统";
     // ==== 设备重连或默认路由改变时，不把两支麦克风拼成一句 ====
     self.inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
         object:engine queue:nil usingBlock:^(NSNotification *note) {

@@ -1,5 +1,5 @@
 // [INPUT]: 主线程提供听写阶段、实时文字和音量。AppKit 提供屏幕和窗口状态。
-// [OUTPUT]: 录音条固定位置。三行跟随，展开至八行后支持滚动与回到最新。录音时显示设备与最近三行文字。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
+// [OUTPUT]: 结束回看时通知录音条刷新最新预览。录音条固定位置。三行跟随，展开至八行后支持滚动与回到最新。录音时显示设备与最近三行文字。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
 // [POS]: 与朗读和翻译共用面板。文字只用于展示，不写入诊断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -23,6 +23,7 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
 
 @interface VocoBubbleView : NSView
 @property (nonatomic, copy) void (^pickMicrophone)(void);
+@property (nonatomic, copy) void (^resumePreview)(void);
 @property (nonatomic, copy) void (^resizeRecording)(void);
 @property (nonatomic) BOOL expanded;
 @property (nonatomic) BOOL reviewing;
@@ -120,6 +121,7 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     self.reviewing = NO;
     [self layoutCaptions];
     if (self.resizeRecording) self.resizeRecording();
+    if (self.resumePreview) self.resumePreview();
 }
 - (void)mouseDown:(NSEvent *)event {
     if (self.mode != VocoBubbleRecord) { [super mouseDown:event]; return; }
@@ -130,6 +132,7 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     self.firstLine = MAX(0,self.firstLine-delta);
     self.reviewing = YES;
     [self layoutCaptions];
+    if (!self.reviewing && self.resumePreview) self.resumePreview();
 }
 - (void)scrollWheel:(NSEvent *)event {
     if (!self.expanded) { [super scrollWheel:event]; return; }
@@ -416,7 +419,7 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     self.bubble.inputNotice = self.bubble.microphone = nil;
     self.bubble.bodyText = @"";
     self.bubble.allLines = self.bubble.captionLines = @[];
-    self.bubble.pickMicrophone = nil;
+    self.bubble.pickMicrophone = self.bubble.resumePreview = nil;
     self.panel.ignoresMouseEvents = YES;
 }
 - (void)hide {
