@@ -1,9 +1,10 @@
 // [INPUT]: 使用临时用户目录、合成听写和实际原生桥。
-// [OUTPUT]: 授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
+// [OUTPUT]: 原生桥用例标记为 native-bridge。授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
 // [POS]: 只在 Blood 测试进程中启动接口，不打开窗口或采集音频。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
+@tag("native-bridge")
 test "Agent 默认为关闭，读取不授权写入，候选不保存" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let s = AppState {}
@@ -23,6 +24,7 @@ test "Agent 默认为关闭，读取不授权写入，候选不保存" {
     }
 }
 
+@tag("native-bridge")
 test "Agent 进程联调" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let tmp = std.sys.Env.var_non_empty("VOCO_AGENT_TEST_HOME") ?? ""
@@ -64,6 +66,7 @@ test "Agent 连接配置随安装位置生成，读写分别授权" {
     assert(parsed.mcpServers.voco.command == agent_connection(s, false))
 }
 
+@tag("native-bridge")
 test "Agent 授权页离屏预览" {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
         let dir = std.sys.Env.var_non_empty("VOCO_AGENT_SHOTS") ?? ""
