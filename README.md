@@ -236,7 +236,7 @@ open build/Voco.app
 
 ## 致谢
 
-感谢 [talpo](https://github.com/2252scyii/talpo) 的作者和贡献者。「按住说话、松开后把文字送到输入框」的交互给了 Voco 最初的启发。Voco 沿用了部分代码，随后重写了设置与听写流程，加入了语音标注、收纳篮、项目词典和全局朗读。原有代码的 [MIT 版权与许可声明](Native/Notices/Talpo.txt) 随源码和应用一同分发。
+感谢 [talpo](https://github.com/2252scyii/talpo) 的作者和贡献者。「按住说话、松开后把文字送到输入框」的交互给了 Voco 最初的启发。Voco 沿用了部分代码，随后重写了设置与听写流程，加入了语音标注、收纳篮、项目词典和全局朗读。原有代码的 [MIT 版权与许可声明](Native/Notices/Upstream-MIT.txt) 随源码和应用一同分发。
 
 感谢 [Blood](https://github.com/anomalyco/blood)、SherpaONNX、SenseVoice、TinyASR、Pokka、NeuTTS 和图标作者。[第三方声明](Native/Notices/Sources.txt) 列出了各组件来源。
 

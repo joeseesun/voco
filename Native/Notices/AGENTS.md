@@ -11,7 +11,7 @@
 - TinyASR.txt 给出第二识别引擎许可。
 - Pokka.txt 给出朗读引擎许可。模型包另附词典和音色署名。
 
-- Talpo.txt 保留原有代码的 MIT 声明。
+- Upstream-MIT.txt 保留上游听写代码的作者和 MIT 许可原文。
 - Blood.txt、Blood-Third-Party.md 和 Unicode.txt 保存编译运行库声明。
 
 构建时加入根目录的 LICENSE。选配 NeuTTS 时从 wheel 提取许可。

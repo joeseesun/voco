@@ -45,7 +45,7 @@ test('识别两种 Mac 安装包和 Windows 安装程序，排除补丁、混合
     'Voco-1.0.0-windows-x86_64.zip':'windows'
   }
   for (const [name,expected] of Object.entries(cases)) assert.equal(platform(name,'1.0.0'),expected,name)
-  for (const bad of ['Voco.dmg','Talpo-arm64.dmg','Voco-mac-x64.zip','Voco-arm64-x64.dmg',
+  for (const bad of ['Voco.dmg','OtherApp-arm64.dmg','Voco-mac-x64.zip','Voco-arm64-x64.dmg',
     'Voco-1.1.0-arm64.dmg','Voco-x64.dmg.sha256','Voco-1.0.0-macos-x64.delta',
     'Voco-win-x64-patch.zip','Voco-setup-debug.exe','Voco-win-arm64.zip','Voco-Symbols.zip']) {
     assert.equal(platform(bad,'1.0.0'),undefined,bad)
