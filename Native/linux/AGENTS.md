@@ -6,7 +6,6 @@
 - dictation.blood 接收 UTF-8 原稿和词典，校验词对，生成终稿。
 - fonts.conf 为 Blood 指定可显示中文的默认字形。
 - launcher.cpp 转发命令，配置 XDG 目录。启动共享 Blood 桌面。
-- host.c 将可执行文件内的 Blood 投递和显示函数传给桌面桥。
 - runtime.hpp 声明设置窗口显示入口。在 Blood 主循环交换事件与服务返回值。
 - main.cpp 后台启动后定期唤醒主循环。显示窗口或退出时停止唤醒。按窗口类发送终端或普通粘贴键。管理听写、标注、滚动预览浮窗、设备与快捷键。
 - services.cpp 使用独立任务连接文本服务、朗读和更新。
