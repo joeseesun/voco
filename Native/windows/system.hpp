@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 验证并打开配置目录。依据可见窗口和 App Paths 核对本机程序。从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 复用文件面板导入导出词库。验证并打开配置目录。依据可见窗口和 App Paths 核对本机程序。从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -72,17 +72,30 @@ void voco_set_launch_at_login(int enabled) {
 static wstring choose(bool save = false, bool pdf = false, const wchar_t* filter = nullptr) {
     wchar_t file[32768] = {};
     if (save)
-        wcscpy_s(file, pdf ? L"Voco.pdf" : L"Voco.md");
+        wcscpy_s(file, filter ? L"Voco词库.json" : pdf ? L"Voco.pdf" : L"Voco.md");
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = mainWindow;
     dialog.lpstrFile = file;
     dialog.nMaxFile = 32768;
     dialog.lpstrFilter = filter ? filter : pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
-    dialog.lpstrDefExt = filter ? nullptr : pdf ? L"pdf" : save ? L"md" : L"exe";
+    dialog.lpstrDefExt = filter ? (save ? L"json" : nullptr) : pdf ? L"pdf" : save ? L"md" : L"exe";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
         return file;
     return {};
+}
+int voco_lexicon_file(const char* data, char* out, int cap) {
+    bool save = data && *data;
+    auto path=choose(save,false,save ? L"Voco JSON\0*.json\0" : L"词库\0*.json;*.tsv;*.csv;*.txt\0");
+    if (path.empty()) return 0;
+    if (save) {
+        if (!saveFile(path,data)) return -1;
+        ShellExecuteW(nullptr,L"open",fs::path(path).parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        return 1;
+    }
+    auto bytes=readBytes(path,cap-1);
+    if (bytes.empty() || bytes.find('\0')!=string::npos) return -1;
+    return put(out,cap,bytes);
 }
 int voco_pick_executable(char* out, int cap) {
     return put(out, cap, utf(choose()));

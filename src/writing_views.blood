@@ -122,6 +122,10 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             let open = s.input_panel is .DictionaryPreview
             ghost_btn(p,mut v,"try",if open { "收起预览" } else { "试一下" },.OpenInputPanel(if open { .Closed } else { .DictionaryPreview }))
         }
+        v.row("files",ui.Box { w:.Fill,align:.Center,gap:6.0 }) { mut v =>
+            ghost_btn(p,mut v,"import","导入场景词典",.Write(.Transfer(false)))
+            ghost_btn(p,mut v,"export","导出场景词典",.Write(.Transfer(true)))
+        }
         if s.input_panel is .DictionaryPreview {
             v.col("preview",ui.Box { w:.Fill,gap:8.0,style:group }) { mut v =>
                 v.row("source",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>

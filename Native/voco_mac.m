@@ -3235,6 +3235,26 @@ void voco_sync_config(
     });
 }
 
+int32_t voco_lexicon_file(const char *data, char *out, int32_t cap) {
+    if (data && *data) {
+        NSSavePanel *panel=[NSSavePanel savePanel];
+        panel.nameFieldStringValue=@"Voco词库.json";
+        if ([panel runModal]!=NSModalResponseOK) return 0;
+        if (!voco_save_private(panel.URL.path,[NSData dataWithBytes:data length:strlen(data)])) return -1;
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[panel.URL]];
+        return 1;
+    }
+    NSOpenPanel *panel=[NSOpenPanel openPanel];
+    panel.allowsMultipleSelection=NO;
+    if ([panel runModal]!=NSModalResponseOK) return 0;
+    NSFileHandle *file=[NSFileHandle fileHandleForReadingFromURL:panel.URL error:nil];
+    NSData *bytes=[file readDataUpToLength:cap error:nil];
+    [file closeFile];
+    if (!bytes.length || bytes.length>=(NSUInteger)cap || memchr(bytes.bytes,0,bytes.length)) return -1;
+    memcpy(out,bytes.bytes,bytes.length);
+    return (int32_t)bytes.length;
+}
+
 int32_t voco_save_dictionary(const char *path, const char *json) {
     if (!path || !*path || !json || !*json) return 0;
     return voco_save_private(@(path),[NSData dataWithBytes:json length:strlen(json)]);

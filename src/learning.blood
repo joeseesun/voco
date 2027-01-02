@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
+// [OUTPUT]: 独立导入或导出纠错词对。界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -149,6 +149,7 @@ pub struct TermEditor {
 }
 
 pub enum TermAction {
+    Transfer(bool)
     Add
     Batch
     FromHistory(u64)
@@ -281,6 +282,7 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
     s.terms.notice = ""
     match move action {
         .Add => s.terms = TermEditor { adding: true, search: s.terms.search.clone() }
+        .Transfer(_) => ()
         .Batch => start_pad(mut s, "", true)
         .FromHistory(i) => {
             if i >= s.history.entries.len() { return }
@@ -323,6 +325,11 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
 
 fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.VocoMac, std.sys.Env } {
     if !s.dictionary_readable { return }
+    if action is .Transfer(save) {
+        let message = exchange_pairs(mut s,save)
+        s.terms.notice = move message
+        return
+    }
     if !(action is .Commit) {
         update_term_draft(mut s, move action)
         return

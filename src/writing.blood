@@ -45,6 +45,7 @@ pub struct WritingEditor {
 }
 
 pub enum WritingAction {
+    Transfer(bool)
     Page(u64)
     Toggle(u64)
     Target(str)
@@ -220,6 +221,11 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
     }
     let reset = false
     match move action {
+        .Transfer(save) => {
+            let message = exchange_scenes(mut s,save)
+            s.tools.status = move message
+            return
+        }
         .Page(i) => { edit_rule(mut s.tools, WritingRule { kind: i }, 99999); return }
         .Name(v) => { s.tools.draft.name = move v; return }
         .Value(v) => { s.tools.draft.value = move v; return }

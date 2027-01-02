@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: 固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
+// [OUTPUT]: 提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -52,11 +52,13 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             return
         }
         v.row("buttons", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            if !draft.notice.is_empty() { v.text("notice", draft.notice, muted) }
+            ghost_btn(p,mut v,"import","导入",.Terms(.Transfer(false)))
+            ghost_btn(p,mut v,"export","导出",.Terms(.Transfer(true)))
             v.spacer("fill", .Fill, .Fixed(1.0))
             ghost_btn(p, mut v, "batch", "批量添加", .Terms(.Batch))
             primary_btn(p, mut v, "add", "添加词对", .Terms(.Add))
         }
+        if !draft.notice.is_empty() { caption(p,mut v,"notice",draft.notice) }
         if s.dictionary.entries.is_empty() { return }
         v.row("search", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
             v.field("query", "搜索错词或正确写法…", draft.search, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
