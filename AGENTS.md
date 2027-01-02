@@ -2,7 +2,7 @@
 
 Blood 0.0.30 + ui.app + Objective-C/C + TinyASR + Pokka 1.0.8 + 可选 NeuTTS 2.0.1。
 Mac 构建支持 arm64 和 x86_64。公开包只含 Pokka 本机朗读库。Apple Silicon 本机构建可加入 NeuTTS。
-Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice 和 Whisper 离线转写。SAPI 与已启用的云服务按段朗读。
+Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice、TinyASR 和 Whisper 离线转写。SAPI 与已启用的云服务按段朗读。
 
 ## 模块
 

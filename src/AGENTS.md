@@ -46,7 +46,7 @@
 - presets.blood 定义服务、语言、23 款本机工具和音色预设。
 - core.blood 区分 Windows 代码编辑器和终端进程。供编辑器和听写共用词对解析及英文拼写检查。定义听写阶段。历史记录配对保存原文与终稿。
 - core_tests.blood 用合成事件验证按键和转写参考行为。应用构建排除这些测试。
-- local_asr.blood Windows 列出 SenseVoice 与两个 Whisper 档位。按架构筛选本机引擎。拒绝截断的识别结果。读取原生就绪状态，扫描本机模型并解析 CrispASR 分段。扫描和旧配置均排除 Paraformer、Qwen3-ASR 完整版、Whisper base 和 medium。
+- local_asr.blood Windows 列出 SenseVoice、TinyASR 与两个 Whisper 档位。按架构筛选本机引擎。拒绝截断的识别结果。读取原生就绪状态，扫描本机模型并解析 CrispASR 分段。扫描和旧配置均排除 Paraformer、Qwen3-ASR 完整版、Whisper base 和 medium。
 - agents.blood 查找工具，按 SavedProvider 构造参数，解析 agy 模型。区分登录、额度和模型错误。
 - agent_settings.blood 在工具页分批请求版本。 为测试与听写读取同一份工具配置。按请求编号接收模型列表与测试结果。选择完整模型时清除旧深度。
 - services.blood 校验模型列表。解析语言模型响应，拼接识别和朗读地址。

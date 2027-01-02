@@ -16,6 +16,12 @@ https://github.com/k2-fsa/sherpa-onnx
 ONNX Runtime, Microsoft Corporation, MIT (ONNXRuntime.txt).
 https://github.com/microsoft/onnxruntime
 
+Optional downloads on Windows: Whisper tiny / small, OpenAI, MIT.
+https://github.com/openai/whisper
+ONNX exports: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+TinyASR and Silero VAD: see TinyASR.txt. Windows gzip decoder: zlib 1.3.1 (zlib.txt).
+https://github.com/madler/zlib/tree/v1.3.1
+
 Mac only: Pokka Mini Web, pokka-core 1.0.8, Apache 2.0 (Pokka.txt).
 https://github.com/bgub/pokka/tree/8d1840109ff64c155fb13db591c2fbba710257be
 https://huggingface.co/bgub/pokka/tree/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-web

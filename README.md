@@ -26,13 +26,13 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 - **收纳篮**　在任一屏幕右边缘稍停即可唤出。单击展开，拖动小篮子或标题栏移位。右键可隐藏。支持置顶与滚轮翻页。拖动单条或「全部复制」到支持拖放的应用，原文与剪贴板保持不变。
 - **自动学词**　在支持的原生输入框或标注中改正短词，词对只存本机。在「语音识别」查看、移除或关闭。密码框不参与。汉字同音纠错需要系统 ICU。
-- **离线识别**　可另选 Whisper tiny 或 small。首次下载需要系统 curl.exe、tar.exe 与 GitHub 连接。归档经 SHA-256 校验后安装到 %LOCALAPPDATA%\Voco\Models。
+- **离线识别**　可另选 TinyASR 中文、英文或 Whisper tiny、small。首次下载需要系统 curl.exe、tar.exe 与 GitHub 连接。归档经 SHA-256 校验后安装到 %LOCALAPPDATA%\Voco\Models。
 - **本机 AI 工具**　从「AI 模型」选择已安装并登录的 EXE。支持绝对路径与 PATH 中的可执行文件。不会通过命令解释器运行脚本。联网和数据发送取决于工具配置。翻译请选 API 服务。
 - **录音和朗读**　可开启录音时静音。系统音色取决于 Windows 语言包。云端试听会发送示例，启用后将朗读正文交给所选服务。云端播放需要 Windows 媒体组件。
 
-Windows 不含 Apple 听写、Mac 触控板振动、TinyASR、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
+Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
 
-**从源码构建**　在 Windows x64 安装 PowerShell 7、Git、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
+**从源码构建**　在 Windows x64 安装 PowerShell 7、Git、Rust MSVC、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
 
 ## Mac 安装与第一次听写
 

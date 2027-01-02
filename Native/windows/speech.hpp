@@ -1,5 +1,5 @@
 // [INPUT]: 读取 16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 录音时按偏好静音。支持 SenseVoice、Whisper、重试与终稿交付。
+// [OUTPUT]: 录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static HWAVEIN mic;
@@ -287,10 +287,18 @@ static void recognize() {
         [data = audio, lang = cfg.lang, id = current.id] { emit(RECOGNIZED, decode(data, lang), "", id); });
 }
 void voco_local_asr_transcribe_async(int id, const char* engine, const char* path, const char*,
-                                     const char* language, const char*, const char*) {
+                                     const char* language, const char* words, const char*) {
     if (current.id != id || current.phase != Session::Decoding)
         return;
-    auto size = utf(fs::path(wide(path)).filename());
+    auto file = fs::path(wide(path));
+    if (string(engine) == "tinyasr") {
+        auto lang = file.stem() == L"tinyasr-zh" ? "zh" : "en";
+        background([id, data = audio, lang, terms = string(words)] {
+            emit(RECOGNIZED, tinyDecode(data, lang, terms), "", id);
+        });
+        return;
+    }
+    auto size = utf(file.filename());
     if (string(engine) != "whisper-onnx" || (size != "tiny" && size != "small")) {
         fail("模型不可用，请重新选择离线模型");
         return;

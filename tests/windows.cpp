@@ -64,6 +64,12 @@ int wmain(int argc, wchar_t** argv) {
     events.clear();
     error_code ec;
     fs::remove_all(modelHome() / L"tiny", ec);
+    activeDownload = 2;
+    check(fetchTiny("tinyasr-en", 2), "TinyASR model integrity");
+    check(wide(tinyDecode(audio, "en", "")).size() > 2, "TinyASR English inference");
+    activeDownload = 0;
+    events.clear();
+    fs::remove(modelHome() / L"tinyasr-en.tzf", ec);
     fs::remove(modelHome(), ec);
     fs::remove(modelHome().parent_path(), ec);
     check(zh != en && any_of(zh.begin(), zh.end(), [](unsigned char c) { return c >= 128; }),

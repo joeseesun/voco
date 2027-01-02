@@ -35,6 +35,7 @@ static fs::path modelHome() {
         return {};
     return fs::path(local) / L"Voco" / L"Models";
 }
+#include "tiny.hpp"
 static bool modelReady(fs::path dir, string size) {
     error_code ec;
     for (auto suffix : {"-encoder.int8.onnx", "-decoder.int8.onnx", "-tokens.txt"}) {
@@ -46,6 +47,11 @@ static bool modelReady(fs::path dir, string size) {
 }
 int voco_file_magic_ok(const char* path, const char* engine) {
     string size = engine;
+    if (size == "tinyasr") {
+        error_code ec;
+        auto n = fs::file_size(wide(path), ec);
+        return !ec && n > 20000000;
+    }
     return (size == "tiny" || size == "small") && modelReady(wide(path), size);
 }
 static bool fetchModel(string size, int ticket) {
@@ -70,7 +76,7 @@ static bool fetchModel(string size, int ticket) {
     const string hash = size == "tiny" ? "c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1"
                                        : "486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6";
     string out;
-    emit(VOCO_EV_DL_PROGRESS, "whisper-" + size, "正在下载 Whisper", 1);
+    emit(VOCO_EV_DL_PROGRESS, "whisper-" + size, "正在下载 Whisper", -1);
     bool ok = runExe(
         fs::path(sys) / L"curl.exe",
         {L"-q", L"--proto", L"=https", L"--proto-redir", L"=https", L"-fsSL", L"--retry", L"2", L"-o",
@@ -92,7 +98,7 @@ static bool fetchModel(string size, int ticket) {
 }
 int voco_asr_download_start(const char* model) {
     string name = model;
-    if (name != "whisper-tiny" && name != "whisper-small") {
+    if (name != "whisper-tiny" && name != "whisper-small" && name != "tinyasr-zh" && name != "tinyasr-en") {
         emit(VOCO_EV_DL_DONE, name, "SenseVoice 随安装包提供，请重新安装", voco_sensevoice_ready());
         return 1;
     }
@@ -102,7 +108,8 @@ int voco_asr_download_start(const char* model) {
     if (!activeDownload.compare_exchange_strong(none, ticket))
         return 0;
     background([ticket, name] {
-        bool ok = fetchModel(name.substr(8), ticket);
+        bool ok =
+            name.rfind("tinyasr-", 0) == 0 ? fetchTiny(name, ticket) : fetchModel(name.substr(8), ticket);
         int expected = ticket;
         if (activeDownload.compare_exchange_strong(expected, 0))
             emit(VOCO_EV_DL_DONE, name, ok ? "" : "下载或校验失败，请检查网络、磁盘和系统 curl、tar",
