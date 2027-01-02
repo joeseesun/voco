@@ -1,5 +1,5 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
+// [OUTPUT]: 显示写作快捷键的占用来源。绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
 // [POS]: 预览不写入配置。词典和应用规则共用 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -19,8 +19,9 @@ fn language_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, app:
 }
 
 fn shortcut_switch(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, name: str, key: str, on: bool, idx: u64) {
-    let conflict = s.cfg.read_hotkey == key
-    toggle_row(p, mut v, id, name, if conflict { "${key} 已用于朗读" } else { key }, on && !conflict, .Write(.Toggle(idx)))
+    let owner = voco.writing_key_owner(s,key)
+    let conflict = !owner.is_empty()
+    toggle_row(p, mut v, id, name, if conflict { "${key} 已用于${owner}" } else { key }, on && !conflict, .Write(.Toggle(idx)))
 }
 
 fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {

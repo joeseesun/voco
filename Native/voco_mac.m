@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -200,7 +200,9 @@ static BOOL g_collect = NO;
 static BOOL g_organize = YES;
 static int32_t g_hold_ms = 0;
 static int32_t g_quick_button = 2;     // 0=side, 1=middle, 2=off
-static NSString *g_read_key;
+static NSString *g_read_key, *g_shelf_key;
+static CGKeyCode g_shelf_code;
+static CGEventFlags g_shelf_mods;
 static CGKeyCode g_read_code;
 static CGEventFlags g_read_mods;
 static BOOL g_dark_theme = NO;
@@ -1498,6 +1500,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     if (self.ready || (self.capturing && !self.finishing && !self.annotationSession)) {
         [menu addItemWithTitle:@"收下这一句" action:@selector(pinCurrent) keyEquivalent:@""].target = self;
     } else {
+        if (g_shelf_key) basket=[basket stringByAppendingFormat:@"    %@",g_shelf_key];
         [menu addItemWithTitle:basket action:@selector(openShelf) keyEquivalent:@""].target = self;
     }
     NSMenuItem *collect = [menu addItemWithTitle:@"连续收纳，不粘贴" action:@selector(toggleCollection) keyEquivalent:@""];

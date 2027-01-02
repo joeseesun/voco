@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -173,6 +173,24 @@ fn rule_error(r: WritingRule) -> str {
     ""
 }
 
+fn writing_chord(platform: DesktopPlatform, i: u64) -> str {
+    if platform is .Windows {
+        return match i { 0 => "Ctrl + Alt + T", 1 => "Ctrl + Alt + Y", 2 => "Ctrl + Alt + V", _ => "Ctrl + Alt + E" }
+    }
+    match i { 1 => "⌥ T", 2 => "⌃ ⌥ V", _ => "" }
+}
+
+fn writing_enabled(w: Writing, i: u64) -> bool {
+    match i { 0 => w.voice, 1 => w.selection, 2 => w.paste, _ => w.edit }
+}
+
+pub fn writing_key_owner(s: AppState, key: str) -> str {
+    if key.is_empty() { return "" }
+    if s.cfg.read_hotkey == key { return "朗读" }
+    if !s.shelf_key_blocked && s.cfg.shelf_hotkey == key { return "收纳篮" }
+    ""
+}
+
 fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.Env, voco.bridge.VocoMac } {
     let t = s.tools.draft.kind
     let removing = s.tools.removing
@@ -244,12 +262,12 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
         .Project(v) => next.project = move v
         .Toggle(i) => {
             if i == 3 && !(s.platform is .Windows) { return }
-            if i == 0 { next.voice = !next.voice }
-            let win = ["Ctrl + Alt + T", "Ctrl + Alt + Y", "Ctrl + Alt + V", "Ctrl + Alt + E"]
-            if (s.platform is .Windows && i < 4 && s.cfg.read_hotkey == win[i]) || (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") {
-                s.tools.status = "这个快捷键已用于朗读，请先到「朗读」更换快捷键"
+            let owner = writing_key_owner(s,writing_chord(s.platform,i))
+            if !owner.is_empty() && !writing_enabled(next,i) {
+                s.tools.status = "这个快捷键已用于${owner}，请先更换快捷键"
                 return
             }
+            if i == 0 { next.voice = !next.voice }
             if i == 1 { next.selection = !next.selection }
             if i == 2 { next.paste = !next.paste }
             if i == 3 { next.edit = !next.edit }

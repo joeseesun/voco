@@ -1,5 +1,5 @@
 // [INPUT]: 与听写共用敏感内容和整行复制判断。使用全局键盘事件、前台 AX 焦点与临时剪贴板快照。
-// [OUTPUT]: 录入和匹配朗读键。翻译与朗读共用选区校验。空选区交给 Blood 取终稿。
+// [OUTPUT]: 解析朗读和收纳篮的组合键。单次按下切换浮窗。录入和匹配朗读键。翻译与朗读共用选区校验。空选区交给 Blood 取终稿。
 // [POS]: 微信只用 AX 选区，不投递复制键。由 VocoNative 引入。翻译不回退到历史。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -124,21 +124,31 @@ static NSString *voco_read_chord(CGKeyCode code, CGEventFlags flags) {
     return label;
 }
 
-void voco_tts_hotkey(const char *key) {
-    NSString *label=@(key ?: "");
-    g_read_key=nil;
+static BOOL voco_parse_chord(NSString *label, CGKeyCode *outCode, CGEventFlags *outMods) {
     NSString *name=[label componentsSeparatedByString:@" "].lastObject;
     NSNumber *code=[voco_read_keys() allKeysForObject:name].firstObject;
-    if (!code) return;
+    if (!code) return NO;
     CGEventFlags flags=0;
     if ([label containsString:@"⌃"]) flags|=kCGEventFlagMaskControl;
     if ([label containsString:@"⌥"]) flags|=kCGEventFlagMaskAlternate;
     if ([label containsString:@"⇧"]) flags|=kCGEventFlagMaskShift;
     if ([label containsString:@"⌘"]) flags|=kCGEventFlagMaskCommand;
-    if (![voco_read_chord(code.unsignedShortValue,flags) isEqual:label]) return;
-    g_read_key=label;
-    g_read_mods=flags;
-    g_read_code=code.unsignedShortValue;
+    if (![voco_read_chord(code.unsignedShortValue,flags) isEqual:label]) return NO;
+    *outMods=flags;
+    *outCode=code.unsignedShortValue;
+    return YES;
+}
+void voco_tts_hotkey(const char *key) {
+    NSString *label=@(key ?: "");
+    g_read_key=voco_parse_chord(label,&g_read_code,&g_read_mods) ? label : nil;
+}
+int32_t voco_shelf_hotkey(const char *key) {
+    NSString *label=@(key ?: "");
+    if ([label isEqual:@"off"]) { g_shelf_key=nil; return 1; }
+    if ([label isEqual:g_read_key] || [label isEqual:@"⌘ ,"] ||
+        !voco_parse_chord(label,&g_shelf_code,&g_shelf_mods)) return 0;
+    g_shelf_key=label;
+    return 1;
 }
 
 - (void)endReadRecording:(NSString *)label {
@@ -174,10 +184,13 @@ void voco_tts_hotkey(const char *key) {
     if (code<64 && (flags&kCGEventFlagMaskSecondaryFn)) return NO;
     BOOL stop=code==53 && !mods && self.reader.active;
     BOOL read=g_read_key && code==g_read_code && mods==g_read_mods;
-    if (!stop && !read) return NO;
+    BOOL shelf=g_shelf_key && code==g_shelf_code && mods==g_shelf_mods;
+    if (!stop && !read && !shelf) return NO;
     [self consumeReadDown:code];
     if (repeat) return YES;
     if (stop) [self.reader finish:nil];
-    else [self requestRead:YES];
+    else if (read) [self requestRead:YES];
+    else if (VocoShelfPanel.shared.expanded) [VocoShelfPanel.shared collapse];
+    else [self openShelf];
     return YES;
 }

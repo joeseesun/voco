@@ -1,12 +1,13 @@
 // [INPUT]: 读取 Blood 的已确认方案或试听草稿、选区票据与密钥。
-// [OUTPUT]: 注册朗读键。分段播放 SAPI 或云端音频，支持暂停和跳段。
+// [OUTPUT]: 独立注册收纳篮键。录入时暂停两项全局绑定。注册朗读键。分段播放 SAPI 或云端音频，支持暂停和跳段。
 // [POS]: 复用 WinHTTP。取消票据后不播放迟到的响应。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool capturingKey;
-static string readBinding;
+static string readBinding, shelfBinding="off";
+static constexpr int shelfKeyId=47;
 static atomic<bool> paused = false;
 static atomic<int> jump = 0;
-static bool bindReading(string key) {
+static bool bindChord(string key, int id) {
     if (key == "off")
         return true;
     UINT mods = MOD_NOREPEAT;
@@ -23,22 +24,36 @@ static bool bindReading(string key) {
     for (int i = 1; i <= 20; i++)
         if (key == "F" + to_string(i))
             code = VK_F1 + i - 1;
-    return code && RegisterHotKey(mainWindow, 42, mods, code);
+    return code && RegisterHotKey(mainWindow, id, mods, code);
 }
 void voco_tts_hotkey(const char* key) {
     readBinding = key;
     if (!mainWindow)
         return;
     UnregisterHotKey(mainWindow, 42);
-    if (!bindReading(key))
+    if (!capturingKey && !bindChord(key,42))
         toast(readBinding + " 已被占用，请更换朗读快捷键");
 }
+int voco_shelf_hotkey(const char* key) {
+    if (!mainWindow || !key || capturingKey) return 0;
+    UnregisterHotKey(mainWindow,shelfKeyId);
+    if (!bindChord(key,shelfKeyId)) {
+        bindChord(shelfBinding,shelfKeyId);
+        return 0;
+    }
+    shelfBinding=key;
+    return 1;
+}
 int voco_record_read_key(int on) {
+    if (!mainWindow) return 0;
     capturingKey = on;
-    UnregisterHotKey(mainWindow, 42);
-    if (!on)
-        bindReading(readBinding);
-    return mainWindow != nullptr;
+    UnregisterHotKey(mainWindow,42);
+    UnregisterHotKey(mainWindow,shelfKeyId);
+    if (!on) {
+        bindChord(readBinding,42);
+        bindChord(shelfBinding,shelfKeyId);
+    }
+    return 1;
 }
 static bool captureKey(WPARAM vk, LPARAM flags) {
     if (!capturingKey)
@@ -62,7 +77,7 @@ static bool captureKey(WPARAM vk, LPARAM flags) {
         key += "F" + to_string(vk - VK_F1 + 1);
     else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
         key += char(vk);
-    bool ok = bindReading(key);
+    bool ok = bindChord(key,42);
     if (ok)
         UnregisterHotKey(mainWindow, 42);
     emit(VOCO_EV_READ_KEY, key, "", ok ? 1 : -1);

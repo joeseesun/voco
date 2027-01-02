@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、窗口资源和平台服务。
-// [OUTPUT]: 应用规则变化时同步当前窗口的图标。Windows 启动时恢复外部识别配置。保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 初始化收纳篮快捷键。Windows 默认 Alt + B。应用规则变化时同步当前窗口的图标。Windows 启动时恢复外部识别配置。保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -242,6 +242,7 @@ fn windows_settings(mut cfg: voco.config.AppConfig) {
     if cfg.clear_hotkey == "left_option" { cfg.clear_hotkey = "left_control" }
     if cfg.shot_hotkey == "right_option" { cfg.shot_hotkey = "right_control" }
     normalize_keys(mut cfg,.Windows)
+    if cfg.shelf_hotkey.contains("⌥") || cfg.shelf_hotkey.is_empty() { cfg.shelf_hotkey = "Alt + B" }
     if cfg.read_hotkey.contains("⌥") || cfg.read_hotkey.is_empty() { cfg.read_hotkey = "Alt + R" }
     if !cfg.tts_confirmed || cfg.tts_engine == "neutts" || cfg.tts_engine == "pokka" {
         cfg.tts_engine = "windows"
@@ -406,6 +407,7 @@ pub fn main() -> u8 {
             .None => state.dictionary_readable = false
         }
         sync_native(state)
+        init_shelf_key(mut state)
         if state.cfg.agent_access && voco.bridge.VocoMac.agent_enable(1) == 0 {
             state.agent_error = "无法启动本机接口，请检查是否有其他 Voco 正在运行。"
         }

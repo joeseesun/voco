@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证截图范围、智能裁剪和标注留白。验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 检查收纳篮键注册冲突与浮窗切换。验证截图范围、智能裁剪和标注留白。验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -342,6 +342,12 @@ int wmain(int argc, wchar_t** argv) {
     mainWindow = CreateWindowExW(0, L"STATIC", L"Voco 测试", WS_POPUP, 0, 0, 20, 20, nullptr, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
     voco_tts_hotkey("Alt + R");
+    check(voco_shelf_hotkey("F18") && !voco_shelf_hotkey("Alt + R"), "shelf binding and reading conflict");
+    check(!bindChord("F18",48), "failed replacement retains previous shortcut");
+    handleWindow(mainWindow,WM_HOTKEY,shelfKeyId,0,0,0);
+    check(shelf.open, "global shelf open");
+    handleWindow(mainWindow,WM_HOTKEY,shelfKeyId,0,0,0);
+    check(!shelf.open && voco_shelf_hotkey("off"), "global shelf close and off");
     check(voco_record_read_key(1) && captureKey(VK_F19, 0), "custom reading key");
     check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_READ_KEY && value == 1 &&
               string(a) == "F19",

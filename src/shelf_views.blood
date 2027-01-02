@@ -1,5 +1,5 @@
 // [INPUT]: 读取收纳快照、显隐偏好、连续收纳和页面反馈。
-// [OUTPUT]: 提供收纳开关、内容列表、复制与移除确认。原始下标标识条目。
+// [OUTPUT]: 支持自定义、恢复与关闭全局开合键。提供收纳开关、内容列表、复制与移除确认。原始下标标识条目。
 // [POS]: 设置窗口的收纳篮正文。顶栏负责打开桌面浮窗。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -12,6 +12,15 @@ fn draw_shelf(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let collect = s.cfg.collect_to_shelf
     let edge = if s.platform is .Mac { "在屏幕右缘中段稍停即可唤出。" } else { "在屏幕右缘稍停即可唤出。" }
     v.col("shelf_options", ui.Box { w: .Fill, style: card }) { mut v =>
+        v.col("shortcut",ui.Box { w:.Fill,gap:5.0,pad:ui.Insets.xy(4.0,9.0) }) { mut v =>
+            shortcut_row(p,s,mut v,true)
+            if s.shortcut_recording || !s.shortcut_status.is_empty() {
+                caption(p,mut v,"status",read_shortcut_hint(s))
+            } else if s.shelf_key_blocked {
+                v.text("blocked","该快捷键已被占用或不可用，请换一个。",st_warn(p,mut v))
+            }
+        }
+        divider(p,mut v,"shortcut_line")
         toggle_row(p, mut v, "collect", "连续收纳", if collect { "每句都收下，关闭后恢复粘贴。" } else { "听写时按 Tab，只收下这一句。" }, collect, .ShelfAction(.Collect))
         divider(p, mut v, "line")
         toggle_row(p, mut v, "hide", "自动隐藏小篮子", edge, hidden, .ShelfAction(.Hide(!hidden)))

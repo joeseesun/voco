@@ -1,5 +1,5 @@
 // [INPUT]: 读取平台、听写键和标注键。
-// [OUTPUT]: 标注换键后保留当前键盘。检查听写、标注和双击动作的键位冲突。提供 Trigger 的配置键、显示名和平台约束。
+// [OUTPUT]: 录入朗读与收纳篮组合键。检查冲突，保存失败还原绑定。标注换键后保留当前键盘。检查听写、标注和双击动作的键位冲突。提供 Trigger 的配置键、显示名和平台约束。
 // [POS]: 键帽和事件共享同一个枚举。原生键码留给平台桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -173,4 +173,88 @@ pub fn no_input_trigger(s: AppState) -> bool {
     current_trigger(s.cfg.hotkey_trigger, s.platform) is .Off &&
         annotation_trigger(s.cfg, s.platform) is .Off &&
         s.cfg.quick_button == "off" && s.cfg.hold_preset_ms == 0
+}
+
+// ==== 朗读和收纳篮共用录入器。切页与窗口失焦均取消录入 ====
+pub fn default_shortcut(tab: AppTab, platform: DesktopPlatform) -> str {
+    if tab is .Shelf { if platform is .Windows { "Alt + B" } else { "⌥ B" } }
+    else { if platform is .Windows { "Alt + R" } else { "⌥ R" } }
+}
+
+fn sync_shelf_key(key: str) -> bool needs { voco.bridge.VocoMac } {
+    let ok = false
+    voco.bridge.with_cstr(key) { cs => ok = voco.bridge.VocoMac.shelf_hotkey(cs) != 0 }
+    ok
+}
+
+fn shortcut_conflict(s: AppState, shelf: bool, key: str) -> str {
+    if key == "off" { return "" }
+    if shelf && key == s.cfg.read_hotkey { return "这个快捷键已用于朗读，请换一个。" }
+    if !shelf && !s.shelf_key_blocked && key == s.cfg.shelf_hotkey { return "这个快捷键已用于收纳篮，请换一个。" }
+    if key == "⌘ ," { return "这个快捷键用于打开设置，请换一个。" }
+    for i in 0..4u64 {
+        if key == writing_chord(s.platform,i) && writing_enabled(s.writing,i) {
+            return "这个快捷键已用于写作与翻译，请换一个。"
+        }
+    }
+    ""
+}
+
+fn init_shelf_key(mut s: AppState) needs { voco.bridge.VocoMac } {
+    let key = s.cfg.shelf_hotkey.clone()
+    s.shelf_key_blocked = !shortcut_conflict(s,true,key).is_empty() || !sync_shelf_key(key)
+}
+
+fn cancel_shortcut(mut s: AppState) needs { voco.bridge.VocoMac } {
+    if s.shortcut_recording { let _ = voco.bridge.VocoMac.record_read_key(0) }
+    s.shortcut_recording = false
+    s.shortcut_status = ""
+}
+
+fn save_shortcut(mut s: AppState, key: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    cancel_shortcut(mut s)
+    let shelf = s.tab is .Shelf
+    if !shelf && !(s.tab is .ReadAloud) { return }
+    s.shortcut_status = shortcut_conflict(s,shelf,key)
+    if !s.shortcut_status.is_empty() { return }
+    if shelf {
+        let previous = s.cfg.shelf_hotkey.clone()
+        if !sync_shelf_key(key) { s.shortcut_status = "快捷键不可用或已被占用，请换一个。"; return }
+        s.cfg.shelf_hotkey = key.clone()
+        if voco.config.save(s.cfg) { s.shelf_key_blocked = false; return }
+        s.cfg.shelf_hotkey = move previous
+        let _ = sync_shelf_key(if s.shelf_key_blocked { "off" } else { s.cfg.shelf_hotkey })
+    } else {
+        let previous = s.cfg.read_hotkey.clone()
+        s.cfg.read_hotkey = key.clone()
+        if voco.config.save(s.cfg) {
+            sync_read_key(s.cfg.read_hotkey)
+            if s.shelf_key_blocked { init_shelf_key(mut s) }
+            return
+        }
+        s.cfg.read_hotkey = move previous
+    }
+    s.shortcut_status = "保存失败，仍使用原快捷键"
+}
+
+test "收纳篮快捷键兼容旧设置、跨平台默认、关闭和冲突" {
+    let s = AppState {}
+    s.cfg = voco.config.decode_json("{}")
+    assert(s.cfg.shelf_hotkey=="⌥ B")
+    s.cfg.read_hotkey = "⌥ B"
+    assert(!shortcut_conflict(s,true,"⌥ B").is_empty())
+    assert(!shortcut_conflict(s,false,"⌥ B").is_empty())
+    s.writing.selection = true
+    assert(!shortcut_conflict(s,true,"⌥ T").is_empty())
+    assert(shortcut_conflict(s,true,"off").is_empty())
+    windows_settings(mut s.cfg)
+    s.platform = .Windows
+    assert(s.cfg.shelf_hotkey == "Alt + B")
+    assert(!shortcut_conflict(s,true,"Ctrl + Alt + Y").is_empty())
+    for key in ["Ctrl + Shift + K","off"] {
+        s.cfg.shelf_hotkey = key.clone()
+        let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))
+        windows_settings(mut cfg)
+        assert(cfg.shelf_hotkey==key)
+    }
 }

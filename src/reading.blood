@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、已启用的朗读方案，或用户正在试听的草稿。
-// [OUTPUT]: Windows 默认用系统朗读。区分朗读密钥来源，隔离更换草稿。保存朗读组合键。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
+// [OUTPUT]: 向系统同步朗读键。Windows 默认用系统朗读。区分朗读密钥来源，隔离更换草稿。保存朗读组合键。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
 // [POS]: 统一全局键、最近输入和试听入口。浏览与试听不改变正文去向。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -28,24 +28,6 @@ test "缺少 NeuTTS 时只回退本机音色，不切换云服务" {
 
 fn sync_read_key(key: str) needs { voco.bridge.VocoMac } {
     voco.bridge.with_cstr(key) { cs => voco.bridge.VocoMac.tts_hotkey(cs) }
-}
-
-fn cancel_read_key(mut s: AppState) needs { voco.bridge.VocoMac } {
-    if s.read_recording { let _ = voco.bridge.VocoMac.record_read_key(0) }
-    s.read_recording = false
-    s.read_key_status = ""
-}
-
-fn save_read_key(mut s: AppState, key: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
-    cancel_read_key(mut s)
-    let previous = s.cfg.read_hotkey.clone()
-    s.cfg.read_hotkey = key.clone()
-    if voco.config.save(s.cfg) {
-        sync_read_key(s.cfg.read_hotkey)
-    } else {
-        s.cfg.read_hotkey = move previous
-        s.read_key_status = "保存失败，仍使用原快捷键"
-    }
 }
 
 @derive(std.Json)

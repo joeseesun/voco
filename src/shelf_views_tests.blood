@@ -1,5 +1,5 @@
 // [INPUT]: 最小设置窗口、合成收纳内容、FakeShell 和 Tape。
-// [OUTPUT]: 验证导航、打开浮窗、开关、倒序下标、复制和移除确认。
+// [OUTPUT]: 在小窗口录入与取消收纳篮按键。验证导航、打开浮窗、开关、倒序下标、复制和移除确认。
 // [POS]: 仅截获页面消息，不写磁盘、系统剪贴板或真实浮窗。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -7,6 +7,8 @@ namespace voco.ui_views
 fn shelf_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
     match move msg {
         .SelectTab(tab) => s.tab = tab
+        .RecordShortcut => s.shortcut_recording = true
+        .CancelShortcut => s.shortcut_recording = false
         .OpenShelf => s.basic_status = "open"
         .ShelfAction(action) => match action {
             .Collect => s.cfg.collect_to_shelf = !s.cfg.collect_to_shelf
@@ -48,6 +50,13 @@ test "侧栏只切换到收纳篮，页内按钮才打开浮窗，两端均可�
         let open = shelf_click(button)
         let _ = open.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
         assert(s.basic_status == "open" && s.tab is .Shelf)
+        for key in ["shelf_record","shelf_cancel"] {
+            let row = page.child("shelf_options").child("shortcut").child("shelf_row")
+            let .Some(r) = scene.rect_of(row.child(key)) else { assert(false); return }
+            let tape = shelf_click(r)
+            let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,shelf_event)
+            assert(s.shortcut_recording == (key=="shelf_record"))
+        }
         for key in ["collect", "hide"] {
             let .Some(row) = scene.rect_of(page.child("shelf_options").child(key)) else { assert(false); return }
             let click = shelf_click(row)

@@ -1,14 +1,40 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
+fn shortcut_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, shelf: bool) {
+    let key = if shelf { s.cfg.shelf_hotkey } else { s.cfg.read_hotkey }
+    let off = key == "off"
+    let label = st_label(p,mut v)
+    let id = if shelf { "shelf" } else { "read" }
+    v.row("${id}_row",ui.Box { w:.Fill,gap:5.0,align:.Center }) { mut v =>
+        v.text("title",if shelf { "展开 / 收起" } else { "朗读快捷键" },label)
+        v.spacer("gap",.Fill,.Fixed(1.0))
+        if s.shortcut_recording {
+            v.text("wait","请按下快捷键…",label)
+            pill_btn(p,mut v,"${id}_cancel","取消",false,.CancelShortcut)
+        } else {
+            v.text("value",if off { "已关闭" } else { key },label)
+            if s.has_ax || s.platform is .Windows {
+                pill_btn(p,mut v,"${id}_record","自定义",false,.RecordShortcut)
+            } else {
+                pill_btn(p,mut v,"${id}_ax","前往授权",true,.RequestAx)
+            }
+            if key != voco.default_shortcut(s.tab,s.platform) {
+                ghost_btn(p,mut v,"${id}_reset","恢复默认",.ResetShortcut)
+            }
+            if !off { ghost_btn(p,mut v,"${id}_off","关闭",.DisableShortcut) }
+        }
+    }
+}
+
 fn read_shortcut_hint(s: voco.AppState) -> str {
-    if !s.read_key_status.is_empty() { return s.read_key_status.clone() }
-    if s.platform is .Windows && s.read_recording { return "按 Ctrl 或 Alt 加字母、数字，或 F1–F20。按 Esc 取消。" }
+    if !s.shortcut_status.is_empty() { return s.shortcut_status.clone() }
+    if s.platform is .Windows && s.shortcut_recording { return "按 Ctrl 或 Alt 加字母、数字，或 F1–F20。按 Esc 取消。" }
     if s.platform is .Windows && s.cfg.read_hotkey == "off" { return "快捷键已关闭，仍可从最近输入朗读。" }
-    if s.read_recording { return "按下组合键或 F1–F20 即可保存。按 Esc 取消。" }
+    if s.shortcut_recording { return "按下组合键或 F1–F20 即可保存。按 Esc 取消。" }
     if !s.has_ax { return "请在系统设置中允许 Voco 使用辅助功能，才能用快捷键朗读。" }
     if s.cfg.read_hotkey == "off" { return "快捷键已关闭，仍可从菜单栏或「最近输入」朗读。" }
     "朗读选中的文字，没选时读上次输入。再按一次或按 Esc 停止。"
@@ -205,28 +231,9 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             } else { active.name.clone() }
             let local_idx = if local { s.selected_tts_idx } else if active.protocol == "local" { saved } else if s.has_neutts { 0u64 } else { 1u64 }
             let cloud_idx = if !local { s.selected_tts_idx } else if active.protocol != "local" { saved } else { 2u64 }
-            let off = s.cfg.read_hotkey == "off"
             v.col("tts_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                 v.col("read_keys", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
-                    v.row("read_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("read_title", "朗读快捷键", lbl_st)
-                        v.spacer("read_gap", .Fill, .Fixed(1.0))
-                            if s.read_recording {
-                                v.text("read_wait", "请按下快捷键…", lbl_st)
-                                pill_btn(p, mut v, "read_cancel", "取消", false, .CancelReadKey)
-                            } else {
-                                v.text("read_value", if off { "已关闭" } else { s.cfg.read_hotkey }, lbl_st)
-                                if s.has_ax {
-                                    pill_btn(p, mut v, "read_record", "自定义", false, .RecordReadKey)
-                                } else {
-                                    pill_btn(p, mut v, "read_ax", "前往授权", true, .RequestAx)
-                                }
-                                if s.cfg.read_hotkey != (if s.platform is .Windows { "Alt + R" } else { "⌥ R" }) {
-                                    ghost_btn(p, mut v, "read_reset", "恢复默认", .ResetReadKey)
-                                }
-                                if !off { ghost_btn(p, mut v, "read_off", "关闭", .DisableReadKey) }
-                            }
-                    }
+                    shortcut_row(p,s,mut v,false)
                     v.text("read_hint", read_shortcut_hint(s), sec_st)
                 }
                 v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>

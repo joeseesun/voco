@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 截图范围默认智能识别。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 保存收纳篮快捷键及关闭状态。截图范围默认智能识别。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -30,6 +30,7 @@ pub struct AppConfig {
     pub hotkey_lock_mode: str = "single"
     pub collect_to_shelf: bool = false
     pub shelf_auto_hide: bool = false
+    pub shelf_hotkey: str = "⌥ B"
     pub hold_preset_ms: u64 = 0
     pub quick_button: str = "off"
     pub agent_access: bool = false
