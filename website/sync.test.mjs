@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 覆盖 Linux 独立标签、错包与撤回。验证全部演示和两端截图、锚点、缓存与文字版。检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 覆盖 Linux 安装说明、独立标签、错包与撤回。验证全部演示和两端截图、锚点、缓存与文字版。检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -243,6 +243,7 @@ test('独立 Linux 标签只接受同版 DEB，不覆盖其他桌面包',async t
   const result=await run()
   assert.deepEqual(versions(result),['1.1.5','1.1.5','1.1.5','1.1.6'])
   assert.equal(result.platforms[3].url,linux.assets.at(-1).browser_download_url)
+  assert.match(page(),/voco --toggle.*eSpeak NG/)
   assert.ok(page().includes(result.platforms[3].url))
   assert.match(page(),/Wayland/)
   assert.equal(platform('Voco-1.1.5-linux-x64.deb','1.1.6'),undefined)

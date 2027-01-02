@@ -1,5 +1,5 @@
 // [INPUT]: 内置服务商协议、模型和默认地址。
-// [OUTPUT]: Linux 复用系统音色入口。按平台提供语音、语言模型、朗读和 23 款本机工具预设。Antigravity 从本机读取模型。
+// [OUTPUT]: Linux 只列出已接入的转写协议。 Linux 复用系统音色入口。按平台提供语音、语言模型、朗读和 23 款本机工具预设。Antigravity 从本机读取模型。
 // [POS]: 让设置界面和请求构造共用服务定义。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.presets
@@ -409,7 +409,7 @@ pub struct AsrPreset {
 
 /// 沿用 Sip 的识别预设。保留通义账户名，停录后使用文件识别。
 pub fn asr_presets() -> Vec<AsrPreset> {
-    [
+    let list: Vec<AsrPreset> = [
         AsrPreset { id: "local", name: "本机离线", protocol: "local", base_url: "", model: "sensevoice-small", needs_key: false, models: ["sensevoice-small"] },
         AsrPreset { id: "doubao", name: "豆包语音", protocol: "doubao", base_url: "https://openspeech.bytedance.com/api/v3", model: "bigmodel", needs_key: true, models: ["bigmodel"] },
         AsrPreset { id: "deepseek", name: "DeepSeek", protocol: "deepseek", base_url: "https://api.deepseek.com", model: "asr", needs_key: true, models: ["asr"] },
@@ -421,6 +421,14 @@ pub fn asr_presets() -> Vec<AsrPreset> {
         AsrPreset { id: "stepfun", name: "阶跃星辰", protocol: "openai", base_url: "https://api.stepfun.com/v1", model: "stepaudio-2.5-asr", needs_key: true, models: ["stepaudio-2.5-asr", "step-asr"] },
         AsrPreset { id: "local-server", name: "本机识别服务", protocol: "openai", base_url: "http://127.0.0.1:8765/v1", model: "Qwen/Qwen3-ASR-0.6B", needs_key: false, models: ["Qwen/Qwen3-ASR-0.6B", "whisper-1"] },
     ]
+    if std.os.target() is .Linux {
+        let i = 1u64
+        while i < list.len() {
+            if list[i].protocol == "openai" { i += 1 }
+            else { let _ = list.remove(i) catch { std.NotFound {} => break } }
+        }
+    }
+    move list
 }
 
 pub fn asr_key_url(id: str) -> str {

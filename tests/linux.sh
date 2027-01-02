@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 禁用联网检查并核对两种包的程序与启动器。验证共享 Blood 窗口、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -100,7 +100,7 @@ wait_for idle
 voco --quit
 wait "$pid"
 kill "$fixture"
-for tab in history corrections writing models about; do
+for tab in history corrections writing models about annotation tts voice basic apps translation rules recording privacy shelf; do
   voco "--tab=$tab" --theme=dark &
   pid=$!
   sleep .6
