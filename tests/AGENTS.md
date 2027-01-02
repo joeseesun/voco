@@ -16,7 +16,7 @@
 - voices.m 核实升级后的插件可用性。验证两款离线引擎的中英文和混排音频。验证 GitHub 主源、校验失败换源与取消。隔离测试旧版权重、损坏修复和断网复用。设置 VOCO_TEST_NEUTTS_DOWNLOAD 后验证一次整包下载。
 - voice_update.sh 对照两种签名包与更新源。隔离验证升级后的朗读。
 - voice_update.m 验证签名插件的迁移、篡改拒绝和修复。
-- voices.sh 加载应用签名库，保存合成样本到 build/samples。
+- voices.sh 挂载包内插件。加载应用签名库，保存合成样本到 build/samples。
 - writing.m 检查应用暂停快照和原话策略。离屏覆盖翻译左右键、按放顺序与组合键撤销。按录音编号核对转写和翻译模型。验证旧改写组合键放行。用合成事件检查完整口令、应用覆盖、切换语言、重试、复制和失效范围。
 - export_notice.m 实写两种文件。验证打开、定位、关闭与失效提示。
 - history_export.m 验证 Markdown 换行。用 PDFKit 核对跨页行序。
@@ -40,7 +40,7 @@
 设置 VOCO_SNAPSHOTS 后，测试只截取测试窗口。
 此目录不进入应用包。
 
-- updates.sh 在隔离的临时应用中安装测试框架。
+- updates.sh 要求目标包与测试进程同架构。在隔离的临时应用中安装测试框架。
 - updates.m 检查 Sparkle 清单签名和忙时重启，不请求安装。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
