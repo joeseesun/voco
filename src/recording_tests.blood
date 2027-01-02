@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实录音设置、FakeShell、Tape 和双平台状态。
-// [OUTPUT]: 验证麦克风、字幕、实时润色和终稿排版的独立入口。
+// [OUTPUT]: 验证同名设备按下标选择。验证麦克风、字幕、实时润色和终稿排版的独立入口。
 // [POS]: 只模拟设置消息，不启用麦克风或调用服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -8,10 +8,10 @@ test "双平台录音偏好支持长设备名与整行切换预览" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0, 960.0)
-    let s = voco.AppState { has_mic: true, has_ax: true }
+    let s = voco.AppState { tab:.Recording, has_mic: true, has_ax: true }
     s.cfg.mic_name = "会议室的长名字麦克风和麦克风阵列 USB Stereo Microphone"
     assert(mic_title("") == "跟随系统" && mic_title(s.cfg.mic_name).ends_with("…"))
-    let row = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("recording")
+    let row = ui.key("root").child("pane").child(tab_name(.Recording)).child("body_inner").child("input").child("recording")
     for i in 0..4u64 {
         s.platform = if i < 2 { .Mac } else { .Windows }
         scene.invalidate()
@@ -43,11 +43,11 @@ test "关闭字幕后仍可单独开启终稿排版" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0, 960.0)
-    let s = voco.AppState { platform: .Mac, has_mic: true, has_ax: true }
+    let s = voco.AppState { tab:.Recording, platform: .Mac, has_mic: true, has_ax: true }
     s.cfg.live_preview = false
     assert(!s.cfg.asr_proofread)
     let _ = scene.step_with(s, mut shell, text, draw)
-    let row = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("recording")
+    let row = ui.key("root").child("pane").child(tab_name(.Recording)).child("body_inner").child("input").child("recording")
     assert(scene.rect_of(row.child("polish")) is .None)
     if scene.rect_of(row.child("final_layout")) is .Some(r) {
         let x = r.x + r.w * 0.5
@@ -59,4 +59,26 @@ test "关闭字幕后仍可单独开启终稿排版" {
         })
         assert(s.cfg.asr_proofread && !s.cfg.live_preview && !s.cfg.live_polish)
     } else { assert(false) }
+}
+
+test "同名麦克风按显示顺序选择，跟随系统使用独立入口" {
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        let s = voco.AppState { tab:.Recording,platform,has_mic:true,has_ax:true }
+        s.inputs = [voco.InputChoice { uid:"a",name:"USB",system:true },voco.InputChoice { uid:"b",name:"USB",system:false }]
+        let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let row = ui.key("root").child("pane").child(tab_name(.Recording)).child("body_inner").child("input").child("recording")
+        let _ = scene.step_with(s,mut shell,text,draw)
+        for key in [row.child("device_0"),row.child("device_1"),row.child("inputs").child("system")] {
+            let .Some(r) = scene.rect_of(key) else { assert(false); return }
+            assert(r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+            let tap = shelf_click(r)
+            let _ = tap.run_with(mut scene,mut s,mut shell,text,draw, |mut state,move msg,move cmds| {
+                if msg is .ChooseInput(i) { state.last_text.push("${i}") }
+                move cmds
+            })
+        }
+        assert(s.last_text == "120")
+    }
 }

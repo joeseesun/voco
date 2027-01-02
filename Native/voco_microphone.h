@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供设备 UID、名称和预览开关。Core Audio 提供输入设备。
-// [OUTPUT]: 解析默认聚合设备的输入成员。录音条菜单交给本句处理。其他菜单直接保存偏好。菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
+// [OUTPUT]: 向设置页提供设备标识、名称和系统默认标志。解析默认聚合设备的输入成员。录音条菜单交给本句处理。其他菜单直接保存偏好。菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
 // [POS]: 设置和菜单栏共用选择器。设备离线时保留偏好，不改系统默认值。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -140,6 +140,22 @@ static VocoMicMenu *voco_input_menu(NSArray *devices, AudioDeviceID system) {
         [menu addDevice:item label:name];
     }
     return menu;
+}
+
+// ==== 设置页只读取快照，不启动输入节点 ====
+int32_t voco_input_list(char *out, int32_t cap) {
+    if (!out || cap <= 0) return 0;
+    NSArray *devices = voco_microphones();
+    AudioDeviceID system = voco_default_mic();
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *item in devices) {
+        [rows addObject:@{@"uid":item[@"uid"], @"name":item[@"name"],
+                          @"system":([item[@"id"] unsignedIntValue] == system ? @YES : @NO)}];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:rows options:0 error:nil];
+    if (!data || data.length >= (NSUInteger)cap) return 0;
+    memcpy(out,data.bytes,data.length);
+    return (int32_t)data.length;
 }
 
 void voco_pick_input(void) {

@@ -263,7 +263,7 @@ test "AI 密钥连续编辑只显示掩码，切换草稿清空输入" {
     let scene = ui.Scene.new<Msg>(760.0, 660.0)
     let s = AppState { tab: .Models, model_tab: .Api, provider_view_mode: 2 }
     let _ = scene.step_with(s, mut shell, text, voco.ui_views.draw)
-    let id = ui.key("root").child("pane").child("AI 模型").child("body_inner").child("models").child("api_ed_sec").child("ed_card").child("ed_key_c").child("ed_key_row").child("llm_key")
+    let id = ui.key("root").child("pane").child("模型与连接").child("body_inner").child("models").child("api_ed_sec").child("ed_card").child("ed_key_c").child("ed_key_row").child("llm_key")
     let tape = ui.Tape { steps: [
         ui.Input.Focus { id }, ui.Input.Commit { text: "demo-" }, ui.Input.Commit { text: "xy" },
         ui.Input.Key { key: .Backspace }, ui.Input.Commit { text: "z" }

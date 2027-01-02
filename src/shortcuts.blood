@@ -1,5 +1,5 @@
 // [INPUT]: 读取平台、听写键和标注键。
-// [OUTPUT]: 检查听写、标注和双击动作的键位冲突。提供 Trigger 的配置键、显示名和平台约束。
+// [OUTPUT]: 标注换键后保留当前键盘。检查听写、标注和双击动作的键位冲突。提供 Trigger 的配置键、显示名和平台约束。
 // [POS]: 键帽和事件共享同一个枚举。原生键码留给平台桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -165,7 +165,7 @@ fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) 
         s.key_notice = "保存失败，仍使用原按键"
         return
     }
-    s.input_panel = if !(panel is .Keyboard) { InputPanel.More } else { InputPanel.Closed }
+    s.input_panel = if panel is .Annotation | .CopyMarks | .ClearMarks { panel } else { InputPanel.Closed }
     sync_native(s)
 }
 

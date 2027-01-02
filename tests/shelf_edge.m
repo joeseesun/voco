@@ -1,5 +1,5 @@
 // [INPUT]: 用独立窗口、合成鼠标坐标和真实 NSMenu 驱动收纳篮。
-// [OUTPUT]: 验证右缘中段和自选原位。核对真实窗口不随应用隐藏。验证自动隐藏下的保存回执和遮挡恢复。拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
+// [OUTPUT]: 固定离屏用例的目标屏幕。验证右缘中段和自选原位。核对真实窗口不随应用隐藏。验证自动隐藏下的保存回执和遮挡恢复。拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
 // [POS]: shelf.m 调用。测试不移动用户的鼠标。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void chooseVisibility(VocoShelfPanel *s, NSString *label) {
@@ -395,6 +395,10 @@ static void testShelfOffscreen(void) {
     s.autoHide = NO;
     [s screensChanged:nil];
     assert(s.rightStrips == nil);
+    // 屏幕变化会按真实指针重选屏幕。余下合成坐标都属于首屏。
+    s.screen = NSScreen.screens.firstObject;
+    [s refreshEdge];
+    assert(NSEqualRects(original,s.edge.frame));
     assert([s atRightEdge:near]);
     // 刚按下还没拖动时收到新快照。松手前保留原按钮，取消点击后才显示新数量。
     VocoShelfHandle *pressed = s.entryHandle;

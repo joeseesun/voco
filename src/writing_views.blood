@@ -1,6 +1,6 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 折叠入口由听写页统一绘制。仅 Windows 显示选中改写组合键。绘制翻译设置、更多快捷键和三种写作工具。分栏展示错词与正确写法。
-// [POS]: 输入方式只显示常用入口。所有写入交给 WritingAction。
+// [OUTPUT]: 分开绘制翻译改写、快捷短语、应用规则和场景词典。按应用预览同一句话。仅 Windows 显示选中改写组合键。
+// [POS]: 预览不写入配置。词典和应用规则共用 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
@@ -25,7 +25,6 @@ fn shortcut_switch(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: s
 
 fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let w = s.writing
-    divider(p, mut v, "win_line")
     picker(p, s, mut v, "win_keys", "写作快捷键", if s.input_panel is .Translate { "收起" } else { "改写、翻译、重贴" }, .Translate)
     if s.input_panel is .Translate {
         v.col("win_options", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
@@ -43,7 +42,6 @@ fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 
 fn writing_keys(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let w = s.writing
-    divider(p, mut v, "tr_line")
     let label = if w.voice { "⇧ + 右 Option  ·  ${w.target}" } else { "已关闭" }
     picker(p, s, mut v, "translation", "翻译输入", label, .Translate)
     if s.input_panel is .Translate {
@@ -61,7 +59,7 @@ fn writing_keys(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     }
 }
 
-// ==== 项目词典。用常驻标签标明替换方向。 ====
+// ==== 场景词典。用常驻标签标明替换方向。 ====
 fn project_fields(p: Palette, editor: voco.WritingEditor, mut v: ui.View<voco.Msg>) {
     let label = st_label(p,mut v)
     let note = st_muted(p,mut v)
@@ -108,19 +106,39 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let row_style = st_card_grouped(p,mut v)
     let text = st_label(p,mut v)
     let note = st_muted(p,mut v)
-    let bar = v.style(ui.Style { bg: .Some(p.surface), radius: 8.0, pad: ui.Insets.xy(3.0,3.0) })
     if s.tools.unavailable { caption(p,mut v,"error","无法读取写作设置。原文件已保留，请检查文件夹权限。"); return }
-    v.row("sections",ui.Box { w: .Fill, gap: 3.0, style: bar }) { mut v =>
-        seg_btn(p,mut v,"phrase","快捷短语",page == 0,.Write(.Page(0)))
-        seg_btn(p,mut v,"apps","应用规则",page == 1,.Write(.Page(1)))
-        seg_btn(p,mut v,"terms","项目词典",page == 2,.Write(.Page(2)))
-    }
     let hint = match page {
         0 => "例如，单独说「我的邮箱」就输入邮箱地址。短语只保存在本机。"
         1 => "为不同应用设置听写语言、写作风格和词典。翻译时以你选的语言为准。"
-        _ => "保存后点「使用」启用词典，或在「应用规则」里为某个应用指定词典。"
+        _ => "可为指定应用改词，例如把「苹果」写成 Apple。其他应用跟随默认词典。"
     }
     caption(p,mut v,"usage",hint)
+    if page == 2 {
+        v.row("scope",ui.Box { w:.Fill,align:.Center,gap:6.0 }) { mut v =>
+            let active = if s.writing.project.is_empty() { "未启用" } else { voco.core.history_title(s.writing.project) }
+            v.text("current","默认词典 · ${active}",note)
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            ghost_btn(p,mut v,"rules","按应用指定",.SelectTab(.Rules))
+            let open = s.input_panel is .DictionaryPreview
+            ghost_btn(p,mut v,"try",if open { "收起预览" } else { "试一下" },.OpenInputPanel(if open { .Closed } else { .DictionaryPreview }))
+        }
+        if s.input_panel is .DictionaryPreview {
+            v.col("preview",ui.Box { w:.Fill,gap:8.0,style:group }) { mut v =>
+                v.text("title","同一句话的效果 · 只应用已保存的场景词典",note)
+                v.field("sample","输入一句话，例如「我想了解苹果的新品」",s.dictionary_sample,ui.FieldSpec { style:st_field(p,mut v,s.dictionary_sample.is_empty()) }) { move val => .EditField { field:.DictionarySample,value:move val } }
+                if s.dictionary_sample.is_empty() { return }
+                let base = voco.scene_preview(s.writing,"",s.dictionary_sample)
+                v.text("base",voco.core.history_title("默认　${base}"),text)
+                for i in 0..s.writing.rules.len() {
+                    let app = s.writing.rules[i]
+                    if app.kind != 1 || app.project.is_empty() { continue }
+                    let result = voco.scene_preview(s.writing,app.value,s.dictionary_sample)
+                    let name = app.name
+                    v.text("app_${i}",voco.core.history_title("${name}　${result}"),text)
+                }
+            }
+        }
+    }
     let exists = s.tools.editing < s.writing.rules.len()
     let count = 0u64
     for i in 0..s.writing.rules.len() {
@@ -152,11 +170,12 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     if first {
                         first = false
                         divider(p,mut v,"link_line")
-                        pill_btn(p,mut v,"global","使用当前项目的词典",r.project.is_empty(),.Write(.Link("")))
+                        pill_btn(p,mut v,"global","跟随默认词典",r.project.is_empty(),.Write(.Link("")))
                     }
                     pill_btn(p,mut v,"link_${i}",project.name,r.project == project.name,.Write(.Link(project.name.clone())))
                 }
             }
+            if first { ghost_btn(p,mut v,"create_dictionary","创建场景词典",.SelectTab(.Dictionary)) }
             caption(p,mut v,"privacy","指定语言或写作风格后，Voco 会将听写文字发送给所选的 AI 服务。")
         } else if page == 2 {
             project_fields(p,s.tools,mut v)
@@ -183,16 +202,30 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         v.row("item_${i}",ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_style }) { mut v =>
             v.col("details",ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(0.0,9.0) }) { mut v =>
                 let name = voco.core.history_title(item.name)
-                v.text("name",if page == 2 && item.name == s.writing.project { "${name} · 当前项目" } else { name },text)
+                v.text("name",if page == 2 && item.name == s.writing.project { "${name} · 默认词典" } else { name },text)
                 let desc = if page == 1 { "${item.target}  ${item.style}  ${item.project}" } else if page == 2 { item.value.replace("=>"," → ").replace("->"," → ") } else { item.value.clone() }
                 v.text("detail",voco.core.history_title(desc),note)
             }
             if page == 2 {
                 let active = s.writing.project == item.name
-                pill_btn(p,mut v,"use",if active { "停用" } else { "使用" },active,.Write(.Project(if active { "" } else { item.name.clone() })))
+                pill_btn(p,mut v,"use",if active { "取消默认" } else { "设为默认" },active,.Write(.Project(if active { "" } else { item.name.clone() })))
             }
             ghost_btn(p,mut v,"edit","编辑",.Write(.Edit(i)))
             ghost_btn(p,mut v,"delete",if s.tools.removing == i { "确认删除" } else { "删除" },.Write(.Remove(i)))
         }
     }
+}
+
+fn draw_translation(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    let card = st_card_grouped(p,mut v)
+    if s.input_panel is .Translate { v.key(.Escape,ui.Mods {},.OpenInputPanel(.Closed)) }
+    v.col("translation_keys",ui.Box { w:.Fill,style:card }) { mut v =>
+        if s.platform is .Windows { windows_writing(p,s,mut v) }
+        else {
+            writing_keys(p,s,mut v)
+            divider(p,mut v,"line")
+            caption(p,mut v,"rewrite","选中文字后，按听写键说出改写要求。选文和要求会发送给所选服务。")
+        }
+    }
+    ghost_btn(p,mut v,"provider","配置 AI 服务",.SelectModelSub(.Api))
 }

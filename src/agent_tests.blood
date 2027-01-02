@@ -1,0 +1,86 @@
+// [INPUT]: 使用临时用户目录、合成听写和实际原生桥。
+// [OUTPUT]: 授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
+// [POS]: 只在 Blood 测试进程中启动接口，不打开窗口或采集音频。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+test "Agent 默认为关闭，读取不授权写入，候选不保存" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let s = AppState {}
+        s.history.save_pair("打开 Voco 设置", "打开 Voko 设置")
+        assert(!s.cfg.agent_access && !s.cfg.agent_write)
+        assert(agent_dispatch(mut s, "{\"op\":\"history\"}").contains("error"))
+        s.cfg.agent_access = true
+        assert(agent_dispatch(mut s, "{\"op\":\"review\"}").contains("Voko"))
+        let add = "{\"op\":\"add\",\"wrong\":\"Voko\",\"right\":\"Voco\"}"
+        assert(agent_dispatch(mut s, add).contains("error"))
+        assert(agent_dispatch(mut s, add.replace("add","check")).contains("valid"))
+        assert(s.dictionary.entries.is_empty())
+        s.cfg.agent_write = true
+        s.cfg.asr_terms = "Voko=>other"
+        assert(agent_dispatch(mut s, add).contains("error"))
+        assert(s.dictionary.entries.is_empty())
+    }
+}
+
+test "Agent 进程联调" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let tmp = std.sys.Env.var_non_empty("VOCO_AGENT_TEST_HOME") ?? ""
+        if tmp.is_empty() { return }
+        assert(tmp.starts_with("/tmp/voco-agent-") && tmp == (std.sys.Env.var_non_empty("HOME") ?? ""))
+        assert(voco.config.config_dir().starts_with(tmp))
+        let s = AppState {}
+        set_agent_access(mut s, .Write)
+        assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load().agent_write)
+        s.cfg.auto_learn = false
+        s.history.save_pair("打开 Voco 设置", "打开 Voko 设置")
+        s.history.save_pair("试试 Voco", "试试 Voko")
+        s.history.save("普通输入")
+        s.terms = TermEditor { adding: true, wrong: "草稿" }
+        let flag = std.sync.WaitFlag.new()
+        for _ in 0..3000u64 {
+            if voco.bridge.VocoMac.agent_pending() != 0 { serve_agent(mut s) }
+            if std.sys.Fs.exists("${tmp}/stop") catch { std.sys.IoError { .. } => false } { break }
+            let _ = flag.wait_timeout(10000000)
+        }
+        std.sync.WaitFlag.close(move flag)
+        set_agent_access(mut s, .Off)
+        assert(!s.cfg.agent_access && !s.cfg.agent_write && !voco.config.load().agent_access)
+        assert(s.terms.wrong == "草稿" && s.history.entries.len() == 3)
+    }
+}
+
+test "Agent 连接配置随安装位置生成，读写分别授权" {
+    let s = AppState { platform: .Mac, res_dir: "/Applications/Voco.app/Contents/Resources" }
+    let ro = agent_connection(s, true)
+    assert(agent_connection(s, false) == "/Applications/Voco.app/Contents/MacOS/voco-cli")
+    assert(ro.contains("mcpServers") && ro.contains("voco-cli") && !ro.contains("--write"))
+    s.platform = .Windows
+    s.res_dir = "C:\\测试 目录\\Voco"
+    s.cfg.agent_write = true
+    let rw = agent_connection(s, true)
+    assert(rw.contains("--write") && rw.contains("\\\\voco-cli.exe"))
+    let parsed = std.json.decode<McpConfig>(rw) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(parsed.mcpServers.voco.command == agent_connection(s, false))
+}
+
+test "Agent 授权页离屏预览" {
+    provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
+        let dir = std.sys.Env.var_non_empty("VOCO_AGENT_SHOTS") ?? ""
+        if dir.is_empty() { return }
+        for dark in [false, true] {
+            let theme = if dark { "dark" } else { "light" }
+            let sh = ui.Window.open(704.0, 520.0, "Voco", if dark { .Dark } else { .Light }, .Headless {})
+            defer sh.close()
+            let s = AppState { tab: .Models, model_tab:.Access, icons: load_voco_icons(mut sh, voco.bridge.resource_dir()), has_mic: true, has_ax: true, sv_ready: true }
+            s.cfg.theme = theme.clone()
+            s.cfg.agent_access = true
+            s.cfg.agent_write = dark
+            s.dictionary.entries.push(LearnedTerm { wrong: "维可", right: "Voco", manual: true })
+            let scene = ui.Scene.new<Msg>(704.0, 520.0)
+            let k = scene.step_host_with(s, mut sh, voco.ui_views.draw)
+            let _ = sh.present_offscreen(mut scene, k, false)
+            assert(sh.screenshot("${dir}/${theme}.png"))
+        }
+    }
+}

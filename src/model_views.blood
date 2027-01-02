@@ -1,5 +1,5 @@
 // [INPUT]: 由当前请求编号决定忙碌状态。读取模型预设、账号草稿和工具探测结果。
-// [OUTPUT]: Windows 开放工具和服务。服务密钥只显示掩码。缺少密钥时说明本机听写可用。按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
+// [OUTPUT]: 根据页签切换 API、本机工具和 CLI 与 MCP 授权。Windows 开放工具和服务。服务密钥只显示掩码。缺少密钥时说明本机听写可用。按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
 // [POS]: AI 模型页发出配置和测试消息。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -493,7 +493,7 @@ fn draw_agents_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 }
 
 fn draw_models_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
-    let is_dark = s.cfg.theme == "dark"
+    if s.model_tab is .Access { agent_permissions(p,s,mut v); return }
     v.col("models", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         let id = s.cfg.default_provider
         let name = if voco.presets.find_agent_preset(id) is .Some(agent) { agent.name.clone() }
@@ -503,10 +503,6 @@ fn draw_models_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             else { id.clone() }
         let hint = if name.is_empty() { "本机听写无需配置。需要润色、翻译或改写时，再选择 AI 服务。" } else { "选择帮你润色和改写的 AI。当前选择了 ${name}。" }
         caption(p, mut v, "m_hdr", hint)
-        v.row("m_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
-            mode_card(p, mut v, "mc_api", s.icons.cloud.pick(is_dark), "API", "AI 服务", "用密钥连接，或使用本机服务", s.model_tab is .Api, .SelectModelSub(.Api))
-            mode_card(p, mut v, "mc_cli", s.icons.terminal.pick(is_dark), "CLI", "本机 AI 工具", "使用已登录的 Claude Code 等", s.model_tab is .Agents, .SelectModelSub(.Agents))
-        }
         if s.model_tab is .Api {
             draw_api_models_section(p, s, mut v)
         } else {

@@ -14,3 +14,4 @@ Native/reader/target/
 *.p8
 .env
 .env.*
+Native/agent/target/

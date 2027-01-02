@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、语音模型、字标和图标句柄。
-// [OUTPUT]: 持有 Windows 外部识别草稿、候选程序与测试编号。声明独立的 AI 预览开关消息。声明麦克风选择与预览开关消息。声明清屏、截图和恢复按键消息。声明收纳篮页面、操作和临时反馈。声明删除确认和纠错词对编辑状态。保存 桌面更新阶段和偏好。保存界面请求编号和复制反馈序号。定义更多应用页、图标与外链消息。持有最近输入的临时选择和导出动作。保存离线列表的临时展开状态。持有教程播放状态和消息。定义提示音选择和试听消息。定义 SenseVoice 准备状态、工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
+// [OUTPUT]: 持有 Windows 外部识别草稿、候选程序与测试编号。声明设置分组、设备选择、分音色试听和临时试写字段。区分 Agent 读取和词对写入授权。声明独立的 AI 预览开关消息。声明麦克风选择与预览开关消息。声明清屏、截图和恢复按键消息。声明收纳篮页面、操作和临时反馈。声明删除确认和纠错词对编辑状态。保存 桌面更新阶段和偏好。保存界面请求编号和复制反馈序号。定义更多应用页、图标与外链消息。持有最近输入的临时选择和导出动作。保存离线列表的临时展开状态。持有教程播放状态和消息。定义提示音选择和试听消息。定义 SenseVoice 准备状态、工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
 // [POS]: 分离朗读、识别配置草稿和生效设置。缓存录音、重试队列和原文复制状态。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -28,6 +28,14 @@ pub fn select_output(mut cfg: voco.config.AppConfig, mode: OutputMode) {
 @derive(Copy, Eq)
 pub enum AppTab {
     Dictate
+    Recording
+    Sounds
+    Annotate
+    Format
+    Translation
+    Rules
+    Dictionary
+    Privacy
     Basic
     Writing
     Models
@@ -42,6 +50,7 @@ pub enum AppTab {
 
 @derive(Copy, Eq)
 pub enum ModelSubTab {
+    Access
     Agents
     Api
 }
@@ -49,6 +58,7 @@ pub enum ModelSubTab {
 @derive(Copy, Eq)
 pub enum FieldId {
     Proxy
+    DictionarySample
     HistorySearch
     LlmBaseUrl
     LlmModel
@@ -68,6 +78,7 @@ pub enum DesktopPlatform {
 @derive(Copy, Eq)
 pub enum InputPanel {
     Closed
+    DictionaryPreview
     Keyboard
     Annotation
     ClearMarks
@@ -99,6 +110,8 @@ pub enum Msg {
     SetThemeDark(bool)
     HideWindow
     RequestMic
+    RefreshInputs
+    ChooseInput(u64)
     PickInput
     ToggleLivePreview
     ToggleLivePolish
@@ -127,6 +140,10 @@ pub enum Msg {
     SetHotkeyLockSingle(bool)
     SetHoldMs(u64)
     SetQuickBtn(u64)
+    CopyAgentPath
+    CopyMcpConfig
+    ToggleAgentAccess
+    ToggleAgentWrite
     ToggleAutoLearn
     Terms(TermAction)
     ToggleKeepRecent
@@ -138,7 +155,7 @@ pub enum Msg {
     ToggleSound
     SetSoundStyle(u64)
     SetSoundLevel(u64)
-    PreviewSound(i32)
+    PreviewSound(u64, i32)
     ToggleMuteDuringRecord
     SaveProxy
 
@@ -400,6 +417,7 @@ pub struct AppState {
     pub update_auto: bool = true
     pub update_status: str = "启动时及每 6 小时检查"
     pub guide: Guide = Guide {}
+    pub inputs: Vec<InputChoice> = []
     pub tab: AppTab = .Dictate
     pub model_tab: ModelSubTab = .Api
     pub cfg: voco.config.AppConfig = voco.config.AppConfig {}
@@ -425,6 +443,7 @@ pub struct AppState {
     pub phase: voco.core.DictationPhase = .Idle
     pub writing: Writing = Writing {}
     pub tools: WritingEditor = WritingEditor {}
+    pub dictionary_sample: str = ""
     pub input_panel: InputPanel = .Closed
     pub key_notice: str = ""
     pub annotating: bool = false
@@ -440,6 +459,7 @@ pub struct AppState {
     pub recovery_error: bool = false
     pub copied_original: u64 = 999
     pub dictionary: Dictionary = Dictionary {}
+    pub agent_error: str = ""
     pub dictionary_readable: bool = true
     pub dictionary_write_failed: bool = false
     pub terms: TermEditor = TermEditor {}

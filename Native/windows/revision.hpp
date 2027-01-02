@@ -1,5 +1,5 @@
 // [INPUT]: 仅接收 Voco 向原生编辑框交付的范围或用户主动编辑的标注。
-// [OUTPUT]: 忽略中英文间空格和句末标点，过滤拼音。删除最新记录时保留重试队列。提取短词修正。仅开启自动学习时记录本句范围。
+// [OUTPUT]: 预览纠错和提取候选时不发送学习事件。忽略中英文间空格和句末标点，过滤拼音。删除最新记录时保留重试队列。提取短词修正。仅开启自动学习时记录本句范围。
 // [POS]: 临时记录不写盘。交给 Blood 处理去重、撤销和手动词条优先级。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool latin(wchar_t ch) {
@@ -97,16 +97,16 @@ static wstring termContext(const wstring& raw) {
     }
     return out;
 }
-static void learnPair(const wstring& before, const wstring& after) {
-    if (!cfg.learn || max(before.size(), after.size()) > 2048) return;
+static pair<string,string> correctionPair(const wstring& before, const wstring& after) {
+    if (max(before.size(), after.size()) > 2048) return {};
     auto a = termContext(before), b = termContext(after);
     if (a == b)
-        return;
+        return {};
     size_t start = 0, x = a.size(), y = b.size();
     while (start < min(x, y) && a[start] == b[start])
         start++;
     if (start == min(x, y))
-        return;
+        return {};
     while (x > start && y > start && a[x - 1] == b[y - 1]) {
         x--;
         y--;
@@ -128,7 +128,23 @@ static void learnPair(const wstring& before, const wstring& after) {
     }
     auto old = a.substr(start, x - start), word = b.substr(start, y - start);
     if (!joined(a, start - 1) && !joined(a, x) && term(old) && term(word) && similarWord(old, word))
-        emit(VOCO_EV_LEARN, utf(old), utf(word));
+        return {utf(old), utf(word)};
+    return {};
+}
+static void learnPair(const wstring& before, const wstring& after) {
+    if (!cfg.learn) return;
+    auto [wrong,right] = correctionPair(before,after);
+    if (!wrong.empty()) emit(VOCO_EV_LEARN, wrong, right);
+}
+int32_t voco_agent_text(const char* before, const char* after, char* out, int32_t cap) {
+    string value;
+    if (*after) {
+        auto [wrong,right] = correctionPair(wide(before),wide(after));
+        if (!wrong.empty()) value = wrong + "\t" + right;
+    } else value = applyDictionary(before);
+    if (value.size() > size_t(cap)) return -1;
+    memcpy(out,value.data(),value.size());
+    return int32_t(value.size());
 }
 struct RecentEdit {
     HWND target = nullptr, focus = nullptr;

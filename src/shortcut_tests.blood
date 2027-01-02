@@ -37,8 +37,8 @@ test "最窄窗口明暗主题的标注键盘可选择左右键，关闭与重�
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
-    let s = voco.AppState { has_mic: true, has_ax: true }
-    let base = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    let s = voco.AppState { tab:.Annotate, has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.Annotate)).child("body_inner").child("input").child("keyboard")
     for platform in [voco.DesktopPlatform.Mac,.Windows] {
         s.platform = platform
         voco.reset_input_keys(mut s.cfg,platform)
@@ -83,12 +83,12 @@ test "最窄窗口明暗主题的标注键盘可选择左右键，关闭与重�
     }
 }
 
-test "两端三个选择器分别发送自己的按键，展开时也可直接收起更多快捷键" {
+test "两端三个选择器分别发送自己的按键，再次点标题收起当前键盘" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(840.0,900.0)
-    let s = voco.AppState { has_mic: true, has_ax: true }
-    let base = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    let s = voco.AppState { tab:.Annotate, has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.Annotate)).child("body_inner").child("input").child("keyboard")
     for platform in [voco.DesktopPlatform.Mac,.Windows] {
         s.platform = platform
         for panel in [voco.InputPanel.Annotation,.CopyMarks,.ClearMarks] {
@@ -99,7 +99,7 @@ test "两端三个选择器分别发送自己的按键，展开时也可直接�
             let _ = scene.step_with(s,mut shell,text,draw)
             let row = base.child("${id}_keys").child("keys")
             let .Some(r) = scene.rect_of(row.child("ls")) else { assert(false); return }
-            let .Some(m) = scene.rect_of(base.child("other_keys")) else { assert(false); return }
+            let .Some(m) = scene.rect_of(base.child(id)) else { assert(false); return }
             let x = r.x+r.w*0.5
             let y = r.y+r.h*0.5
             let a = m.x+m.w*0.5
