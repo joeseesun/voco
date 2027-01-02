@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。
-// [OUTPUT]: 验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -38,14 +38,17 @@ test "设置导航离屏画面仅使用合成数据" {
                     s.input_panel = .DictionaryPreview
                     s.dictionary_sample = "我想了解苹果的新品。"
                 }
-                if tab is .Rules { s.tools.draft.kind = 1 }
+                if tab is .Rules {
+                    s.tools.draft = WritingRule { kind:1,name:if win { "Weixin" } else { "WeChat" },value:if win { "Weixin.exe" } else { "com.tencent.xinWeChat" } }
+                }
                 if tab is .Annotate { s.input_panel = .Annotation }
                 if tab is .Translation { s.input_panel = .Translate }
                 s.model_tab = .Access
                 s.cfg.agent_access = true
                 s.dictionary.entries.push(LearnedTerm { wrong:"维可",right:"Voco",manual:true })
                 s.writing.rules.push(WritingRule { kind:2,name:"科技写作",value:"苹果=>Apple, GitHub" })
-                s.writing.rules.push(WritingRule { kind:1,name:if win { "Word" } else { "Pages" },value:"sample",project:"科技写作" })
+                s.writing.rules.push(WritingRule { kind:1,name:if win { "Word" } else { "文本编辑" },value:if win { "WINWORD.EXE" } else { "com.apple.TextEdit" },scene:"writing",project:"科技写作" })
+                sync_rule_icons(mut s, sh.core.host_handle())
                 s.cfg.local_asr_id = "sensevoice-builtin"
                 for j in 0..3u64 {
                     s.local_asr_models.push(voco.local_asr.LocalAsrModel {

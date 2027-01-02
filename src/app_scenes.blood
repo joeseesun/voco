@@ -1,0 +1,114 @@
+// [INPUT]: 读取应用标识、规则、全局开关和系统图标。
+// [OUTPUT]: 解析单个应用的整理场景。按窗口缓存原色图标。
+// [POS]: 设置与听写共用解析器。图标只在规则页按需读取。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+pub fn same_app(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.len() != b.len() || a.len() < 4 { return false }
+    let lower = voco.core.to_ascii_lower(a)
+    lower.ends_with(".exe") && lower == voco.core.to_ascii_lower(b)
+}
+
+fn known_scene(scene: str) -> bool {
+    scene == "chat" || scene == "writing" || scene == "code"
+}
+
+pub fn rule_scene(r: WritingRule) -> str {
+    if known_scene(r.scene) { r.scene.clone() } else { voco.core.app_context_category(r.value) }
+}
+
+fn app_scene(w: Writing, bid: str, enabled: bool) -> str {
+    if enabled && !bid.is_empty() {
+        for r in w.rules {
+            if r.kind == 1 && same_app(r.value,bid) { return rule_scene(r) }
+        }
+    }
+    // 全局关闭时仍保留原有的编程工具自动精校保护。
+    voco.core.app_context_category(bid)
+}
+
+// ==== 位值与 voco_bridge.h 中 VOCO_DRAFT_* 相同 ====
+fn draft_flags(ai: bool, scene: str) -> i32 {
+    let flags = if ai { 1i32 } else { 0i32 }
+    if scene == "chat" { flags + 2 } else { flags }
+}
+
+pub struct RuleIcon {
+    pub app: str
+    pub image: ui.ImageId
+}
+
+pub fn rule_icon(s: AppState, app: str) -> ui.ImageId {
+    for icon in s.tools.icons {
+        if same_app(app,icon.app) && !icon.image.is_none() { return icon.image }
+    }
+    s.icons.grid.muted(s.cfg.theme == "dark")
+}
+
+fn sync_rule_icons(mut s: AppState, host: u64) needs { ui.WindowHost, voco.bridge.VocoMac } {
+    if !(s.tab is .Rules) || host == 0 { return }
+    let keep: Vec<RuleIcon> = []
+    for i in 0..(s.writing.rules.len()+1) {
+        let r = if i < s.writing.rules.len() { s.writing.rules[i] } else { s.tools.draft }
+        if r.kind != 1 || r.value.is_empty() { continue }
+        let duplicate = for icon in keep { if same_app(r.value,icon.app) { break true } } else { false }
+        if duplicate { continue }
+        let img = for icon in s.tools.icons {
+            if same_app(r.value,icon.app) && !icon.image.is_none() { break icon.image }
+        } else {
+            let pixels: Vec<u8> = Vec.filled(48*48*4,0)
+            let n = 0i32
+            voco.bridge.with_cstr(r.value) { cs =>
+                n = voco.bridge.VocoMac.application_icon(cs,pixels.view_of(),pixels.len().to_i32())
+            }
+            if n == pixels.len().to_i32() {
+                ui.ImageId { raw:ui.WindowHost.image(host,0,pixels.view_of(),48,48).to_u32() }
+            } else { ui.ImageId.none() }
+        }
+        keep.push(RuleIcon { app:r.value.clone(),image:img })
+    }
+    for old in s.tools.icons {
+        if old.image.is_none() { continue }
+        let used = for icon in keep { if icon.image == old.image { break true } } else { false }
+        if !used { let _ = ui.WindowHost.release_image(host, old.image.raw.to_u64()) }
+    }
+    s.tools.icons = move keep
+}
+
+test "旧应用规则可读取，聊天和文档可逐应用覆盖并恢复自动" {
+    let raw = "{\"rules\":[{\"kind\":1,\"name\":\"微信\",\"value\":\"Weixin.exe\",\"style\":\"简洁\",\"target\":\"\",\"project\":\"团队\"}]}"
+    let w = std.json.decode<Writing>(raw) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(w.rules[0].scene.is_empty() && app_scene(w,"WEIXIN.EXE",true) == "chat")
+    w.rules[0].scene = "writing"
+    w.rules.push(WritingRule { kind:1,name:"浏览器",value:"my.browser",scene:"chat" })
+    w.rules.push(WritingRule { kind:1,name:"编辑器",value:"editor.exe",scene:"code" })
+    assert(rule_error(w.rules[1]).is_empty())
+    let data = std.json.encode_pretty(copy_writing(w))
+    let saved = std.json.decode<Writing>(data) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(app_scene(saved,"weixin.exe",true) == "writing")
+    assert(saved.rules[0].style == "简洁" && saved.rules[0].project == "团队")
+    assert(app_scene(saved,"EDITOR.exe",true) == "code")
+    assert(app_scene(saved,"my.browser",true) == "chat")
+    assert(app_scene(saved,"my.browser",false) == "writing")
+    assert(app_scene(saved,"other.browser",true) == "writing")
+    saved.rules[0].scene = ""
+    assert(app_scene(saved,"Weixin.exe",true) == "chat")
+    assert(app_scene(saved,"com.tencent.xinWeChat",true) == "chat")
+    assert(app_scene(saved,"com.microsoft.VSCode",false) == "code")
+}
+
+test "聊天只去掉短消息末尾一个中文句号，保留多句和问句" {
+    let cfg = voco.config.AppConfig { filler_scrub:false }
+    assert(local_draft(cfg,"马上到。","chat") == "马上到")
+    assert(local_draft(cfg,"收到。","writing") == "收到。")
+    assert(local_draft(cfg,"收到。","code") == "收到。")
+    for text in ["好！","到了吗？","你好。再见。","可以吗？可以。","你好\n再见。","等等。。","v1.2.3","OK.","这是超过四十个汉字的长消息，应该保留末尾的中文句号，避免把文档或长段文字当成一条短消息来处理。"] {
+        assert(local_draft(cfg,text,"chat") == text)
+    }
+    cfg.app_aware = false
+    assert(local_draft(cfg,"收到。","chat") == "收到。")
+    assert(draft_flags(true,"chat") == 3 && draft_flags(false,"chat") == 2)
+    assert(draft_flags(true,"writing") == 1 && draft_flags(false,"") == 0)
+}

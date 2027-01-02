@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 从本机 EXE 提取图标。按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -87,10 +87,77 @@ static wstring choose(bool save = false, bool pdf = false, const wchar_t* filter
 int voco_pick_executable(char* out, int cap) {
     return put(out, cap, utf(choose()));
 }
+// ==== 规则只保存进程名。缓存图标像素，不保存安装路径 ====
+static constexpr int ruleSide = 48, ruleBytes = ruleSide * ruleSide * 4;
+static fs::path ruleCache(const wstring& name) {
+    wchar_t base[MAX_PATH]{};
+    if (name.empty() || name.find_first_of(L"\\/:*?\"<>|") != wstring::npos ||
+        _wcsicmp(fs::path(name).extension().c_str(), L".exe") ||
+        FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, base)))
+        return {};
+    return fs::path(base) / L"Voco" / L"AppIcons" / (name + L".rgba");
+}
+static bool rulePixels(const fs::path& file, uint8_t* out) {
+    if (!file.is_absolute() || file.root_name().wstring().size() != 2 ||
+        GetDriveTypeW(file.root_path().c_str()) != DRIVE_FIXED ||
+        _wcsicmp(file.extension().c_str(), L".exe"))
+        return false;
+    SHFILEINFOW info{};
+    if (!SHGetFileInfoW(file.c_str(), 0, &info, sizeof info, SHGFI_ICON | SHGFI_LARGEICON))
+        return false;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    {
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmap> bitmap;
+        ComPtr<IWICBitmapScaler> scaler;
+        ComPtr<IWICFormatConverter> pixels;
+        ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(&factory))) &&
+             SUCCEEDED(factory->CreateBitmapFromHICON(info.hIcon, &bitmap)) &&
+             SUCCEEDED(factory->CreateBitmapScaler(&scaler)) &&
+             SUCCEEDED(scaler->Initialize(bitmap.Get(), ruleSide, ruleSide, WICBitmapInterpolationModeFant)) &&
+             SUCCEEDED(factory->CreateFormatConverter(&pixels)) &&
+             SUCCEEDED(pixels->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPRGBA,
+                                          WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+             SUCCEEDED(pixels->CopyPixels(nullptr, ruleSide * 4, ruleBytes, out));
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+    DestroyIcon(info.hIcon);
+    return ok;
+}
+int voco_application_icon(const char* app, uint8_t* rgba, int cap) {
+    if (!app || !rgba || cap < ruleBytes) return 0;
+    auto name = wide(app);
+    auto cache = ruleCache(name);
+    if (cache.empty()) return 0;
+    auto data = readBytes(cache, ruleBytes);
+    if (data.size() == ruleBytes) {
+        memcpy(rgba, data.data(), ruleBytes);
+        return ruleBytes;
+    }
+    // 旧规则没有缓存。只解析系统登记的同名本机应用。
+    wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name;
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t path[32768]{};
+        DWORD bytes = sizeof path;
+        if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, path, &bytes) == ERROR_SUCCESS &&
+            !_wcsicmp(fs::path(path).filename().c_str(), name.c_str()) && rulePixels(path, rgba))
+            return ruleBytes;
+    }
+    return 0;
+}
 int voco_pick_application(char* out, int cap) {
     fs::path path = choose();
     if (path.empty())
         return 0;
+    auto cache = ruleCache(path.filename().wstring());
+    uint8_t rgba[ruleBytes]{};
+    if (!cache.empty() && rulePixels(path, rgba)) {
+        error_code ec;
+        fs::create_directories(cache.parent_path(), ec);
+        if (!ec) saveFile(cache, string(reinterpret_cast<char*>(rgba), ruleBytes));
+    }
     return put(out, cap, utf(path.stem()) + "\n" + utf(path.filename()));
 }
 int voco_keychain_set(const char* account, const char* secret) {

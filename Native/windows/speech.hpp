@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
@@ -508,7 +508,15 @@ static string applyDictionary(const string& text) {
     out.append(text, cursor, string::npos);
     return out;
 }
-static void finish(const string& text) {
+static void finish(string text) {
+    if (current.chat) {
+        auto end = text.find_last_not_of(" \t\r\n");
+        if (end != string::npos) text.resize(end + 1);
+    }
+    if (current.chat && voco_chat_period(text.c_str())) {
+        text.resize(text.size() - 3);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
+    }
     if (text.empty()) {
         fail("没有可用文字");
         return;
@@ -533,11 +541,17 @@ static void finish(const string& text) {
         ShowWindow(hud, SW_HIDE);
     current = Session{};
 }
-int voco_accept_draft(int id, const char* text, int proofread) {
+int voco_accept_draft(int id, const char* text, int flags) {
     if (id != current.id || current.phase != Session::Draft)
         return 0;
+    current.chat = (flags & VOCO_DRAFT_CHAT) && !current.collect && !current.mark;
+    if (!current.styleInstruction.empty()) {
+        current.phase = Session::Waiting;
+        emit(VOCO_EV_RENDER, text, current.styleInstruction, id);
+        return 0;
+    }
     current.draft = text;
-    if (proofread && !current.collect && !current.mark && wide(current.draft).size()<=3000) {
+    if ((flags & VOCO_DRAFT_PROOFREAD) && !current.collect && !current.mark && wide(current.draft).size()<=3000) {
         current.phase = Session::Waiting;
         return 1;
     }
@@ -572,13 +586,13 @@ void voco_complete_ai(const char* text, const char* err) {
 void voco_complete_cloud_asr(int id, const char* text, const char* err) {
     emit(CLOUD, text, err, id);
 }
-static string renderInstruction() {
+static string renderInstruction(bool* styleOnly = nullptr) {
     if (current.mark || current.collect || !current.target)
         return {};
     string target = current.translation ? field(cfg.writing, "target") : "", style;
     if (cfg.writing.contains("rules"))
         for (auto& row : cfg.writing["rules"]) {
-            if (row.contains("kind") && row["kind"] == 1 && field(row, "value") == current.bundle) {
+            if (row.contains("kind") && row["kind"] == 1 && !_wcsicmp(wide(field(row, "value")).c_str(), wide(current.bundle).c_str())) {
                 if (!current.translation)
                     target = field(row, "target");
                 style = field(row, "style");
@@ -587,6 +601,7 @@ static string renderInstruction() {
         }
     if (target.empty() && style.empty())
         return {};
+    if (styleOnly) *styleOnly = target.empty();
     return "output:" + (target.empty() ? "Keep the original language" : "Translate into " + target) +
            ". Style: " + (style.empty() ? "natural" : style) + ".";
 }
@@ -617,15 +632,18 @@ static void onResult(Event e) {
     }
     current.raw = e.a;
     current.deadline = GetTickCount64() + 45000;
-    auto instruction = renderInstruction();
+    bool styleOnly = false;
+    auto instruction = renderInstruction(&styleOnly);
     if (!current.selection.empty()) {
         current.phase = Session::Waiting;
         emit(VOCO_EV_AI_REQUEST, e.a, current.selection, e.id);
-    } else if (!instruction.empty()) {
+    } else if (!instruction.empty() && !styleOnly) {
         current.phase = Session::Waiting;
         emit(VOCO_EV_RENDER, e.a, instruction, e.id);
     } else {
+        current.styleInstruction = instruction;
         current.phase = Session::Draft;
-        emit(VOCO_EV_PREPARE, applyRules(e.a), current.bundle, e.id);
+        // 风格改写不展开本机快捷短语，避免把短语内容带到外部服务。
+        emit(VOCO_EV_PREPARE, styleOnly ? applyDictionary(e.a) : applyRules(e.a), current.bundle, e.id);
     }
 }

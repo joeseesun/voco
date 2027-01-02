@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState 和 Blood UI 样式。
-// [OUTPUT]: 区分 Antigravity 与云端 Gemini 的标记。提供设置页的灰阶样式、字标和共用控件。输入框可用次要文字色显示示例。
+// [OUTPUT]: 应用选择按钮可指定原色图标尺寸。区分 Antigravity 与云端 Gemini 的标记。提供设置页的灰阶样式、字标和共用控件。输入框可用次要文字色显示示例。
 // [POS]: 供 settings 和分区视图复用。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -394,7 +394,7 @@ fn icon_quiet_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageI
     v.on_click(move msg)
 }
 
-fn icon_ghost_lbl_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, label: str, move msg: voco.Msg) {
+fn icon_ghost_lbl_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.ImageId, label: str, move msg: voco.Msg, size: f32 = 13.0) {
     let st = v.style(ui.Style {
         bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
         hover_bg: .Some(p.surface_hover)
@@ -410,7 +410,7 @@ fn icon_ghost_lbl_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, img: ui.Im
         color: .Some(p.secondary)
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, style: st, align: .Center }) { mut v =>
-        draw_icon(mut v, "${key}_ic", img, 13.0)
+        draw_icon(mut v, "${key}_ic", img, size)
         v.text("${key}_lbl", label, lbl_st)
     }
     v.on_click(move msg)

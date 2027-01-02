@@ -1,5 +1,5 @@
 // [INPUT]: 接收转写文本、应用标识和用户词表。
-// [OUTPUT]: 共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [OUTPUT]: 识别两端聊天进程并保护多句标点。共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
 // [POS]: 纯数据逻辑。全局事件监听留给原生桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.core
@@ -304,7 +304,7 @@ pub fn scrub_fillers(input: str) -> str {
     if final_s.is_empty() { orig } else { final_s }
 }
 
-/// Categorizes frontmost macOS bundle IDs into "code", "chat", or "writing".
+/// 根据应用标识或 Windows 进程名推断场景。
 pub fn app_context_category(bundle_id: str) -> str {
     let low = to_ascii_lower(bundle_id)
     if low == "code.exe" || low == "devenv.exe" || low == "powershell.exe" || low == "pwsh.exe" ||
@@ -315,7 +315,9 @@ pub fn app_context_category(bundle_id: str) -> str {
        low.contains("alacritty") || low.contains("kitty") || low.contains("wezterm") {
         return "code"
     }
-    if low.contains("xinwechat") || low.contains("wechat") || low.contains("feishu") ||
+    if low == "weixin.exe" || low == "teams.exe" || low == "ms-teams.exe" || low == "wework.exe" ||
+       low.contains("com.microsoft.teams") || low.contains("com.tencent.wework") || low.contains("ichat") ||
+       low.contains("xinwechat") || low.contains("wechat") || low.contains("feishu") ||
        low.contains("lark") || low.contains("slack") || low.contains("discord") ||
        low.contains("telegram") || low.contains("mobilesms") || low.contains("whatsapp") ||
        low.contains("dingtalk") || low.contains("qq") {
@@ -329,7 +331,8 @@ pub fn apply_chat_polish(text: str) -> str {
     let t = text.trim().clone()
     if t.ends_with("。") && !t.contains("\n") && t.len() >= 6 && t.len() <= 120 {
         let head = t[0..t.len() - 3]
-        if !head.contains("。") {
+        if !head.contains("。") && !head.contains("？") && !head.contains("！") &&
+           !head.contains("?") && !head.contains("!") && !head.contains("\r") {
             return head.trim().clone()
         }
     }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [OUTPUT]: 按会话保存写作风格请求与聊天标点偏好。接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -149,7 +149,8 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
-    bool preview = false, offlineModel = false;
+    bool preview = false, offlineModel = false, chat = false;
+    string styleInstruction;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;

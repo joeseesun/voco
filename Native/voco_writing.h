@@ -1,5 +1,5 @@
 // [INPUT]: 使用 Blood 的写作规则、前台应用标识和 AX 局部文字。
-// [OUTPUT]: 生成单句输出方案。替换译文前核验原输入框和选区。
+// [OUTPUT]: 按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
 // [POS]: 原生层只保存运行快照。持久化、模型调用由 Blood 负责。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -15,6 +15,31 @@ void voco_writing_sync(const char *json) {
     id data=[NSJSONSerialization JSONObjectWithData:[@(json ?: "") dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if ([data isKindOfClass:NSDictionary.class]) g_writing=data;
 }
+// ==== 只读取系统图标，不启动应用 ====
+int32_t voco_application_icon(const char *app, uint8_t *rgba, int32_t cap) {
+    const int side=48, bytes=side*side*4;
+    if (!app || !*app || !rgba || cap<bytes) return 0;
+    @autoreleasepool {
+        NSWorkspace *ws=NSWorkspace.sharedWorkspace;
+        NSURL *url=[ws URLForApplicationWithBundleIdentifier:@(app)];
+        if (!url.isFileURL) return 0;
+        NSImage *icon=[ws iconForFile:url.path];
+        NSRect rect=NSMakeRect(0,0,side,side);
+        CGImageRef img=[icon CGImageForProposedRect:&rect context:nil hints:nil];
+        if (!img) return 0;
+        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx=CGBitmapContextCreate(rgba,side,side,8,side*4,cs,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(cs);
+        if (!ctx) return 0;
+        CGContextClearRect(ctx,CGRectMake(0,0,side,side));
+        CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+        CGContextDrawImage(ctx,CGRectMake(0,0,side,side),img);
+        CGContextRelease(ctx);
+        return bytes;
+    }
+}
+
 int32_t voco_pick_application(char *out, int32_t cap) {
     if (!out || cap<2) return 0;
     NSOpenPanel *panel=[NSOpenPanel openPanel];
@@ -48,7 +73,7 @@ static NSString *voco_phrase(NSString *text) {
 
 @interface VocoOutputPlan : NSObject
 @property(nonatomic,copy) NSString *target,*style,*input,*instruction;
-@property(nonatomic) BOOL preview, translating, literal;
+@property(nonatomic) BOOL preview, translating, literal, chat;
 @end
 @implementation VocoOutputPlan
 @end

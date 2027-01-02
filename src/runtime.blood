@@ -1,4 +1,4 @@
-// [INPUT]: 读取原生事件、配置、语音和 AI 服务。
+// [INPUT]: 预览和选中改写共用应用场景。读取原生事件、配置、语音和 AI 服务。
 // [OUTPUT]: 隔离 Windows 试识别回执，向 Qwen3-ASR 传入常用词。按设备标识复核选择。保存失败时恢复旧设备。主线程按授权领取本机 Agent 请求。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -267,11 +267,11 @@ fn resolve_llm_key(id: str) -> str needs { voco.bridge.VocoMac } {
     ""
 }
 
-fn read_frontmost_app_ctx() -> str needs { voco.bridge.VocoMac } {
+fn read_frontmost_app_ctx(w: Writing) -> str needs { voco.bridge.VocoMac } {
     let b: Vec<u8> = Vec.filled(512, 0)
     let n = voco.bridge.VocoMac.frontmost_bundle_id(b.view_of(), 512)
     let bid = if n > 0 { voco.bridge.buf_to_str(b.view_of(), n) } else { "" }
-    voco.core.app_context_category(bid)
+    app_scene(w,bid,true)
 }
 
 fn prepare_ai_http(cfg: voco.config.AppConfig, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) -> Result<voco.bridge.AiHttpRequest, str> needs { voco.bridge.VocoMac } {
@@ -352,7 +352,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             continue
         }
         if kind == voco.bridge.EV_LIVE_POLISH {
-            let ctx = voco.core.app_context_category(event_text(b_buf))
+            let ctx = app_scene(s.writing,event_text(b_buf),s.cfg.app_aware)
             if preview_mode(s) == 2 && ctx != "code" {
                 let draft = local_draft(s.cfg, event_text(a_buf), ctx)
                 if !draft.is_empty() {
@@ -530,7 +530,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                 }
                 continue
             }
-            let app_ctx = if s.cfg.app_aware { read_frontmost_app_ctx() } else { "" }
+            let app_ctx = if s.cfg.app_aware { read_frontmost_app_ctx(s.writing) } else { "" }
             dispatch_llm_async(mut s, int_v, .Rewrite, tr, sel, app_ctx)
         } else if kind == voco.bridge.EV_DL_PROGRESS {
             let alen = 0i32

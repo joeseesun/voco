@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 验证系统图标、聊天终稿、历史与原文。验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -54,6 +54,13 @@ static void testCleanup(void) {
 - (void)scheduleReadyHoverProbe {}
 @end
 static void testDraftBridge(void) {
+    uint8_t rgba[48*48*4]={0};
+    assert(!voco_application_icon("com.apple.TextEdit",rgba,1));
+    assert(!voco_application_icon("invalid.voco.no-app",rgba,sizeof rgba));
+    assert(voco_application_icon("com.apple.TextEdit",rgba,sizeof rgba)==sizeof rgba);
+    BOOL visible=NO;
+    for (size_t i=3;i<sizeof rgba;i+=4) visible |= rgba[i]>0;
+    assert(visible);
     // 测试不发送合成粘贴按键。无原输入框时只能进入待粘贴。
     VocoNative *s = [TestDelivery alloc];
     g_native = s;
@@ -104,6 +111,19 @@ static void testDraftBridge(void) {
     pump(.05);
     assert(voco_poll_event(final,512,original,512,&value)==VOCO_EV_TRANSCRIPT);
     assert([s.pendingReadyText isEqual:layout] && [@(final) isEqual:layout] && [@(original) isEqual:spoken]);
+    [s takeReadyText];
+    [s startOutputSession];
+    s.sessionId++;
+    s.finishing = YES;
+    s.plan = voco_output_plan(@"test.chat", NO);
+    [s finalizeTranscript:@"马上到。" fallback:nil];
+    checkDelivery(VOCO_EV_PREPARE,@"马上到。");
+    assert(voco_accept_draft((int32_t)s.sessionId,"马上到",VOCO_DRAFT_PROOFREAD | VOCO_DRAFT_CHAT));
+    voco_complete_ai_for_session((int32_t)s.sessionId,"马上到。",NULL);
+    pump(.05);
+    assert(voco_poll_event(final,512,original,512,&value)==VOCO_EV_TRANSCRIPT);
+    assert([s.pendingReadyText isEqual:@"马上到"] && [@(final) isEqual:@"马上到"] && [@(original) isEqual:@"马上到。"]);
+    assert(!voco_chat_period("等等。。") && !voco_chat_period("到了吗？我到了。"));
     [s takeReadyText];
     g_native = nil;
     puts("OK: delivery matches history, unsafe AI rejected, stale response ignored, timeout fallback");

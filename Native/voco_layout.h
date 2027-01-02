@@ -1,11 +1,19 @@
 // [INPUT]: 普通听写的本地稿与模型候选稿，均为 UTF-8。
-// [OUTPUT]: 仅放行标点、断行和新增列表标记。按原顺序核对正文。
+// [OUTPUT]: 判定聊天终稿是否可去掉最后一个句号。仅放行标点、断行和新增列表标记。按原顺序核对正文。
 // [POS]: Mac 与 Windows 终稿共用。只比较，不修改交付文字。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+
+// ==== 与 Blood 的 apply_chat_polish 保持一致。精校或改写会重新补句号 ====
+static inline int voco_chat_period(const char *text) {
+    if (!text) return 0;
+    size_t n=strlen(text);
+    return n>=6 && n<=120 && strstr(text,"。")==text+n-3 &&
+           !strpbrk(text,"\r\n?!") && !strstr(text,"？") && !strstr(text,"！");
+}
 
 static inline int voco_ascii_word(unsigned char c) {
     return (c>='0' && c<='9') || (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_';
