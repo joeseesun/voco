@@ -43,7 +43,7 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 ### Windows 复用本机模型（源码版）
 
-进入「语音输入 → 识别与输出 → 离线识别」。Voco 在 `%LOCALAPPDATA%\Voco\Models`、`%LOCALAPPDATA%\Voco\bin`、`%USERPROFILE%\Models`、`%USERPROFILE%\.cache\crispasr`、最近五个模型和所选程序的目录查找候选。只检查目录第一层，每个目录最多 512 项。扫描不启动程序，不复制或下载权重。点刷新按钮可重新查找。
+进入「语音识别 → 本地模型」。Voco 在 `%LOCALAPPDATA%\Voco\Models`、`%LOCALAPPDATA%\Voco\bin`、`%USERPROFILE%\Models`、`%USERPROFILE%\.cache\crispasr`、最近五个模型和所选程序的目录查找候选。只检查目录第一层，每个目录最多 512 项。扫描不启动程序，不复制或下载权重。点刷新按钮可重新查找。
 
 1. 选择已发现的 Qwen3-ASR 模型，或点「本机 Qwen3-ASR」指定现有的 1.7B、0.6B 等 GGUF 文件。自动发现按文件名和文件头筛选，实际兼容性取决于识别程序。
 2. 选择可信的 `crispasr.exe` 或兼容的本机 EXE。程序需要接受 `-m 模型路径 -f WAV路径`，有常用词时接受 `--context 词表`，在标准输出中只写 UTF-8 转写正文。日志请写入标准错误。支持 Vulkan 的 CrispASR 可在附加参数中填写 `--gpu-backend vulkan`。
@@ -196,15 +196,17 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 
 ## 首次使用本机听写
 
+从左侧「语音识别 ASR」打开「本地模型」或「云端模型」。也可以从「模型与连接」右上角或「语音输入 → 识别与输出」进入。本地列表默认展开，点「查找已安装的模型」可刷新。
+
 首次打开 Voco，后台会下载 SenseVoice Small。设置窗口顶栏显示进度。默认先用 Apple 听写，请允许麦克风和语音识别权限。模型就绪后自动加入本机精校。手动选定的 Apple、云端或其他本机服务保持不变。
 
-优先从 [sherpa-onnx 的 GitHub 发行页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) 下载约 163 MB 的压缩包。连接失败或校验不通过时，依次尝试 HF Mirror 和 [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) 的直链。可在「语音输入 → 识别与输出 → 离线识别」取消或重试。下载请求不包含录音和转写文字。
+优先从 [sherpa-onnx 的 GitHub 发行页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) 下载约 163 MB 的压缩包。连接失败或校验不通过时，依次尝试 HF Mirror 和 [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) 的直链。可在「语音识别 → 本地模型」取消或重试。下载请求不包含录音和转写文字。
 
 模型和词表约占 240 MB，保存在 `~/Library/Application Support/Voco/models/SenseVoice/`。每次启动校验 SHA-256，同一模型随应用升级继续使用。缺失或损坏时自动修复。
 
 ## 云端语音识别
 
-打开「语音输入 → 识别与输出 → 云端识别」，选服务，粘贴 API Key，点「保存并启用」。
+打开「语音识别 → 云端模型」，选服务商和模型。首次使用时填写 API Key，点「保存并启用」。已有密钥时，切换模型后点「启用」。
 浏览服务时，听写继续使用当前引擎。地址与模型由 Voco 提供。
 按「获取密钥」可打开对应服务的控制台。密钥保存在本机钥匙串。
 
