@@ -1,7 +1,7 @@
 #!/bin/bash
 # [INPUT]: 读取已校验的 Sparkle 分发包、目标架构和待签名的 Voco.app。
 # [OUTPUT]: 装入更新框架、许可和对应架构的清单地址。缓存发版工具。
-# [POS]: 仅为标准 Mac 包接入在线更新。密钥留在发布者的钥匙串。
+# [POS]: 所有 Mac 包共用签名源。定制包使用独立构建号避开标准差分。密钥留在发布者的钥匙串。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +24,12 @@ framework="$app/Contents/Frameworks/Sparkle.framework"
 ditto "$sdk/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$framework"
 cp "$sdk/LICENSE" "$app/Contents/Resources/Notices/Sparkle.txt"
 plist="$app/Contents/Info.plist"
+if [[ -d "$app/Contents/PlugIns/NeuTTS.bundle" ]]; then
+    # 定制包没有对应的公开差分基线。下个整数构建号仍然更高。
+    base="$(plutil -extract CFBundleVersion raw "$plist")"
+    [[ "$base" =~ ^[0-9]+$ ]]
+    plutil -replace CFBundleVersion -string "$base.1" "$plist"
+fi
 plutil -insert SUFeedURL -string "https://voco.qiaomu.ai/updates/macos-$VOCO_ARCH.xml" "$plist"
 plutil -insert SUPublicEDKey -string 'JLeqS/hHdoBJOEPJ6Xs3XvZgg3y+R8VOoml9ggEorBI=' "$plist"
 plutil -insert SUScheduledCheckInterval -integer 21600 "$plist"

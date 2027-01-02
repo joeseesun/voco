@@ -1,10 +1,11 @@
 # [INPUT]: 使用固定摘要的官方 NeuTTS wheel 与 Pokka Rust 构建。
-# [OUTPUT]: 第三个参数指定 Cargo 目录。默认只打包 Pokka。可选 NeuTTS 和许可。生成词典与音色摘要，支持离线升级包。
+# [OUTPUT]: 本机 NeuTTS 独立封装为可签名插件。第三个参数指定 Cargo 目录。默认只打包 Pokka。可选 NeuTTS 和许可。生成词典与音色摘要，支持离线升级包。
 # [POS]: 在应用签名前运行。构建机无需安装 Python 推理依赖。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -43,9 +44,22 @@ if not wheel.exists():
 if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:
     raise ValueError("NeuTTS 运行库校验失败")
 bundled = os.environ.get("VOCO_BUNDLE_NEUTTS") == "1"
+# ==== 将动态库、许可和清单作为一个可独立验签的组件 ====
+plugin = app / "PlugIns/NeuTTS.bundle/Contents"
+lib = plugin / "MacOS"
+res = plugin / "Resources"
+lib.mkdir(parents=True)
+res.mkdir()
+(plugin / "Info.plist").write_bytes(plistlib.dumps({
+    "CFBundleIdentifier": "ai.qiaomu.voco.neutts",
+    "CFBundleExecutable": "libneutts.dylib",
+    "CFBundlePackageType": "BNDL",
+    "CFBundleVersion": "2.0.1",
+}))
 resources = []
 with zipfile.ZipFile(wheel) as z:
     (lib / "libneutts.dylib").write_bytes(z.read("neutts/libneutts.dylib"))
+    (lib / "libneutts.dylib").chmod(0o755)
     for filename in z.namelist():
         if filename.endswith("/"):
             continue
