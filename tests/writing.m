@@ -1,5 +1,5 @@
 // [INPUT]: 使用隔离的录音替身、假模型响应、局部文本与私有剪贴板。
-// [OUTPUT]: 验证会话模型在切换应用后不变。验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
+// [OUTPUT]: 离屏覆盖翻译左右键、按放顺序与组合键撤销。验证会话模型在切换应用后不变。验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
 // [POS]: 通过 shelf.m 运行。不启动录音，不调用外部服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface WritingTestNative : TestDelivery
@@ -32,12 +32,71 @@ static void checkRender(NSString *text, NSString *lang, int32_t sid) {
     assert(voco_poll_event(a,sizeof(a),b,sizeof(b),&actual)==VOCO_EV_RENDER);
     assert([@(a) isEqual:text] && [@(b) containsString:lang] && actual==sid);
 }
+// ==== 只向本地分派器注入事件，不发送全局按键 ====
+@interface TranslationKeyProbe : WritingTestNative
+@property(nonatomic) NSUInteger toggles;
+@end
+@implementation TranslationKeyProbe
+- (void)toggleTranslation { self.toggles++; }
+@end
+
+static void testTranslationOptions(void) {
+    NSDictionary *saved=g_writing;
+    int oldKey=g_hotkey_mode, oldMark=g_annotation_hotkey;
+    g_hotkey_mode=0;
+    g_annotation_hotkey=1;
+    TranslationKeyProbe *s=[TranslationKeyProbe alloc];
+    CGEventFlags opt=kCGEventFlagMaskAlternate, shift=kCGEventFlagMaskShift;
+    NSPoint p=NSZeroPoint;
+    for (NSString *side in @[@"right",@"left",@"both",@"unknown",@"off"]) {
+        g_writing=@{@"voice":@(![side isEqual:@"off"]),@"translation_option":side};
+        for (int i=0;i<16;i++) {
+            CGKeyCode o=i&1 ? kVK_Option : kVK_RightOption;
+            CGKeyCode h=i&2 ? kVK_Shift : kVK_RightShift;
+            BOOL allowed=[side isEqual:@"both"] || (![side isEqual:@"off"] && [side isEqual:@"left"]==(o==kVK_Option));
+            NSUInteger before=s.toggles;
+            modifier(s,i&4 ? o : h,i&4 ? opt : shift,p);
+            modifier(s,i&4 ? h : o,opt|shift,p);
+            assert(s.translationArmed==allowed && !s.annotationKeyArmed && s.toggles==before);
+            modifier(s,i&8 ? o : h,i&8 ? shift : opt,p);
+            modifier(s,i&8 ? h : o,0,p);
+            assert(s.toggles==before+allowed && !s.translationArmed && !s.translationPrefix);
+            assert(!s.capturing && !s.hotkeyDown && !s.annotationKeyArmed && !s.annotationTapTimer);
+        }
+    }
+    g_writing=@{@"voice":@YES,@"translation_option":@"both"};
+    NSUInteger before=s.toggles;
+    modifier(s,kVK_Option,opt,p);
+    modifier(s,kVK_Shift,opt|shift,p);
+    assert(!writingKey(s,kVK_ANSI_C,opt|shift));
+    modifier(s,kVK_Option,shift,p);
+    modifier(s,kVK_Shift,0,p);
+    modifier(s,kVK_Shift,shift,p);
+    modifier(s,kVK_Option,opt|shift,p);
+    modifier(s,kVK_RightOption,opt|shift,p);
+    modifier(s,kVK_Option,opt|shift,p);
+    modifier(s,kVK_RightOption,shift,p);
+    modifier(s,kVK_Shift,0,p);
+    assert(s.toggles==before && !s.translationArmed && !s.annotationKeyArmed && !s.hotkeyDown);
+    modifier(s,kVK_Option,opt,p);
+    for (int i=0;i<2;i++) {
+        modifier(s,kVK_Shift,opt|shift,p);
+        modifier(s,kVK_Shift,opt,p);
+    }
+    modifier(s,kVK_Option,0,p);
+    assert(s.toggles==before+2 && !s.annotationKeyArmed && !s.translationPrefix);
+    g_writing=saved;
+    g_hotkey_mode=oldKey;
+    g_annotation_hotkey=oldMark;
+}
+
 static void testWriting(void) {
     if (getenv("VOCO_WRITE_SHOTS")) setenv("VOCO_SNAPSHOTS",getenv("VOCO_WRITE_SHOTS"),1);
     voco_tts_hotkey("⌥ R");
     g_enabled=YES;
     g_collect=NO;
     g_native=nil;
+    testTranslationOptions();
     voco_writing_sync("{\"voice\":true,\"target\":\"英语\",\"paste\":true,\"edit\":true,\"rules\":[{\"kind\":0,\"name\":\"我的邮箱\",\"value\":\"a@example.com\"},{\"kind\":1,\"value\":\"test.app\",\"style\":\"正式\",\"target\":\"法语\"}]}");
     assert([voco_phrase(@"我的邮箱。") isEqual:@"a@example.com"]);
     assert(!voco_phrase(@"请不要公开我的邮箱"));

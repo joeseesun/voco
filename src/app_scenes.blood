@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用标识、规则、全局开关和系统图标。
-// [OUTPUT]: 按应用标识去重，排除已有规则，保留五个候选。录音条仅改起录应用的场景。跨进程验证场景存取。保留模型和其他规则。解析单个应用的整理场景。按窗口缓存原色图标。
+// [OUTPUT]: 跨进程复核应用规则保留翻译按键。按应用标识去重，排除已有规则，保留五个候选。录音条仅改起录应用的场景。跨进程验证场景存取。保留模型和其他规则。解析单个应用的整理场景。按窗口缓存原色图标。
 // [POS]: 设置与听写共用解析器。图标只在规则页按需读取。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -206,6 +206,10 @@ test "应用场景跨进程持久化，编辑中的模型与其他应用互不�
         let s = AppState {}
         load_writing(mut s)
         if (std.sys.Env.var_non_empty("VOCO_RULE_TEST_PHASE") ?? "") == "save" {
+            assert(translation_key(s.writing)=="⇧ + 右 Option")
+            update_writing(mut s,.TranslationOption("left"))
+            assert(translation_key(s.writing)=="⇧ + 左 Option")
+            update_writing(mut s,.TranslationOption("both"))
             s.tab = .Shelf
             save_shortcut(mut s,"⌃ ⇧ K")
             assert(s.cfg.shelf_hotkey=="⌃ ⇧ K")
@@ -221,6 +225,7 @@ test "应用场景跨进程持久化，编辑中的模型与其他应用互不�
             assert(s.tools.draft.scene == "code")
             update_writing(mut s,.Save)
         }
+        assert(s.writing.translation_option=="both" && translation_key(s.writing)=="⇧ + 任一 Option")
         assert(voco.config.load().shelf_hotkey=="⌃ ⇧ K")
         assert(!s.tools.unavailable && s.writing.rules.len() == 2)
         assert(app_scene(s.writing,"demo.talk",true) == "code")

@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注状态、修饰键事件、听写与标注键位。
-// [OUTPUT]: 确认独按后启停录音。有标注时按配置分配双击，组合键撤销待定动作。
+// [OUTPUT]: 组合键取消时清除翻译首键。确认独按后启停录音。有标注时按配置分配双击，组合键撤销待定动作。
 // [POS]: 由 VocoNative 引入。组合键和会话切换撤销待定单按。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 - (void)resetAnnotationTap {
@@ -10,6 +10,7 @@
 }
 
 - (void)markHotkeyChorded {
+    self.translationPrefix=0;
     self.translationArmed=NO;
     [self resetAnnotationTap];
     self.hasLastTap = NO;

@@ -1,5 +1,5 @@
 // [INPUT]: 接收快捷键、听写草稿、朗读选区和带会话编号的模型响应。
-// [OUTPUT]: 选中翻译按原选区进程解析模型。翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
+// [OUTPUT]: 按设置匹配 Shift 和左、右或任一 Option。选中翻译按原选区进程解析模型。翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
 // [POS]: 由 VocoNative 引入。复用原有录音、终稿交付与播放器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -249,31 +249,44 @@
     });
 }
 
-- (BOOL)handleTranslationModifier:(CGKeyCode)code flags:(CGEventFlags)flags {
-    BOOL right=code==61;
-    BOOL shift=code==56 || code==60;
-    CGEventFlags mods=voco_read_modifiers(flags);
-    if (right) self.rightOptionDown=(flags&kCGEventFlagMaskAlternate)!=0;
+- (BOOL)handleTranslationModifier:(CGKeyCode)code flags:(CGEventFlags)flags previous:(BOOL)previous {
+    CGKeyCode first=self.translationPrefix;
+    self.translationPrefix=0;
     if (![g_writing[@"voice"] boolValue] || (flags&kCGEventFlagMaskSecondaryFn)) {
         self.translationArmed=NO;
         return NO;
     }
+    BOOL option=code==kVK_Option || code==kVK_RightOption;
+    BOOL shift=code==kVK_Shift || code==kVK_RightShift;
+    CGEventFlags mods=voco_read_modifiers(flags);
     if (self.translationArmed) {
-        if ((!right && !shift) || (mods&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl))) { self.translationArmed=NO; return NO; }
-        if ((mods&(kCGEventFlagMaskAlternate|kCGEventFlagMaskShift))!=(kCGEventFlagMaskAlternate|kCGEventFlagMaskShift)) {
-            self.translationArmed=NO;
+        self.translationArmed=NO;
+        // 首次松开才触发。叠按同类键或加入其他修饰键时撤销。
+        if ((code==first && mods==kCGEventFlagMaskShift) || (shift && mods==kCGEventFlagMaskAlternate)) {
+            // 保留按住 Option 连按两次 Shift 启停的用法。
+            if (shift) self.translationPrefix=first;
             [self toggleTranslation];
+            return YES;
         }
-        return YES;
+        return NO;
     }
-    if ((right || shift) && self.rightOptionDown && mods==(kCGEventFlagMaskAlternate|kCGEventFlagMaskShift)) {
-        [self markHotkeyChorded];
-        self.hotkeyDown=NO;
-        self.hasLastTap=NO;
-        self.translationArmed=YES;
-        return YES;
+    if (!previous) {
+        if ((option && mods==kCGEventFlagMaskAlternate) || (shift && mods==kCGEventFlagMaskShift))
+            self.translationPrefix=code;
+        return NO;
     }
-    return NO;
+    if (!first || mods!=(kCGEventFlagMaskAlternate|kCGEventFlagMaskShift)) return NO;
+    // 左右 Option 共用标志位，按两个键各自的键码判断顺序和侧别。
+    BOOL optionFirst=first==kVK_Option || first==kVK_RightOption;
+    if (!(optionFirst ? shift : option)) return NO;
+    CGKeyCode side=optionFirst ? first : code;
+    NSString *choice=g_writing[@"translation_option"];
+    if (![choice isEqual:@"both"] && side!=([choice isEqual:@"left"] ? kVK_Option : kVK_RightOption)) return NO;
+    [self markHotkeyChorded];
+    self.hotkeyDown=NO;
+    self.translationPrefix=side;
+    self.translationArmed=YES;
+    return YES;
 }
 
 - (BOOL)handleWritingKey:(CGKeyCode)code mods:(CGEventFlags)mods repeat:(BOOL)repeat {
