@@ -1,5 +1,5 @@
 // [INPUT]: 两端主线程按原文顺序提供已通过词边界检查的词对。
-// [OUTPUT]: 合并同一段的歧义候选。返回仅对本段有效的选择位。终稿只上报实际命中的词。
+// [OUTPUT]: 只提取含候选的句子。无关续句不触发重复请求。合并同一段的歧义候选。返回仅对本段有效的选择位。终稿只上报实际命中的词。
 // [POS]: 不联网，不等待模型。Blood 校验授权和回复。仅在录音期间发起请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -40,16 +40,18 @@ static unsigned char voco_fold_ascii(unsigned char c) {
 }
 static int voco_context_equal(const char *a, size_t n, const char *b) {
     size_t i=0,j=0;
-    while (i<n && b[j]) {
+    while (i<n && b[j] && b[j]!='\n') {
         if (a[i]==' ' && ((i && (unsigned char)a[i-1]>=128) || (unsigned char)a[i+1]>=128)) { ++i; continue; }
         if (b[j]==' ' && ((j && (unsigned char)b[j-1]>=128) || (unsigned char)b[j+1]>=128)) { ++j; continue; }
         if (voco_fold_ascii(a[i++])!=voco_fold_ascii(b[j++])) return 0;
     }
-    return i==n && !b[j];
+    return i==n && (!b[j] || b[j]=='\n');
 }
 typedef struct {
     int phase, count, equal;
-    size_t length, usedSize, choiceSize;
+    const char *raw;
+    size_t length, usedSize, choiceSize, end, cached, snippetSize;
+    char snippet[2049];
     char choices[2049], used[4097];
 } VocoTermScan;
 static void voco_scan_start(VocoTermScan *s,int phase,const char *text) {
@@ -57,8 +59,11 @@ static void voco_scan_start(VocoTermScan *s,int phase,const char *text) {
     s->count=0;
     s->choiceSize=s->usedSize=0;
     s->choices[0]=s->used[0]=0;
-    s->length=voco_context_length(text);
-    s->equal=voco_context.ticket && voco_context_equal(text,s->length,voco_context.text);
+    s->raw=text;
+    s->length=strlen(text);
+    s->cached=s->end=s->snippetSize=0;
+    s->snippet[0]=0;
+    s->equal=voco_context.ticket!=0;
 }
 static int voco_append_term(char *list,size_t cap,size_t *length,const char *word) {
     size_t n=strlen(word);
@@ -68,9 +73,41 @@ static int voco_append_term(char *list,size_t cap,size_t *length,const char *wor
     *length+=n;
     return 1;
 }
-static int voco_use_term(VocoTermScan *s,const char *word,int judge) {
+// 句号后的域名后缀和小数点仍属于同一句。
+static int voco_sentence_break(const char *t,size_t n,size_t i) {
+    if (strchr("\r\n!?",t[i])) return 1;
+    if (t[i]=='.' && (i+1==n || t[i+1]==' ')) return 1;
+    return i+3<=n && (!memcmp(t+i,"。",3) || !memcmp(t+i,"！",3) || !memcmp(t+i,"？",3));
+}
+static int voco_collect_sentence(VocoTermScan *s,size_t offset) {
+    if (offset>=s->length) return 0;
+    if (offset<s->end) return 1;
+    size_t start=offset,end=offset;
+    while (start && !voco_sentence_break(s->raw,s->length,start-1)) --start;
+    while (start<offset && ((s->raw[start]&0xc0)==0x80 || s->raw[start]==' ')) ++start;
+    while (end<s->length && !voco_sentence_break(s->raw,s->length,end)) ++end;
+    if (end<=offset || s->snippetSize+(end-start)+2>sizeof(s->snippet)) return 0;
+    if (s->snippetSize) s->snippet[s->snippetSize++]='\n';
+    char *sentence=s->snippet+s->snippetSize;
+    memcpy(sentence,s->raw+start,end-start);
+    sentence[end-start]=0;
+    size_t len=voco_context_length(sentence);
+    sentence[len]=0;
+    s->end=end;
+    s->snippetSize+=len;
+    if (s->equal) {
+        const char *prior=voco_context.text+s->cached;
+        if (!voco_context_equal(sentence,len,prior)) s->equal=0;
+        else {
+            const char *next=strchr(prior,'\n');
+            s->cached=next ? (size_t)(next-voco_context.text)+1 : strlen(voco_context.text);
+        }
+    }
+    return 1;
+}
+static int voco_use_term(VocoTermScan *s,const char *word,int judge,size_t offset) {
     if (judge) {
-        if (s->phase==VOCO_LOOKUP || s->count>=12 || s->length>=sizeof(voco_context.text) ||
+        if (s->phase==VOCO_LOOKUP || s->count>=12 || !voco_collect_sentence(s,offset) ||
             !voco_append_term(s->choices,sizeof(s->choices),&s->choiceSize,word)) return 0;
         if (s->equal && (s->choiceSize>strlen(voco_context.choices) ||
             memcmp(s->choices,voco_context.choices,s->choiceSize))) s->equal=0;
@@ -80,14 +117,14 @@ static int voco_use_term(VocoTermScan *s,const char *word,int judge) {
     if (s->phase==VOCO_FINAL) voco_append_term(s->used,sizeof(s->used),&s->usedSize,word);
     return 1;
 }
-static void voco_scan_end(VocoTermScan *s,const char *text,const char *app,double now) {
+static void voco_scan_end(VocoTermScan *s,const char *app,double now) {
     if (s->phase==VOCO_PREVIEW && !s->count && !voco_context.ticket) return;
     if (s->phase==VOCO_PREVIEW && (!s->equal || strcmp(s->choices,voco_context.choices))) {
         double last=voco_context.lastSent;
         voco_context_clear();
         voco_context.lastSent=last;
         if (!s->count) return;
-        memcpy(voco_context.text,text,s->length);
+        memcpy(voco_context.text,s->snippet,s->snippetSize+1);
         memcpy(voco_context.choices,s->choices,s->choiceSize+1);
         voco_context.changed=now;
         if (voco_context_serial>=2147483646) voco_context_serial=0;
@@ -107,9 +144,12 @@ static void voco_scan_end(VocoTermScan *s,const char *text,const char *app,doubl
         VOCO_TERM_EVENT(VOCO_EV_TERM_USED,s->used,stamp,0);
     }
 }
+static int voco_context_due(double now) {
+    return voco_context.ticket && !voco_context.sent && now-voco_context.changed>=0.18 &&
+        now-voco_context.lastSent>=0.9;
+}
 static void voco_context_tick(double now,const char *app) {
-    if (!voco_context.ticket || voco_context.sent || now-voco_context.changed<0.18 ||
-        now-voco_context.lastSent<0.9) return;
+    if (!voco_context_due(now)) return;
     char choices[2400]={0};
     if (!app || strlen(app)>300 || strchr(app,'\n')) return;
     size_t n=strlen(app);

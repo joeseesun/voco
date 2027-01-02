@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成的输入框片段与测试标注的双击编辑事件。
-// [OUTPUT]: 按出现位置检验语境选择、超时回退及原稿保护。可选计量本地纠错耗时。验证延迟粘贴确认和改词停顿。验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
+// [OUTPUT]: 核对模型只收到命中句子。按出现位置检验语境选择、超时回退及原稿保护。可选计量本地纠错耗时。验证延迟粘贴确认和改词停顿。验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
 // [POS]: 复用 shelf.m 的测试进程。只访问临时词典与测试窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void checkLearned(NSString *a, NSString *b, NSString *old, NSString *word) {
@@ -49,6 +49,8 @@ static void testContextVotes(void) {
     voco_set_learning(YES,"{\"entries\":[{\"manual\":true,\"wrong\":\"cloud\",\"right\":\"Claude\",\"judge\":true}]}");
     NSString *phrase=@"用 Cloud 写代码再上传到 cloud";
     assert([voco_match_terms(phrase,VOCO_PREVIEW,@"demo") isEqual:phrase]);
+    NSString *extended=[NSString stringWithFormat:@"无关的第一句。%@。还有无关的最后一句。",phrase];
+    assert([voco_match_terms(extended,VOCO_PREVIEW,@"demo") isEqual:extended]);
     double now=voco_context.changed;
     voco_context_tick(now+0.1,"demo");
     checkDelivery(VOCO_EV_NONE,nil);
@@ -60,6 +62,8 @@ static void testContextVotes(void) {
     checkDelivery(VOCO_EV_NONE,nil);
     assert(voco_context_reply(ticket,1));
     assert([voco_match_terms(phrase,VOCO_PREVIEW,@"demo") isEqual:@"用 Claude 写代码再上传到 cloud"]);
+    assert([voco_match_terms(extended,VOCO_PREVIEW,@"demo") isEqual:@"无关的第一句。用 Claude 写代码再上传到 cloud。还有无关的最后一句。"]);
+    assert(voco_context.ticket==ticket);
     assert([voco_match_terms(@"用cloud写代码再上传到cloud。",VOCO_FINAL,@"demo") isEqual:@"用Claude写代码再上传到cloud。"]);
     int32_t unused;
     assert(voco_poll_event(a,256,b,256,&unused)==VOCO_EV_TERM_USED && !strcmp(a,"cloud"));
@@ -67,6 +71,8 @@ static void testContextVotes(void) {
     assert(!voco_context_reply(ticket,1));
     assert([voco_match_terms(@"cloud.com /cloud/file",VOCO_PREVIEW,@"demo") isEqual:@"cloud.com /cloud/file"]);
     assert(!voco_context.ticket);
+    voco_match_terms(@"开会。问 cloud 写代码！保密。再传到 cloud。结束",VOCO_PREVIEW,@"demo");
+    assert(!strcmp(voco_context.text,"问 cloud 写代码\n再传到 cloud"));
     voco_set_learning(NO,NULL);
 }
 static void testLearningRules(void) {

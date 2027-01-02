@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 录音预览和终稿共用词对判断，候选按录音编号隔离。按需写入长听写快照，核对风格稿。首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 提交命中位置以提取句子。录音预览和终稿共用词对判断，候选按录音编号隔离。按需写入长听写快照，核对风格稿。首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
@@ -374,8 +374,8 @@ static string decode(const vector<short>& input, string lang, string size = "", 
 static constexpr int CAPTION = 104;
 static bool captionPending = false;
 static void previewAudio() {
-    if (livePreview && current.phase==Session::Recording && voco_context.ticket &&
-        !voco_context.sent && !cfg.localOnly && validTarget(current.target,current.focus))
+    if (livePreview && current.phase==Session::Recording && voco_context_due(GetTickCount64()/1000.0) &&
+        !cfg.localOnly && validTarget(current.target,current.focus))
         voco_context_tick(GetTickCount64()/1000.0,current.bundle.c_str());
     if (!livePreview || captionPending || current.phase != Session::Recording ||
         audio.size() < current.nextCaption || !current.lastVoice || audio.size()-current.lastVoice > 19200)
@@ -581,11 +581,11 @@ static string applyDictionary(const string& text, int phase) {
         }
         if (best == string::npos) break;
         out.append(text, cursor, best - cursor);
-        out += voco_use_term(&scan,original.c_str(),judge) ? replacement : text.substr(best,len);
+        out += voco_use_term(&scan,original.c_str(),judge,best) ? replacement : text.substr(best,len);
         cursor = best + len;
     }
     out.append(text, cursor, string::npos);
-    voco_scan_end(&scan,text.c_str(),current.bundle.c_str(),GetTickCount64()/1000.0);
+    voco_scan_end(&scan,current.bundle.c_str(),GetTickCount64()/1000.0);
     return out;
 }
 static void finish(string text) {
