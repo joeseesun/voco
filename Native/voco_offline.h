@@ -1,10 +1,11 @@
-// [INPUT]: 读取签名库与清单。复用本机缓存。NeuTTS 优先从 GitHub 下载。
+// [INPUT]: 读取独立验签的 NeuTTS 插件。读取签名库与清单。复用本机缓存。NeuTTS 优先从 GitHub 下载。
 // [OUTPUT]: 合成 24 kHz WAV。串行队列独占模型，播放取消后丢弃迟到结果。
 // [POS]: 播放器按句调用。下载只请求模型文件，不携带朗读文本。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 #import <dlfcn.h>
 static NSString *voco_support_dir(void);
+#import "voco_neutts.h"
 static NSString *voco_sha256_file_hex(NSString *);
 static NSURLSessionConfiguration *voco_ephemeral_config(int32_t);
 
@@ -25,8 +26,11 @@ static NSString *voco_voice_dir(BOOL pokka, BOOL sip) {
     return [base stringByAppendingPathComponent:pokka ? @"tts-models/pokka" : @"neutts-mini-1-554a5b36"];
 }
 // ==== 离线升级包沿用内置资源。标准包使用经校验的模型目录 ====
+static NSString *voco_neu_assets(void) {
+    return [voco_neu_plugin() stringByAppendingPathComponent:@"Contents/Resources"];
+}
 static NSString *voco_neu_resources(void) {
-    NSString *root = [voco_voice_resources() stringByAppendingPathComponent:@"neutts"];
+    NSString *root = [voco_neu_assets() stringByAppendingPathComponent:@"neutts"];
     if ([NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:@"neutts-data/zh_g2p.bin"]]) return root;
     return voco_voice_dir(NO,NO);
 }
@@ -87,7 +91,9 @@ static BOOL voco_voice_verified_download(NSArray<NSString *> *urls, NSString *de
 static BOOL voco_prepare_voice_at(BOOL pokka, NSString *dir, NSString *source, VocoVoiceProgress progress) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *name = pokka ? @"pokka.json" : @"neutts.json";
-    NSData *data = [NSData dataWithContentsOfFile:[voco_voice_resources() stringByAppendingPathComponent:name]];
+    NSString *assets = pokka ? voco_voice_resources() : voco_neu_assets();
+    if (!assets) return NO;
+    NSData *data = [NSData dataWithContentsOfFile:[assets stringByAppendingPathComponent:name]];
     NSDictionary *manifest = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     NSArray *files = manifest[@"files"];
     if (!files) return NO;
@@ -135,7 +141,7 @@ static BOOL voco_prepare_voice_at(BOOL pokka, NSString *dir, NSString *source, V
     } @finally { [fm removeItemAtPath:stage error:nil]; }
 }
 
-// ==== 仅绑定应用签名包内的 NeuTTS 2.0.1 与 Pokka CPU ABI ====
+// ==== 仅绑定已验签的 NeuTTS 2.0.1 与 Pokka CPU ABI ====
 typedef struct { int threads; const char *data; int neural, telemetry, reserved[4]; } VocoNeuOptions;
 typedef struct {
     const char *(*version)(void);
@@ -166,7 +172,9 @@ static BOOL voco_voice_load(BOOL pokka, VocoVoiceProgress progress) {
     if (!voco_prepare_voice_at(pokka,voco_voice_dir(pokka,NO),voco_voice_dir(pokka,YES),progress) || !progress(@"加载模型")) return NO;
     NSString *frameworks = [voco_voice_resources().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Frameworks"];
     static void *libs[2];
-    NSString *path = [frameworks stringByAppendingPathComponent:pokka ? @"libvoco_pokka.dylib" : @"libneutts.dylib"];
+    NSString *path = pokka ? [frameworks stringByAppendingPathComponent:@"libvoco_pokka.dylib"] :
+        [voco_neu_plugin() stringByAppendingPathComponent:@"Contents/MacOS/libneutts.dylib"];
+    if (!path) return NO;
     if (!libs[pokka]) libs[pokka] = dlopen(path.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
     void *lib = libs[pokka];
     if (!lib) return NO;

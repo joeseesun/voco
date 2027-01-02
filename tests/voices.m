@@ -1,5 +1,5 @@
 // [INPUT]: 读取测试应用的运行库和校验后的模型。
-// [OUTPUT]: 验证 GitHub 下载与换源、模型复用、缓存修复、合成与卸载。
+// [OUTPUT]: 核实升级后的插件可用性。验证 GitHub 下载与换源、模型复用、缓存修复、合成与卸载。
 // [POS]: 使用本机权重和合成文本，不播放声音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "../Native/voco_mac.m"
@@ -72,7 +72,8 @@ static void verify_neu_cache(void) {
 
 int main(void) {
     @autoreleasepool {
-        BOOL hasNeu = [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libneutts.dylib"]];
+        BOOL hasNeu = voco_has_neutts();
+        if (getenv("VOCO_EXPECT_NEUTTS")) assert(hasNeu);
         for (int k=hasNeu ? 0 : 1;k<2;k++) {
             double t = CACurrentMediaTime();
             assert(voco_voice_load(k, ^BOOL(NSString *note){ return YES; }));

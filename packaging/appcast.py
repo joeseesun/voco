@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # [INPUT]: 读取已公证的同架构 DMG、真实旧包及发布文案。
-# [OUTPUT]: 签署完整包与清单。仅发布可由旧更新器还原且节省至少 10% 的差分。
+# [OUTPUT]: 拒绝含本机朗读插件的公开包。签署完整包与清单。仅发布可由旧更新器还原且节省至少 10% 的差分。
 # [POS]: 每个架构单独执行。只使用本机钥匙串。上传由发布流程执行。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import argparse
@@ -50,6 +50,7 @@ def validate(app, arch):
         '=anchor apple generic and certificate leaf[subject.OU] = "BRCU3DPFH4"', app)
     check(metadata(app)['CFBundleIdentifier'] == ACCOUNT, '应用标识不符')
     check(run('lipo', '-archs', app / 'Contents/MacOS/Voco') == arch, '架构不符')
+    check(not (app / 'Contents/PlugIns/NeuTTS.bundle').exists(), '不发布本机朗读插件')
     check(not (app / 'Contents/Frameworks/libneutts.dylib').exists(), '不发布本机定制版')
 
 

@@ -16,7 +16,7 @@
 画布为 680 × 424 点。窗口为 Finder 栏位留出 60 点。
 窗口只放应用与指向 /Applications 的符号链接。
 
-- sparkle.sh 按 SHA-256 校验 Sparkle 2.10.1。配置架构专用地址与公钥。
-- appcast.py 验证公证包和差分还原。按架构签名并生成 XML。
+- sparkle.sh 所有 Mac 包共用签名源。定制包避开标准差分。按 SHA-256 校验 Sparkle 2.10.1。配置架构专用地址与公钥。
+- appcast.py 排除本机朗读插件。验证公证包和差分还原。按架构签名并生成 XML。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

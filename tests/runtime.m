@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 验证右 Option 停顿续句、同段回改、全文回传和预览即时纠错。使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，核对停顿音、标点和拒绝改写。验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 区分学词与普通请求时限。验证右 Option 停顿续句、同段回改、全文回传和预览即时纠错。使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，核对停顿音、标点和拒绝改写。验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -494,6 +494,7 @@ static void testExternal(void) {
         return;
     }
     assert([[self.request valueForHTTPHeaderField:@"Accept"] isEqual:@"application/json"]);
+    assert(self.request.timeoutInterval == ([self.request.HTTPMethod isEqual:@"POST"] ? 60 : 15));
     [NSThread sleepForTimeInterval:0.15];
     NSHTTPURLResponse *res = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:nil headerFields:nil];
     [self.client URLProtocol:self didReceiveResponse:res cacheStoragePolicy:NSURLCacheStorageNotAllowed];
@@ -680,8 +681,8 @@ static void testRuntimeQueue(void) {
     }
     testLivePolish();
     g_ai_active_sid = 321;
-    voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","");
-    voco_ui_http_async(124,"https://voco.invalid","Accept: application/json","{}");
+    voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","",15);
+    voco_ui_http_async(124,"https://voco.invalid","Accept: application/json","{}",60);
     assert(!voco_events_pending());
     method_setImplementation(m,originalConfig);
     BOOL get=NO,post=NO;

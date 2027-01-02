@@ -68,7 +68,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
 - test.sh 验证应用场景。Mac 的构建和测试共用工作树内的 .voco-sdk/cargo。隔离测试 CLI 和 MCP。检查归档与 Windows 修饰键，再执行 Blood 检查、测试和 lint。
 - build.sh 将 voco-cli 放入 Contents/MacOS。日用构建写入来源提交。用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。签名前核对图标读取权限。
-- local-sign.sh 单独签名命令行。使用独立授权文件，从内到外签名。
+- local-sign.sh 独立签名 NeuTTS 插件。单独签名命令行。使用独立授权文件，从内到外签名。
 - README.md 说明使用和构建方式。
 - CONTRIBUTING.md 说明贡献流程。LICENSE 为 AGPL-3.0-only。原始组件保留各自许可。
 
@@ -205,7 +205,9 @@ NeuTTS 优先使用 GitHub Releases。失败时尝试 Sip 备用源。
 播放器与听写共用浮窗。开始录音先取消播放。
 密钥只进 macOS 钥匙串或 Windows 凭据管理器。配置文件只保存非密钥字段。
 
-标准 Mac 包使用 Sparkle 2.10.1。两种架构独立验签和更新。
-本机 NeuTTS 定制包不加入标准版更新渠道。
+所有版本均须支持自动更新。Mac 使用 Sparkle 2.10.1。
+按架构验签。定制包首次升级使用完整包。
+启动更新器前保留独立签名的 NeuTTS 插件。
+替换应用后复用插件和模型。公开包不含该插件。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
