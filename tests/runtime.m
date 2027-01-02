@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，核对停顿音、标点和拒绝改写。验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 验证右 Option 停顿续句、同段回改、全文回传和预览即时纠错。使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，核对停顿音、标点和拒绝改写。验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -184,6 +184,87 @@ static void testRecordingDrag(VocoHUD *hud) {
     puts("OK: move recording bar, ignore jitter, restore top edge after resize and restart");
 }
 
+static void testCaptionContinuity(VocoNative *s) {
+    VocoBubbleView *view=s.hud.bubble;
+    s.inputHealth=@"";
+    VocoCaptionStream *stream=[VocoCaptionStream new];
+    s.captionStream=stream;
+    s.liveText=@"";
+    [s acceptCaption:@"明天见" session:s.sessionId];
+    [stream resumeAfter:0.8];
+    [s acceptCaption:@"带上伞" session:s.sessionId];
+    assert([view.bodyText isEqual:@"明天见\n带上伞"] && view.captionLines.count==2);
+    [s acceptCaption:@"带上雨伞" session:s.sessionId];
+    assert([view.bodyText isEqual:@"明天见\n带上雨伞"]);
+    [stream resumeAfter:1.0];
+    [s acceptCaption:@"别迟到" session:s.sessionId];
+    assert(view.captionLines.count==3);
+    [s acceptCaption:@"明天见，带上雨伞。别迟到。" session:s.sessionId];
+    assert([view.bodyText isEqual:@"明天见，带上雨伞。别迟到。"]);
+    assert(!s.liveText.length);
+
+    s.captionStream=stream=[VocoCaptionStream new];
+    for (int i=1; i<=9; i++) {
+        [stream resumeAfter:0.85];
+        [s acceptCaption:[NSString stringWithFormat:@"第%d句",i] session:s.sessionId];
+        assert(view.captionLines.count==MIN(i,8) && view.canScroll==(i>8));
+    }
+    assert([view.captionLines.firstObject isEqual:@"第2句"]);
+    [view scrollToLine:0];
+    assert([view.captionLines.firstObject isEqual:@"第1句"]);
+    [view scrollToLine:1];
+    assert([view.captionLines.lastObject isEqual:@"第9句"] && !view.reviewing);
+    s.captionStream=stream=[VocoCaptionStream new];
+    [stream accept:@"我们明天去公园" start:0.1 end:2.0];
+    [stream resumeAfter:0.7];
+    [stream accept:@"再去附近喝咖啡" start:2.7 end:4.4];
+    [s showRecordingStatus];
+    assert([view.bodyText isEqual:@"我们明天去公园\n再去附近喝咖啡"]);
+    [stream accept:@"再去附近喝奶茶" start:2.7 end:4.6];
+    assert([stream.text isEqual:@"我们明天去公园\n再去附近喝奶茶"]);
+    [stream accept:@"我们明天去公园，再去附近喝奶茶。" start:0.1 end:4.8];
+    assert(!stream.prefix.length);
+    [stream accept:@"我们明天去公园，再去附近喝奶茶。" start:5.8 end:9];
+    assert(stream.prefix.length);
+
+    s.captionStream=stream=[VocoCaptionStream new];
+    NSArray *old=g_learned;
+    BOOL learn=g_auto_learn;
+    const char *rules="{\"entries\":[{\"wrong\":\"cloud\",\"right\":\"claude\",\"manual\":true},{\"wrong\":\"维可\",\"right\":\"Voco\"}]}";
+    voco_set_learning(YES,rules);
+    [s acceptCaption:@"打开 cloud" session:s.sessionId];
+    assert([view.bodyText isEqual:@"打开 claude"] && [s.previewCaption isEqual:@"打开 cloud"]);
+    [stream resumeAfter:0.9];
+    [s acceptCaption:@"再打开维可" session:s.sessionId];
+    assert([view.bodyText isEqual:@"打开 claude\n再打开Voco"]);
+    assert([stream.text isEqual:@"打开 cloud\n再打开维可"] && !s.liveText.length);
+    saveCaption(view,@"continuity.png");
+    voco_set_learning(NO,rules);
+    [s showRecordingStatus];
+    assert([view.bodyText isEqual:@"打开 claude\n再打开维可"]);
+    s.plan=[VocoOutputPlan new];
+    s.plan.verbatim=YES;
+    [s showRecordingStatus];
+    assert([view.bodyText isEqual:stream.text]);
+    s.plan=nil;
+    s.captionStream=nil;
+    s.previewCaption=nil;
+    s.liveText=@"cloud cloud.com /cloud cloudTools";
+    [s showRecordingStatus];
+    assert([view.bodyText isEqual:@"claude cloud.com /cloud cloudTools"]);
+    assert([s.liveText hasPrefix:@"cloud "]);
+    [s showProcessing:@"识别中"];
+    assert([view.bodyText hasPrefix:@"claude "]);
+    s.pendingSelection=@"选中文字";
+    assert([[s displayDictation:@"cloud"] isEqual:@"cloud"]);
+    s.pendingSelection=nil;
+    g_learned=old;
+    g_auto_learn=learn;
+    s.liveText=@"";
+    [s showRecordingStatus];
+    puts("OK: pause, short and equal sentences, revisions, cumulative result, live dictionary and raw isolation");
+}
+
 static void testRecordingHUD(void) {
     int32_t key = g_hotkey_mode, annotation = g_annotation_hotkey;
     BOOL single = g_hotkey_single_tap, enabled = g_enabled;
@@ -199,6 +280,7 @@ static void testRecordingHUD(void) {
     assert(s.hud.panel.frame.size.height==36 && s.hud.panel.frame.size.width>100);
     assert(!s.hud.panel.isVisible);
     testRecordingDrag(s.hud);
+    testCaptionContinuity(s);
     s.liveText=@"";
     [s acceptCaption:@"过期" session:s.sessionId-1];
     assert(!s.hud.bubble.bodyText.length);
