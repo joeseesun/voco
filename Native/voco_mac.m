@@ -2894,6 +2894,11 @@ static void voco_restore_output_mute(VocoNative *s) {
 // Close-to-Hide Window Swizzle
 // ---------------------------------------------------------------------------
 static NSWindow *voco_find_main_window(void) {
+    // 更新对话框也能成为主窗口。首轮绑定后只使用设置窗口。
+    if (g_settings_window_number > 0) {
+        NSWindow *settings = [NSApp windowWithWindowNumber:g_settings_window_number];
+        if (settings) return settings;
+    }
     for (NSWindow *w in [NSApp windows]) {
         if ([w isKindOfClass:[NSPanel class]]) continue;
         if (w.canBecomeKeyWindow) return w;
@@ -2970,8 +2975,17 @@ void voco_init_runtime(uint64_t ui_host) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!g_native) {
             g_native = [[VocoNative alloc] init];
+            voco_configure_main_window();
             VocoUpdates *updates = [VocoUpdates new];
-            if ([updates start]) vocoUpdates = updates;
+            if ([updates start]) {
+                vocoUpdates = updates;
+                updates.notify = ^(NSString *text, int32_t bits) {
+                    voco_push_event(VOCO_EV_UPDATER, text.UTF8String, NULL, bits);
+                };
+                [updates refresh];
+            } else {
+                voco_push_event(VOCO_EV_UPDATER, "在线更新不可用", NULL, 5);
+            }
         }
         voco_install_close_to_hide();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2990,7 +3004,12 @@ void voco_shutdown_runtime(void) {
     }
 }
 
-void voco_update_action(int32_t action) { (void)action; }
+void voco_update_action(int32_t action) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (action == 0) [vocoUpdates check:nil];
+        else if (action == 1) [vocoUpdates toggle:nil];
+    });
+}
 void voco_request_quit(void) { g_quitting = YES; }
 int32_t voco_should_quit(void) { return g_quitting ? 1 : 0; }
 

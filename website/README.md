@@ -22,6 +22,24 @@
 - 单个新包验证失败时保留该平台仍公开的已验包。其他平台独立更新。列表读取失败时不改官网。每次最多读取四页，每页 100 条。超过预算且仍缺平台时保留旧站并记录错误。
 - 每五分钟检查。实际显示时间另计 GitHub 缓存和下载校验时间。网页、/release.json、/index.md 和 llms 文件同批切换。源码 release.json 只是本地预览初值。
 
+## Mac 签名更新
+
+标准包内置 Sparkle 2.10.1。版本与构建号都须递增。
+公证并装订 DMG 后，运行以下命令。每种架构使用自己的旧版正式包。
+
+```sh
+python3 packaging/appcast.py arm64 "$ARM_DMG" "$NOTES" "$PREVIOUS_ARM_DMG"
+python3 packaging/appcast.py x86_64 "$INTEL_DMG" "$NOTES" "$PREVIOUS_INTEL_DMG"
+```
+
+脚本从仓库根目录运行，使用钥匙串账户 ai.qiaomu.voco。
+它逐文件核验还原结果和签名。旧版必须含相同公钥与更新地址。
+仅在节省至少 10% 时附加差分。两个完整包必须保留。
+上传两个 XML 和全部引用的差分到同一版草稿。
+自 1.1.3 起，同步服务核对安装包和 XML 后一起发布。
+清单固定在 /updates/macos-arm64.xml 与 /updates/macos-x86_64.xml。
+发布后对比 GitHub 与官网清单原文，并执行 tests/updates.sh 验签。
+
 ## 运维
 
 运行 `node --test sync.test.mjs` 测试匹配、回退和渲染。

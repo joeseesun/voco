@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: Windows 关于页提供自动下载与安装操作。显示统一版本和各平台录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
+// [OUTPUT]: 两端关于页提供自动下载与安装操作。显示统一版本和各平台录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -214,26 +214,28 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
         }
 
-        if s.platform is .Windows {
-            v.col("win_update", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
-                toggle_row(p, mut v, "auto", "自动下载更新", "启动时和每 6 小时检查，退出时安装", s.update_auto, .WindowsUpdate(1))
+        if s.platform is .Windows || !s.has_neutts {
+            v.col("desktop_update", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+                toggle_row(p, mut v, "auto", "自动下载更新", "每 6 小时检查，退出时安装", s.update_auto, .DesktopUpdate(1))
                 divider(p, mut v, "line")
                 v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.text("status", s.update_status, sec_st)
                     v.spacer("space", .Fill, .Fixed(1.0))
-                    if s.update_phase == 1 || s.update_phase == 3 {
-                        ghost_btn(p, mut v, "cancel", "取消", .WindowsUpdate(3))
+                    if s.update_phase == 6 {
+                        primary_btn(p, mut v, "view_update", "查看更新", .DesktopUpdate(0))
+                    } else if s.update_phase == 1 || s.update_phase == 3 {
+                        ghost_btn(p, mut v, "cancel", "取消", .DesktopUpdate(3))
                     } else if s.update_phase == 2 || s.update_phase == 4 {
-                        quiet_btn(p, mut v, "skip", "跳过此版", .WindowsUpdate(4))
+                        quiet_btn(p, mut v, "skip", "跳过此版", .DesktopUpdate(4))
                         if s.update_phase == 4 {
-                            primary_btn(p, mut v, "restart", "重启并更新", .WindowsUpdate(5))
+                            primary_btn(p, mut v, "restart", "重启并更新", .DesktopUpdate(5))
                         } else {
-                            primary_btn(p, mut v, "download", "下载", .WindowsUpdate(2))
+                            primary_btn(p, mut v, "download", "下载", .DesktopUpdate(2))
                         }
                     } else if s.update_phase == 5 {
                         ghost_btn(p, mut v, "manual", "官网下载", .OpenUrl("https://voco.qiaomu.ai/#download"))
                     } else {
-                        ghost_btn(p, mut v, "check", "检查更新", .WindowsUpdate(0))
+                        ghost_btn(p, mut v, "check", "检查更新", .DesktopUpdate(0))
                     }
                 }
             }

@@ -20,10 +20,19 @@ static BOOL g_quitting;
 @property(nonatomic,copy) NSString *version;
 @end
 @implementation Probe
+- (void)updater:(id)updater didAbortWithError:(NSError *)error {
+    if (self.finished) return;
+    NSLog(@"Sparkle rejected %@ %ld",error.domain,(long)error.code);
+    self.signature = -error.code;
+    self.finished = YES;
+}
 - (void)updater:(id)updater didFinishLoadingAppcast:(id)feed {
     [super updater:updater didFinishLoadingAppcast:feed];
     self.signature = [[feed valueForKey:@"signingValidationStatus"] integerValue];
-    self.version = [[[feed valueForKey:@"items"] firstObject] valueForKey:@"displayVersionString"];
+    id item = [[feed valueForKey:@"items"] firstObject];
+    self.version = [item valueForKey:@"displayVersionString"];
+    NSError *error = nil;
+    if (self.trustedFeed) assert([self updater:updater shouldProceedWithUpdate:item updateCheck:2 error:&error]);
     self.finished = YES;
 }
 @end
@@ -39,6 +48,10 @@ int main(int argc, const char *argv[]) {
         [probe addToMenu:menu];
         assert(menu.numberOfItems == 2);
         assert(!probe.controller.updater.automaticallyChecksForUpdates);
+        [probe toggle:nil];
+        assert(probe.controller.updater.automaticallyChecksForUpdates && probe.controller.updater.automaticallyDownloadsUpdates);
+        [probe toggle:nil];
+        assert(!probe.controller.updater.automaticallyChecksForUpdates && !probe.controller.updater.automaticallyDownloadsUpdates);
         __block int count = 0;
         g_native.capturing = YES;
         assert([probe updater:nil shouldPostponeRelaunchForUpdate:nil untilInvokingBlock:^{count++;}]);
@@ -56,7 +69,7 @@ int main(int argc, const char *argv[]) {
             }
             NSLog(@"Sparkle loaded=%d signature=%ld version=%@",probe.finished,(long)probe.signature,probe.version);
             assert(probe.finished);
-            if (strcmp(argv[1],"invalid")==0) assert(!probe.trustedFeed && probe.signature==2);
+            if (strcmp(argv[1],"invalid")==0) assert(!probe.trustedFeed && (probe.signature==2 || probe.signature==-3001 || probe.signature==-1000));
             else assert(probe.trustedFeed && probe.signature==1 && [probe.version isEqual:@(argv[1])]);
         }
         puts("OK: update controller, hidden check, idle restart");

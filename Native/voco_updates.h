@@ -1,6 +1,6 @@
 // [INPUT]: 读取标准包内的 Sparkle 框架、签名清单配置和当前听写状态。
 // [OUTPUT]: 菜单栏提供手动检查、后台开关和待安装提示。忙时延后重启。
-// [POS]: 仅从自身签名包加载更新器。开发版与 NeuTTS 版不切换到标准版。
+// [POS]: 仅从自身签名包加载更新器。无框架的开发版与 NeuTTS 版不切换到标准版。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 
@@ -24,11 +24,13 @@
 @property(nonatomic,strong) id<VocoUpdateController> controller;
 @property(nonatomic,copy) NSString *pendingVersion;
 @property(nonatomic) BOOL trustedFeed;
+@property(nonatomic,copy) void (^notify)(NSString *, int32_t);
 @property(nonatomic,copy) void (^resumeInstall)(void);
 - (BOOL)start;
 - (void)addToMenu:(NSMenu *)menu;
 - (void)check:(id)sender;
 - (void)resumeWhenIdle;
+- (void)refresh;
 @end
 
 static VocoUpdates *vocoUpdates;
@@ -52,23 +54,39 @@ static BOOL voco_update_busy(void) {
     [menu addItemWithTitle:title action:@selector(check:) keyEquivalent:@""].target = self;
     NSMenuItem *automatic = [menu addItemWithTitle:@"自动检查并下载更新" action:@selector(toggle:) keyEquivalent:@""];
     automatic.target = self;
-    automatic.state = self.controller.updater.automaticallyChecksForUpdates ? NSControlStateValueOn : NSControlStateValueOff;
+    automatic.state = self.controller.updater.automaticallyChecksForUpdates && self.controller.updater.automaticallyDownloadsUpdates ? NSControlStateValueOn : NSControlStateValueOff;
+}
+- (void)refresh {
+    id<VocoUpdater> updater = self.controller.updater;
+    BOOL automatic = updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates;
+    NSString *message = self.pendingVersion.length ? [NSString stringWithFormat:@"发现新版本 %@",self.pendingVersion] :
+        (automatic ? @"已开启自动更新" : @"仅手动检查");
+    if (self.notify) self.notify(message, (automatic ? 16 : 0) | (self.pendingVersion.length ? 6 : 0));
 }
 - (void)toggle:(id)sender {
     id<VocoUpdater> updater = self.controller.updater;
-    BOOL enabled = !updater.automaticallyChecksForUpdates;
+    BOOL enabled = !(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates);
     updater.automaticallyChecksForUpdates = enabled;
     updater.automaticallyDownloadsUpdates = enabled;
+    [self refresh];
 }
 - (void)check:(id)sender {
     [self.controller.updater checkForUpdates];
 }
 // Sparkle 允许签名错误时降级展示。Voco 只接受通过签名验证的本架构清单。
+- (BOOL)updater:(id)updater mayPerformUpdateCheck:(NSInteger)check error:(NSError **)error {
+    self.trustedFeed = NO;
+    return YES;
+}
 - (void)updater:(id)updater didFinishLoadingAppcast:(id)feed {
     self.trustedFeed = [[feed valueForKey:@"signingValidationStatus"] integerValue] == 1;
 }
 - (BOOL)updater:(id)updater shouldProceedWithUpdate:(id)item updateCheck:(NSInteger)check error:(NSError **)error {
-    NSString *arch = [[[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SUFeedURL"] lastPathComponent] stringByDeletingPathExtension];
+#if defined(__arm64__)
+    NSString *arch = @"macos-arm64";
+#else
+    NSString *arch = @"macos-x86_64";
+#endif
     NSString *version = [item displayVersionString];
     NSString *base = [NSString stringWithFormat:@"https://github.com/joeseesun/voco/releases/download/v%@/Voco-%@-%@",version,version,arch];
     NSString *url = [[item valueForKey:@"fileURL"] absoluteString];
@@ -84,10 +102,12 @@ static BOOL voco_update_busy(void) {
 }
 - (void)standardUserDriverWillHandleShowingUpdate:(BOOL)show forUpdate:(id)item state:(id)state {
     if (!show) self.pendingVersion = [item displayVersionString];
+    [self refresh];
 }
-- (void)standardUserDriverWillFinishUpdateSession { self.pendingVersion = nil; }
+- (void)standardUserDriverWillFinishUpdateSession { self.pendingVersion = nil; [self refresh]; }
 - (BOOL)updater:(id)updater willInstallUpdateOnQuit:(id)item immediateInstallationBlock:(void (^)(void))install {
     self.pendingVersion = [item displayVersionString];
+    [self refresh];
     return NO;
 }
 - (BOOL)updater:(id)updater shouldPostponeRelaunchForUpdate:(id)item untilInvokingBlock:(void (^)(void))install {
