@@ -1,5 +1,5 @@
 // [INPUT]: 主线程提供听写阶段、实时文字和音量。AppKit 提供屏幕和窗口状态。
-// [OUTPUT]: 在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
+// [OUTPUT]: 录音时显示设备与最近三行文字。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
 // [POS]: 与朗读和翻译共用面板。文字只用于展示，不写入诊断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -26,11 +26,37 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
 @property (nonatomic) BOOL pasteHint;
 @property (nonatomic) double progress;
 @property (nonatomic) double phase;
+@property (nonatomic, copy) NSString *microphone;
+@property (nonatomic, copy) NSArray<NSString *> *captionLines;
 @property (nonatomic, copy) NSString *titleText;
 @property (nonatomic, copy) NSString *bodyText;
 @property (nonatomic, strong) NSColor *accent;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *levels;
 @end
+
+// ==== 每次文字更新只排版一次，音量重绘复用结果 ====
+static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
+    if (!text.length) return @[];
+    if (text.length > 360) {
+        NSRange tail = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(text.length-360,360)];
+        text = [text substringWithRange:tail];
+    }
+    NSString *flat = [[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+                      stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+    NSAttributedString *value = [[NSAttributedString alloc] initWithString:flat
+        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15]}];
+    CTTypesetterRef layout = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)value);
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSUInteger i = 0; i < flat.length;) {
+        CFIndex n = CTTypesetterSuggestLineBreak(layout,i,width);
+        if (n <= 0) n = [flat rangeOfComposedCharacterSequenceAtIndex:i].length;
+        [lines addObject:[flat substringWithRange:NSMakeRange(i,n)]];
+        if (lines.count > 3) [lines removeObjectAtIndex:0];
+        i += n;
+    }
+    CFRelease(layout);
+    return lines;
+}
 
 @implementation VocoBubbleView
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -76,7 +102,7 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
     }
     [bg stroke];
 
-    CGFloat cy = NSMidY(r);
+    CGFloat cy = self.captionLines.count ? NSMaxY(r)-17 : NSMidY(r);
     CGFloat textX = 14.0;
     NSColor *fg = useLightSurface ? voco_hex(0x171717, 1.0) : [NSColor whiteColor];
     NSColor *ind = (self.accent && (self.mode == VocoBubbleRecord || voco_processing_bubble(self.mode))) ? self.accent : fg;
@@ -88,7 +114,25 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
             NSRect bar = NSMakeRect(12 + i * 3.2, cy - h / 2.0, 2.0, h);
             [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:1 yRadius:1] fill];
         }
-        textX = 40.0;
+        // ==== 标题与设备各占一侧。正文从左边缘开始 ====
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSDictionary *heading = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName:fg, NSParagraphStyleAttributeName:style};
+        CGFloat available = self.bounds.size.width - 54;
+        CGFloat titleWidth = MIN(ceil([self.titleText sizeWithAttributes:heading].width)+2,
+                                 available - (self.microphone.length ? 108 : 0));
+        [self.titleText drawInRect:NSMakeRect(41,cy-9,titleWidth,17) withAttributes:heading];
+        style.alignment = NSTextAlignmentRight;
+        style.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [self.microphone drawInRect:NSMakeRect(51+titleWidth,cy-9,available-titleWidth-10,17)
+            withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],
+                NSForegroundColorAttributeName:[fg colorWithAlphaComponent:0.65],NSParagraphStyleAttributeName:style}];
+        for (NSUInteger i=0; i<self.captionLines.count; i++) {
+            [self.captionLines[i] drawAtPoint:NSMakePoint(14,cy-34-i*21)
+                withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15],NSForegroundColorAttributeName:fg}];
+        }
+        return;
     } else if (voco_processing_bubble(self.mode)) {
         for (int i = 0; i < 3; i++) {
             CGFloat off = MAX(0, sin(self.phase * 8.0 - i * 0.65)) * 2.6;
@@ -98,15 +142,6 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
         textX = 34.0;
     }
     NSString *raw = self.bodyText.length > 0 ? self.bodyText : self.titleText;
-    // 去掉彩色动作提示后，保留文字标签，识别内容不会挤掉它。
-    if (self.mode == VocoBubbleRecord && self.bodyText.length && self.accent) {
-        NSString *action = [self.titleText componentsSeparatedByString:@" · "].firstObject;
-        NSDictionary *a = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
-                             NSForegroundColorAttributeName:fg};
-        CGFloat labelWidth = [action sizeWithAttributes:a].width;
-        [action drawAtPoint:NSMakePoint(textX,cy-8) withAttributes:a];
-        textX += labelWidth+10;
-    }
     NSString *display = [[raw stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     ps.lineBreakMode = NSLineBreakByTruncatingHead;
@@ -225,16 +260,18 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     self.bubble.titleText = title ?: @"";
     self.bubble.bodyText = body ?: @"";
     self.bubble.accent = accent;
-    NSString *raw = self.bubble.bodyText.length > 0 ? self.bubble.bodyText : self.bubble.titleText;
-    NSString *disp = [[raw stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
-    NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium]};
-    NSSize ts = [disp sizeWithAttributes:attrs];
-    CGFloat extra = (mode == VocoBubbleRecord) ? 56.0 : (voco_processing_bubble(mode) ? 50.0 : 30.0);
-    if (mode == VocoBubbleRecord && body.length && accent) {
-        extra += [[title componentsSeparatedByString:@" · "].firstObject sizeWithAttributes:attrs].width + 10;
+    if (mode == VocoBubbleRecord && !vocoLivePreview) self.bubble.bodyText = @"";
+    CGFloat w = 368;
+    self.bubble.captionLines = mode == VocoBubbleRecord ? voco_caption_lines(self.bubble.bodyText,w-30) : @[];
+    if (mode != VocoBubbleRecord) {
+        NSString *raw = self.bubble.bodyText.length ? self.bubble.bodyText : self.bubble.titleText;
+        NSString *disp = [[raw stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+        NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium]};
+        CGFloat extra = voco_processing_bubble(mode) ? 50 : 30;
+        w = MAX(76, MIN(440, ceil([disp sizeWithAttributes:attrs].width) + extra + voco_hint_width(mode)));
     }
-    CGFloat w = MAX(76.0, MIN(440.0, ceil(ts.width) + extra + voco_hint_width(mode)));
-    self.bubble.frame = NSMakeRect(0, 0, w, 36.0);
+    NSUInteger rows = self.bubble.captionLines.count;
+    self.bubble.frame = NSMakeRect(0,0,w,rows ? 42+21*rows : 36);
     self.bubble.needsDisplay = YES;
     [self moveNearCursor];
     if (voco_processing_bubble(mode)) {

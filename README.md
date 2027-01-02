@@ -39,6 +39,14 @@ Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka�
 
 **从源码构建**　在 Windows x64 安装 PowerShell 7、Git、Rust MSVC、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
 
+## 选择麦克风与实时预览（开发版）
+
+打开「输入方式 → 录音」，点击「麦克风」。也可以点 Mac 菜单栏或 Windows 托盘的 Voco 图标，打开「麦克风」。菜单会刷新设备列表，「跟随系统」旁显示默认设备。单独为 Voco 选麦克风后，下次录音生效，其他应用的输入设备不变。指定设备未连接时，请重新接入或改选「跟随系统」。
+
+开始听写后，浮窗显示正在使用的麦克风。说话时浮窗最多显示最近三行，停录后再按所选识别和整理方式输入。预览和终稿可能不同。共享屏幕时，可在「输入方式 → 录音」关闭「实时文字预览」。
+
+Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结束时，已就绪的 SenseVoice 可预览中文、英语、日语和韩语。Windows 使用本机 SenseVoice 预览，也支持粤语。预览不向所选云端模型反复提交音频。当前语言或模型不支持预览时，仍可按原方式听写。
+
 ## Mac 安装与第一次听写
 
 1. 在「关于本机」查看芯片。M 系列对应 arm64，Intel 对应 x86_64。请使用 macOS 15 或更新版本，只下载发布页已列出的对应安装包。

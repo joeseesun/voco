@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -37,6 +37,9 @@ pub struct AppConfig {
     pub app_aware: bool = true
     pub launch_at_login: bool = false
     pub haptics_enabled: bool = true
+    pub mic_uid: str = ""
+    pub mic_name: str = ""
+    pub live_preview: bool = true
     pub sound_enabled: bool = true
     pub sound_style: u64 = 0
     pub sound_level: u64 = 1
@@ -356,6 +359,16 @@ test "新用户无需密钥即可选择本机听写和朗读，默认不占用�
     assert(cfg.tts_engine == "neutts" && cfg.tts_voice == "mei" && cfg.tts_model == "mini-1")
     assert(!cfg.tts_confirmed && cfg.tts_rate == 1.0 && cfg.read_hotkey == "⌥ R")
     assert(cfg.sound_enabled && cfg.sound_style == 0 && cfg.sound_level == 1)
+}
+
+test "旧配置跟随系统且开启预览，指定麦克风只保存稳定标识和名称" {
+    let cfg = decode_json("{}")
+    assert(cfg.mic_uid.is_empty() && cfg.mic_name.is_empty() && cfg.live_preview)
+    cfg.mic_uid = "usb:2"
+    cfg.mic_name = "外接麦克风"
+    cfg.live_preview = false
+    let saved = decode_json(encode_json(cfg))
+    assert(saved.mic_uid == "usb:2" && saved.mic_name == "外接麦克风" && !saved.live_preview)
 }
 
 test "旧配置保留静音与鼠标选择，音色和音量可独立往返" {

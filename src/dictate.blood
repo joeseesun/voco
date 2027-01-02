@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
+// [OUTPUT]: 录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -257,6 +257,31 @@ fn output_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segme
     }
 }
 
+// ==== 限制设置行宽度。设备菜单保留完整名称 ====
+fn mic_title(name: str) -> str {
+    if name.is_empty() { return "跟随系统" }
+    if name.len() <= 34 { return name.clone() }
+    let end = 34u64
+    while end > 0 && (name.byte(end) & 0xC0) == 0x80 { end -= 1 }
+    "${name[0..end]}…"
+}
+
+fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let label = st_label(p,mut v)
+    let value = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.text) })
+    let row = v.style(ui.Style { hover_bg: .Some(p.surface), pressed_bg: .Some(p.surface_press), radius: 7.0, pad: ui.Insets.xy(6.0,0.0) })
+    v.row("mic", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 7.0, style: row, align: .Center }) { mut v =>
+        v.text("label","麦克风",label)
+        v.spacer("fill",.Fill,.Fixed(1.0))
+        v.text("value",mic_title(s.cfg.mic_name),value)
+        draw_icon(mut v,"arrow",s.icons.chevron_down.pick(s.cfg.theme == "dark"),13.0)
+    }
+    v.on_click(.PickInput)
+    v.describe_label("选择麦克风")
+    divider(p,mut v,"preview_line")
+    toggle_row(p,mut v,"preview","实时文字预览","说话时显示最近三行，听写结束后再输入",s.cfg.live_preview,.ToggleLivePreview)
+}
+
 fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let dark = s.cfg.theme == "dark"
     let card = v.style(ui.Style { bg: .Some(p.card), border: .Some(p.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(10.0, 2.0) })
@@ -280,6 +305,10 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         section_title(p, mut v, "output_title", s.icons.globe.muted(dark), "听写语言与粘贴方式")
         v.col("output", ui.Box { w: .Fill, style: card }) { mut v =>
             output_settings(p, s, mut v, segment)
+        }
+        section_title(p,mut v,"recording_title",s.icons.mic.muted(dark),"录音")
+        v.col("recording",ui.Box { w: .Fill, style: card }) { mut v =>
+            recording_settings(p,s,mut v)
         }
     }
 }

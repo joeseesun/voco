@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -15,6 +15,60 @@ static void skipFront(id window, SEL cmd) {}
 - (NSWindowOcclusionState)occlusionState { return 0; }
 - (void)orderFrontRegardless { self.orders++; }
 @end
+
+static void testInputMenu(void) {
+    NSArray *items = @[@{@"uid":@"a",@"name":@"USB Mic",@"id":@15},
+                       @{@"uid":@"b",@"name":@"USB Mic",@"id":@18}];
+    voco_sync_input("b","USB Mic",1);
+    NSMenu *menu = voco_input_menu(items,15);
+    assert([menu.itemArray.firstObject.title containsString:@"USB Mic"]);
+    assert(menu.itemArray.lastObject.state == NSControlStateValueOn);
+    assert(![menu.itemArray[2].title isEqual:menu.itemArray[3].title]);
+    assert([voco_find_mic(items,@"b")[@"id"] intValue] == 18);
+    assert(!voco_find_mic(@[],@"b") && !voco_bind_mic(nil,0));
+    assert([voco_input_menu(@[],0).itemArray.lastObject.title containsString:@"未连接"]);
+    [(VocoMicMenu *)menu chooseInput:menu.itemArray.firstObject];
+    char a[32],b[32]; int32_t v;
+    assert(voco_poll_event(a,32,b,32,&v) == VOCO_EV_INPUT && !a[0] && !b[0]);
+    [(VocoMicMenu *)menu chooseInput:menu.itemArray.lastObject];
+    assert(voco_poll_event(a,32,b,32,&v) == VOCO_EV_INPUT && !strcmp(a,"b") && !strcmp(b,"USB Mic"));
+    voco_sync_input("","",1);
+    NSArray *actual = voco_microphones();
+    for (NSDictionary *item in actual) assert([item[@"uid"] length] && [item[@"name"] length]);
+    printf("OK: %lu input devices, stable identity, system route, disconnected device\n",actual.count);
+}
+
+static void testCaptionLayout(VocoNative *s) {
+    BOOL dark = g_dark_theme;
+    VocoBubbleView *view = s.hud.bubble;
+    view.microphone = @"MacBook Pro 麦克风";
+    for (int i=0;i<7;i++) [s.hud pushLevel:0.004+0.052*pow(sin(i*1.2),2)];
+    for (int i=0;i<3;i++) {
+        g_dark_theme = i==1;
+        if (i==1) view.microphone = @"Studio Pro USB Condenser Microphone · 外置";
+        s.liveText = i==0 ? @"今天早上，我们去公园散步吧。" :
+          @"这是一句比三行更长的测试，用来验证开头会自动移出视野，最末一行始终可见。前面的内容已经说完了。我们可以先沿着湖边散步，再从南门出发，去街角的咖啡店坐一会儿。对了，记得带上昨天刚收到的那本书。";
+        if (i==2) voco_sync_input("","",0);
+        [s showRecordingStatus];
+        assert(view.captionLines.count == (i==0 ? 1 : i==1 ? 3 : 0));
+        assert(view.bounds.size.height == (i==0 ? 63 : i==1 ? 105 : 36));
+        assert(NSEqualSizes(view.bounds.size,s.hud.panel.frame.size));
+        if (i==1) {
+            assert([view.captionLines.lastObject hasSuffix:@"书。"]);
+            assert(![view.captionLines.firstObject hasPrefix:@"这是一句"]);
+        }
+        if (i==2) assert(!view.bodyText.length && s.liveText.length);
+        if (getenv("VOCO_CAPTION_SHOTS")) {
+            NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+            NSString *name = @[@"light.png",@"dark.png",@"compact.png"][i];
+            NSString *path = [@(getenv("VOCO_CAPTION_SHOTS")) stringByAppendingPathComponent:name];
+            assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+        }
+    }
+    voco_sync_input("","",1);
+    g_dark_theme = dark;
+}
 
 static void testRecordingHUD(void) {
     int32_t key = g_hotkey_mode, annotation = g_annotation_hotkey;
@@ -35,13 +89,17 @@ static void testRecordingHUD(void) {
     assert(!s.hud.bubble.bodyText.length);
     [s acceptCaption:@"本地临时字幕" session:s.sessionId];
     assert(!s.liveText.length && [s.hud.bubble.bodyText isEqual:@"本地临时字幕"]);
+    testCaptionLayout(s);
     s.liveText=@"系统实时字幕";
     [s showRecordingStatus];
     [s acceptCaption:@"迟到" session:s.sessionId];
     assert([s.hud.bubble.bodyText isEqual:s.liveText]);
+    s.appleFinished=YES;
+    [s acceptCaption:@"新一段预览" session:s.sessionId];
+    assert([s.hud.bubble.bodyText isEqual:@"新一段预览"] && [s.liveText isEqual:@"系统实时字幕"]);
     s.finishing=YES; s.liveText=@"";
     [s acceptCaption:@"停录" session:s.sessionId];
-    assert([s.hud.bubble.bodyText isEqual:@"系统实时字幕"]);
+    assert([s.hud.bubble.bodyText isEqual:@"新一段预览"]);
     NSRect screens[]={NSMakeRect(-1920,80,1920,980),NSMakeRect(1512,-98,1920,1080)};
     for (int i=0;i<2;i++) {
         NSRect box=screens[i];
@@ -205,7 +263,7 @@ static void testRuntimeQueue(void) {
 
 static void testRuntime(void) {
     method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)skipFront);
-    testLearningRules(); testRecordingHUD(); testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
+    testInputMenu(); testLearningRules(); testRecordingHUD(); testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
     testAsrProtocols(); testCleanup(); testDraftBridge(); testRecovery(); testQueueAndClipboard();
     testHistoryExport(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
     for (NSWindow *w in NSApp.windows) assert(!w.visible);

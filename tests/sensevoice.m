@@ -1,5 +1,5 @@
 // [INPUT]: 读取已校验的模型副本。用本地文件替代网络响应。
-// [OUTPUT]: 验证断网、损坏、换源、取消、重启复用和识别选择。可传入中文 WAV。
+// [OUTPUT]: 分批输入样本，核对停录前的本机预览。验证断网、损坏、换源、取消、重启复用和识别选择。可传入中文 WAV。
 // [POS]: 在临时目录运行真实 SherpaONNX，不访问麦克风或修改用户模型。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "../Native/voco_mac.m"
@@ -54,6 +54,25 @@ int main(int argc, const char **argv) {
             NSData *wav = [NSData dataWithContentsOfFile:@(argv[3])];
             assert(wav.length > 3244);
             NSData *pcm = [wav subdataWithRange:NSMakeRange(44,wav.length-44)];
+            // ==== 按录音时间逐段喂入，验证停录前就有文字 ====
+            AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16
+                sampleRate:16000 channels:1 interleaved:NO];
+            VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:format speech:nil];
+            AVAudioPCMBuffer *batch = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:1600];
+            batch.frameLength = 1600;
+            NSUInteger hits = 0;
+            for (NSUInteger off=0; off+3200<=pcm.length; off+=3200) {
+                memcpy(batch.int16ChannelData[0],(const char *)pcm.bytes+off,3200);
+                [capture consume:batch];
+                if ((off+3200)%32000) continue;
+                NSData *part = [capture previewPCM];
+                assert(part.length <= 6*32000);
+                NSString *caption = voco_decode_pcm16_chunked(handle,part);
+                if (caption.length && off+3200 < pcm.length) hits++;
+            }
+            assert(hits || pcm.length <= 32000);
+            assert([capture close].length == pcm.length/3200*3200);
+            NSLog(@"停录前收到 %lu 次非空预览",hits);
             NSString *text = voco_decode_pcm16_chunked(handle,pcm);
             assert(text.length > 4);
             NSLog(@"SenseVoice 中文样本 %@",text);

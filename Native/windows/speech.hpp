@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static HWAVEIN mic;
@@ -46,7 +46,7 @@ static void endMic() {
 }
 static bool startMic() {
     WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
-    if (waveInOpen(&mic, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+    if (!openInput(mic, fmt)) {
         mic = nullptr;
         return false;
     }
@@ -80,6 +80,8 @@ static void audioTick() {
             peak = max(peak, abs(int(b.samples[i])));
         level = min(100, peak / 150);
         audio.insert(audio.end(), b.samples, b.samples + n);
+        if (peak >= 250)
+            current.lastVoice = audio.size();
         b.h.dwBytesRecorded = 0;
         if (waveInAddBuffer(mic, &b.h, sizeof b.h)) {
             endMic();
@@ -265,6 +267,23 @@ static string decode(const vector<short>& input, string lang, string size = "") 
         start = end;
     }
     return output;
+}
+// ==== 同时只排一个本地预览。音频和识别结果都不进入终稿队列 ====
+static constexpr int CAPTION = 104;
+static bool captionPending = false;
+static void previewAudio() {
+    if (!livePreview || captionPending || current.phase != Session::Recording ||
+        audio.size() < current.nextCaption || !current.lastVoice || audio.size()-current.lastVoice > 19200)
+        return;
+    current.nextCaption = audio.size() + 14400;
+    if (!voco_sensevoice_ready() || (cfg.lang != "zh" && cfg.lang != "en" && cfg.lang != "ja" &&
+        cfg.lang != "ko" && cfg.lang != "yue" && cfg.lang != "auto"))
+        return;
+    vector<short> part(audio.end()-min(audio.size(), size_t(96000)), audio.end());
+    captionPending = true;
+    background([part = std::move(part), id = current.id, lang = cfg.lang] {
+        emit(CAPTION, decode(part, lang), "", id);
+    });
 }
 static void recognize() {
     current.phase = Session::Decoding;
@@ -477,6 +496,14 @@ static string renderInstruction() {
            ". Style: " + (style.empty() ? "natural" : style) + ".";
 }
 static void onResult(Event e) {
+    if (e.kind == CAPTION) {
+        captionPending = false;
+        if (current.id == e.id && current.phase == Session::Recording && livePreview && !e.a.empty()) {
+            current.caption = std::move(e.a);
+            toast(current.recordingTitle, 0);
+        }
+        return;
+    }
     if (current.id != e.id)
         return;
     if (e.kind == ANSWER) {

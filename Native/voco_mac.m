@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -952,6 +952,7 @@ static BOOL voco_paste_text_frontmost(NSString *text,pid_t pid,BOOL learn) {
 
 // ---------------------------------------------------------------------------
 // ==== 听写、待输入和朗读共用非激活面板 ====
+#import "voco_microphone.h"
 #import "voco_hud.h"
 
 // Local SenseVoice Engine + Audio Capture + SpeechRecognizer
@@ -1102,6 +1103,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) BOOL appleFinished;
 @property (nonatomic, strong) VocoCaptureBuffer *captureBuffer;
 @property (nonatomic, copy) NSString *liveText;
+@property (nonatomic, strong) id inputObserver;
 @property (nonatomic, copy) NSString *previewCaption;
 @property (nonatomic) double nextCaption;
 @property (nonatomic) BOOL captionPending;
@@ -1433,6 +1435,8 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     [menu addItem:[NSMenuItem separatorItem]];
 
+    NSMenuItem *input = [menu addItemWithTitle:@"麦克风" action:nil keyEquivalent:@""];
+    input.submenu = voco_input_menu(voco_microphones(),voco_default_mic());
     NSMenu *langMenu = [[NSMenu alloc] initWithTitle:@"听写语言"];
     NSArray *langs = @[
         @[@"zh", @"中文"], @[@"en", @"English"], @[@"ja", @"日本語"],
@@ -2222,7 +2226,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         if (!VocoAnnotationBoard.shared.located) [VocoAnnotationBoard.shared lockAt:NSEvent.mouseLocation];
     } else {
         BOOL choose = self.capturing && !self.collectSession;
-        [self.hud showMode:choose ? VocoBubbleChoose : VocoBubbleFinish title:title body:self.liveText accent:nil];
+        [self.hud showMode:choose ? VocoBubbleChoose : VocoBubbleFinish title:title body:(vocoLivePreview ? self.liveText : nil) accent:nil];
     }
 }
 
@@ -2230,13 +2234,13 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)acceptCaption:(NSString *)text session:(NSUInteger)sid {
     if (self.sessionId != sid) return;
     self.captionPending = NO;
-    if (!self.capturing || self.finishing || self.liveText.length || !text.length) return;
+    if (!vocoLivePreview || !self.capturing || self.finishing || (self.liveText.length && !self.appleFinished) || !text.length) return;
     self.previewCaption = text;
     [self showRecordingStatus];
 }
 - (void)updateCaptionAt:(double)now {
-    if (self.liveText.length || self.captionPending || now < self.nextCaption || !self.heardSignal ||
-        now-self.lastVoiceAt > 1.2 || !voco_use_sensevoice() || !g_sv_queue) return;
+    if (!vocoLivePreview || (self.liveText.length && !self.appleFinished) || self.captionPending || now < self.nextCaption || !self.heardSignal ||
+        now-self.lastVoiceAt > 1.2 || !voco_lang_supports_sv(g_lang_code) || !g_sv_ready || !g_sv_handle || !g_sv_queue) return;
     NSData *pcm = [self.captureBuffer previewPCM];
     if (!pcm) return;
     self.captionPending = YES;
@@ -2264,7 +2268,9 @@ static void voco_restore_output_mute(VocoNative *s) {
         title = self.locked ? @"持续录音 · 再按结束 · Esc 取消" : @"按住说话 · 松开结束";
         accent = nil;
     }
-    NSString *caption = self.liveText.length ? self.liveText : self.previewCaption;
+    NSString *caption = self.liveText.length && (!self.appleFinished || !self.previewCaption.length)
+        ? self.liveText : self.previewCaption;
+    if (!accent && caption.length && vocoLivePreview) title = self.locked ? @"听写中 · 再按结束" : @"听写中 · 松开结束";
     [self.hud showMode:VocoBubbleRecord title:title body:caption accent:accent];
     if (self.plan.translating) [self showLanguage];
 }
@@ -2298,7 +2304,8 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.heardSignal = NO;
     self.previewCaption = nil;
     self.captionPending = NO;
-    self.nextCaption = self.captureStart + 1.2;
+    self.nextCaption = self.captureStart + 0.85;
+    self.hud.bubble.microphone = nil;
     self.hud.nextVisibilityCheck = 0;
     // 普通听写先给出视觉反馈。焦点查询和音频设备启动均可能阻塞主线程。
     if (trigger < VocoTriggerAnnotation) {
@@ -2380,6 +2387,14 @@ static void voco_restore_output_mute(VocoNative *s) {
     // Start AVAudioEngine + SFSpeechRecognizer
     AVAudioEngine *engine = [AVAudioEngine new];
     AVAudioInputNode *input = engine.inputNode;
+    AudioDeviceID requested = 0;
+    if (vocoMicUID.length) {
+        requested = [voco_find_mic(voco_microphones(),vocoMicUID)[@"id"] unsignedIntValue];
+        if (!voco_bind_mic(input,requested)) {
+            [self cancelSessionWithToast:@"所选麦克风不可用，请在菜单栏重新选择"];
+            return;
+        }
+    }
     AVAudioFormat *inFmt = [input outputFormatForBus:0];
     if (inFmt.sampleRate <= 0 || inFmt.channelCount == 0) {
         [self cancelSessionWithToast:@"未检测到麦克风输入"];
@@ -2422,6 +2437,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                     NSString *joined = s.committedLiveText.length > 0
                         ? (s.segmentLiveText.length > 0 ? [NSString stringWithFormat:@"%@ %@", s.committedLiveText, s.segmentLiveText] : s.committedLiveText)
                         : s.segmentLiveText;
+                    s.previewCaption = nil;
                     s.liveText = joined;
                     if (s.capturing && !s.finishing) [s showRecordingStatus];
                 }
@@ -2453,6 +2469,25 @@ static void voco_restore_output_mute(VocoNative *s) {
         return;
     }
     self.engine = engine;
+    AudioDeviceID actual = voco_active_mic(input);
+    if (requested && requested != actual) {
+        [self cancelSessionWithToast:@"麦克风已切换，请重新选择"];
+        return;
+    }
+    self.hud.bubble.microphone = voco_device_text(actual,kAudioObjectPropertyName) ?: @"系统麦克风";
+    [self showRecordingStatus];
+    // ==== 设备重连或默认路由改变时，不把两支麦克风拼成一句 ====
+    self.inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
+        object:engine queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                VocoNative *s = ws;
+                if (!s || s.sessionId != sid || !s.capturing || s.finishing || s.engine != note.object) return;
+                if (!s.engine.running || actual != voco_active_mic(s.engine.inputNode)) {
+                    if (s.heardSignal || s.liveText.length) [s finishListening];
+                    else [s cancelSessionWithToast:@"麦克风已断开，请重新选择"];
+                }
+            });
+        }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
         VocoNative *s=ws;
         if (!s || s.sessionId!=sid || !s.capturing || s.finishing) return;
@@ -2463,6 +2498,10 @@ static void voco_restore_output_mute(VocoNative *s) {
 }
 
 - (NSData *)stopCapture {
+    if (self.inputObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:self.inputObserver];
+        self.inputObserver = nil;
+    }
     if (self.engine) voco_diag([NSString stringWithFormat:@"HUD caption system=%d local=%d voice=%d",
         self.liveText.length>0,self.previewCaption.length>0,self.heardSignal]);
     self.previewCaption=nil;
@@ -2890,6 +2929,17 @@ void voco_install_close_to_hide(void) {
 // ---------------------------------------------------------------------------
 // Exported C ABI
 // ---------------------------------------------------------------------------
+void voco_sync_input(const char *uid, const char *name, int32_t preview) {
+    vocoMicUID = @(uid ?: "") ?: @"";
+    vocoMicName = @(name ?: "") ?: @"";
+    BOOL changed = vocoLivePreview != (preview != 0);
+    vocoLivePreview = preview != 0;
+    if (changed && g_native.capturing && !g_native.finishing) {
+        g_native.previewCaption = nil;
+        [g_native showRecordingStatus];
+    }
+}
+
 int32_t voco_mac_ping(void) { return 42; }
 int32_t voco_apple_silicon(void) {
 #if defined(__arm64__) || defined(__aarch64__)
