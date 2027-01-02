@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: 记录文字和录音请求，严格模式拒绝外发。拒绝输出超限的 AI 回复。Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: 记录文字和录音请求，严格模式拒绝外发。拒绝输出超限的 AI 回复。语境判断仅在独立授权后发送命中句子。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -28,7 +28,7 @@ static Response request(string method, string url, string headers, const string&
     auto p = wide(proxy);
     if (loopback)
         p.clear();
-    Internet session{WinHttpOpen(L"Voco/1.1.4",
+    Internet session{WinHttpOpen(L"Voco/1.1.5",
                                  loopback    ? WINHTTP_ACCESS_TYPE_NO_PROXY
                                  : p.empty() ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
                                              : WINHTTP_ACCESS_TYPE_NAMED_PROXY,

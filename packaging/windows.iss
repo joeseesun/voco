@@ -5,7 +5,7 @@
 [Setup]
 AppId=ai.qiaomu.voco
 AppName=Voco
-AppVersion=1.1.4
+AppVersion=1.1.5
 AppPublisher=Qiaomu
 AppPublisherURL=https://voco.qiaomu.ai/
 DefaultDirName={localappdata}\Programs\Voco
@@ -17,9 +17,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\build\win\release
 #ifdef Patch
-OutputBaseFilename=Voco-1.1.4-windows-x64-patch
+OutputBaseFilename=Voco-1.1.5-windows-x64-patch
 #else
-OutputBaseFilename=Voco-1.1.4-windows-x64
+OutputBaseFilename=Voco-1.1.5-windows-x64
 #endif
 SetupIconFile=..\assets\Voco.ico
 UninstallDisplayIcon={app}\Voco.exe
