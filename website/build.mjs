@@ -1,10 +1,11 @@
-// [INPUT]: 读取官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [INPUT]: 读取 features.mjs 功能目录、官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
+// [OUTPUT]: 共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {dirname,join,resolve} from 'node:path'
+import {catalog,manual,edition} from './features.mjs'
 import {verify} from './github.mjs'
 import assert from 'node:assert/strict'
 import {fileURLToPath} from 'node:url'
@@ -25,13 +26,6 @@ export function render(manifest,out) {
   const umami=process.env.VOCO_UMAMI_ID
   if(umami) assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(umami))
   else assert(process.argv.includes('--analytics-outage'),'Umami ID 缺失。共享服务故障期间显式使用 --analytics-outage。')
-  const guide=[
-   ['dictate','按住说话，松开输入','把光标放进输入框，按住右 Option 说话，松开结束。也能改用鼠标侧键，或按一下开始、再按一下结束。'],
-   ['voice','在本机识别语音','在「语音识别」选择离线识别。备好模型后，普通听写可以断网使用。也可以自行配置云端识别服务。'],
-   ['translate','说中文，输入另一种语言','先配置文本 API，选择目标语言。按 Shift + 右 Option 说话，再按一次输入译文。录音时可以临时换语言。'],
-   ['dictionary','让专有名词写对','把常见的错词和正确写法配成一对，再填上 GitHub 这样的英文拼写。保存并启用词典，或为不同应用指定词典。'],
-   ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
-  ]
   const windows=platforms.find(p=>p.id==='windows' && p.url)
   const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4','1.1.5'].includes(p.version)
     ? '未签名 · 安装前请核对 SHA-256' : ''
@@ -40,13 +34,19 @@ export function render(manifest,out) {
   const upgrade=windows?.version==='1.1.2'?'从 1.1.1 增量升级':'增量升级'
   const patchLink=patch?'<div class="agent"><small>已安装 Windows 版？ <a class="releases" href="'+esc(patch.url)+'">'+upgrade+' · '+(patch.bytes/1048576).toFixed(1)+' MB</a>　请先退出 Voco，再安装到原目录。</small><details><summary>增量包 SHA-256</summary><code style="overflow-wrap:anywhere">'+patch.sha256+'</code></details></div>':''
   const customKeys=p=>p.url && p.version.localeCompare('1.1.4','en',{numeric:true})>=0
+  const modern=p=>p?.url && p.version.localeCompare('1.1.5','en',{numeric:true})>=0
+  const scope=p=>modern(p)?'复制标注截图。默认智能识别，也能选窗口、区域或整屏。':'复制标注所在的整屏。'
   const shortcuts=[]
-  if(platforms.some(p=>p.id.startsWith('mac-') && customKeys(p)))
-    shortcuts.push('Mac 默认单按左 Option 标注，右 Option 听写。有标注时，双击左 Option 清屏，双击右 Option 复制标注所在的整屏。')
+  const mac=platforms.find(p=>p.id.startsWith('mac-') && customKeys(p))
+  if(mac)
+    shortcuts.push('Mac 默认单按左 Option 标注，右 Option 听写。有标注时，双击左 Option 清屏，双击右 Option '+scope(mac))
   if(windows && customKeys(windows))
-    shortcuts.push('Windows 默认单按左 Ctrl 标注，右 Ctrl 听写。有标注时，双击左 Ctrl 清屏，双击右 Ctrl 复制标注所在的整屏。')
+    shortcuts.push('Windows 默认单按左 Ctrl 标注，右 Ctrl 听写。有标注时，双击左 Ctrl 清屏，双击右 Ctrl '+scope(windows))
   const faq=[
-   ...(shortcuts.length ? [['如何自定义标注快捷键？',shortcuts.join('')+'在「输入方式 → 更多快捷键」可以换键或关闭。单按和双击可以共用一个键。截图会包含同屏的其他内容，分享前请检查。']] : []),
+   ...(shortcuts.length ? [['如何自定义标注快捷键？',shortcuts.join('')+'可分别换键或关闭。单按和双击可以共用一个键。分享前检查截图内容，Mac 截图需要录屏权限。']] : []),
+   ['不配 AI 服务能用吗？','本机听写、基础整理、手动纠错、标注、收纳和离线朗读都能用。选中改写、翻译、AI 学词和语境判断需要相应服务，可能产生费用。'],
+   ['AI 学词和语境判断会发送什么？','两项分开授权。学词需确认发送预览的原文。语境判断默认关闭，启用后会发送命中歧义词的句子、候选词对、场景与使用提示。仅本机处理可阻止发送。'],
+   ['如何更新 Mac 版？','标准版从 1.1.3 起可在「关于 Voco」检查更新。按芯片匹配差分包或完整包，更新前请保存临时记录。'],
    ['第一次使用 Mac 版，需要哪些权限？','听写需要麦克风，向其他应用输入文字和读取选区需要辅助功能权限。请根据系统提示为 Voco 授权。可以先在备忘录里试一句。'],
    ['语音和文字会上传吗？','使用本机离线识别和本机整理时，普通听写留在电脑上。云端识别会发送音频，云端朗读会发送正文。翻译和 AI 改写会将本次所需的文字交给你配置的服务。'],
    ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],
@@ -55,7 +55,7 @@ export function render(manifest,out) {
     ['Windows 版怎么开始听写？','在 Windows 10 或 11 的 x64 电脑上安装 EXE，允许桌面应用使用麦克风。打开记事本，按住右 Ctrl 说话，松开输入。SenseVoice 随安装包提供，普通听写可以断网使用。关闭设置窗口后，单击托盘里的 V 可重新打开。'],
     ...(enhanced?[
       ['Windows 版怎么更新？','1.1.1 需要先从托盘退出 Voco，手动安装到原目录。增量包会复用原有模型，首次安装或模型有变请下载完整包。1.1.2 起默认启动时和每 6 小时检查一次，验证更新清单签名后自动下载，退出时安装。增量下载或校验失败会改下完整包。在「关于」可检查更新、关闭自动下载、跳过或立即重启。'],
-      ['Windows 版的快捷键有哪些？','听写时按 Tab 收纳，Esc 取消。Alt + R 朗读，可在「朗读」里改键。在「输入方式 → 写作快捷键」按需开启 Ctrl + Alt + E 改写选文、Ctrl + Alt + T 翻译输入、Ctrl + Alt + Y 预览选文翻译、Ctrl + Alt + V 重贴。改写和翻译要先配置 AI。'],
+      ['Windows 版的快捷键有哪些？','听写时按 Tab 收纳，Esc 取消。Alt + R 朗读，可在「朗读」里改键。在写作快捷键中按需开启 Ctrl + Alt + E 改写选文、Ctrl + Alt + T 翻译输入、Ctrl + Alt + Y 预览选文翻译、Ctrl + Alt + V 重贴。改写和翻译要先配置 AI。'],
       ['Windows 上怎么用收纳篮和标注？','在任一屏幕右边缘稍停，单击篮子展开。按住一条文字拖出，或拖动「全部复制」按收纳顺序插入所有文字。双击语音标注改字，按 Enter 保存，右键换色或切换箭头。'],
       ['Windows 上可以离线听写和朗读吗？','安装包自带 SenseVoice，另可下载 TinyASR 中文、英文或 Whisper tiny 或 small。默认用 Windows 系统语音朗读，也可试听并启用云端音色。云端朗读会发送正文。本机 AI 工具是否联网取决于工具配置。']
     ]:[['Windows 版的快捷键有哪些？','听写时按 Tab 收纳本句，按 Esc 取消。Alt + R 使用系统音色朗读选中文字。需要改写、翻译或重贴时，在「输入方式 → 写作快捷键」分别开启 Ctrl + Alt + E、T 或 V。改写和翻译需要配置 AI 服务。']])
@@ -68,7 +68,8 @@ export function render(manifest,out) {
   for(const [key,title] of Object.entries(demos)) {
     html=html.replace('<!-- '+key+' -->',`<figure><button data-view class="frame" aria-label="放大演示 · ${title}"><img loading="lazy" src="/media/${key}.webp" alt="${title}"></button><figcaption><button data-toggle>播放动图</button><button data-view><svg><use href="#expand"/></svg>放大查看</button></figcaption></figure>`)
   }
-  html=html.replace('<!-- CHOICES -->', guide.map(([src,title,desc],i)=>`<button data-src="${src}" aria-expanded="${!i}" aria-controls="tip-${i}">${title}</button><p id="tip-${i}" ${i?'hidden':''}>${desc}</p>`).join('\n'))
+  html=html.replace('<!-- GUIDE -->',catalog())
+  .replace('<!-- EDITION -->',edition)
   .replace('<!-- STATUS -->',status)
   .replace('<!-- PATCH -->',patchLink)
   .replace('<!-- PLATFORMS -->',platforms.map(p=>`<article><h3>${esc(p.name)}</h3><p>${esc(p.hint)}</p>`+
@@ -90,7 +91,7 @@ export function render(manifest,out) {
   const title='# Voco 全局语音输入法\n\n> 在邮件、聊天和文档中听写，把整理好的文字送到当前输入框。\n'
   const releases=platforms.map(p=>'- '+p.name+' · '+(p.url?p.version+' [下载]('+p.url+') '+p.bytes+' bytes SHA-256 '+p.sha256+(signatureHint(p)?' · '+signatureHint(p):''):'暂未发布，暂无下载地址')).join('\n')
   const summary=title+'\n## 下载\n\n'+releases+'\n\n[官网]('+base+'/) · [发布清单]('+base+'/release.json) · [使用指南]('+base+'/index.md)\n'
-  const docs=summary+patchInfo+'\n\n[观看介绍片《键盘今天能下班吗？》]('+base+'/media/voco-intro.mp4)\n'+'\n## Mac 开发版演示\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+[...guide.map(row=>row.slice(1)),...faq].map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
+  const docs=summary+patchInfo+'\n\n[观看介绍片《键盘今天能下班吗？》]('+base+'/media/voco-intro.mp4)\n'+'\n## Mac 实机录屏\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+manual(base)+'\n\n## 常见问题\n\n'+faq.map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
   write('llms.txt',summary+patchInfo)
   write('llms-full.txt',docs)
   write('index.md','---\ntitle: Voco\nurl: '+base+'/\nlang: zh-CN\nversion: "'+hash(docs).slice(0,10)+'"\nupdated: '+new Date().toISOString().slice(0,10)+'\n---\n'+docs)

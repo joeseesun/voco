@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实教程视图、FakeShell 和 Tape，模拟首启、选片和回看。
-// [OUTPUT]: 验证截图说明跟随范围。检查双击键改动和关闭后的分镜。验证两端的选中改写与重贴入口。验证桌面更新操作与布局。验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
+// [OUTPUT]: 按需导出官网教程序列帧。验证截图说明跟随范围。检查双击键改动和关闭后的分镜。验证两端的选中改写与重贴入口。验证桌面更新操作与布局。验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
 // [POS]: 只执行播放状态更新，不向系统发送按键、权限或录音请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -257,6 +257,44 @@ test "完整教程逐段覆盖两平台明暗主题，最小窗口不裁切画�
                         let .Some(cue) = scene.rect_of(player.child("cue")) else { assert(false); return }
                         assert(cue.y >= stage.y+stage.h && cue.y+cue.h <= controls.y)
                     }
+                }
+            }
+        }
+    }
+}
+
+// ==== 官网复用播放器的舞台与字幕，不生成系统输入 ====
+fn web_stage(s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let p = palette(false)
+    let lessons = guide_lessons(s,s.guide.group)
+    let clip = lessons[s.guide.clip]
+    let paper = v.style(ui.Style { bg: .Some(p.surface) })
+    let hint = guide_font(mut v,p.text,16.0,true)
+    v.col("stage",ui.Box { w:.Fill,h:.Fill,style:paper,align:.Center,justify:.Center,gap:10.0 }) { mut v =>
+        guide_scene(p,s,clip,mut v)
+        v.text("cue",guide_cue(s,clip,s.guide.frame),hint)
+    }
+}
+
+test "官网教程离屏画面只播放内置示例" {
+    provide { ui.WindowHost, std.sys.Host } {
+        let dir = std.sys.Env.var_non_empty("VOCO_TUTORIAL_FRAMES") ?? ""
+        if dir.is_empty() { return }
+        let sh = ui.Window.open(496.0,310.0,"Voco",.Light,.Headless { scale:.Retina2x })
+        defer sh.close()
+        let s = voco.AppState {}
+        s.writing.selection = true
+        s.cfg.hold_preset_ms = 350
+        for group in 0..guide_groups().len() {
+            let lessons = guide_lessons(s,group)
+            for clip in 0..lessons.len() {
+                let scene = ui.Scene.new<voco.Msg>(496.0,310.0)
+                for i in 0..(voco.GUIDE_END/2+1) {
+                    s.guide = voco.Guide { mode:.Library,group,clip,frame:i*2 }
+                    scene.invalidate()
+                    let frame = scene.step_host_with(s,mut sh,web_stage)
+                    let _ = sh.present_offscreen(mut scene,frame,false)
+                    assert(sh.screenshot("${dir}/${group}-${clip}-${i}.png"))
                 }
             }
         }

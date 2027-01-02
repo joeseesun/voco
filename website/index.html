@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- [INPUT] 构建脚本注入版本和功能数据。
-     [OUTPUT] 提供按需播放的介绍片、功能演示、分平台下载、Windows 增量包和 GitHub 发布记录。
+     [OUTPUT] 提供按需播放的介绍片、分类动图与双平台截图、分平台下载、Windows 增量包和 GitHub 发布记录。
      [POS] 官网唯一 HTML 模板。
      [PROTOCOL]: Update this header on change, then check AGENTS.md -->
 <html lang="zh-CN">
@@ -8,7 +8,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Voco 全局语音输入法 · 开口说，落笔成文</title>
-<meta name="description" content="在邮件、聊天和文档里按住说话，Voco 把整理好的文字送到光标处。支持本机听写、翻译输入、语音标注、收纳篮和离线朗读。查看实机演示和 Mac、Windows 版本进度。">
+<meta name="description" content="Voco 是 Mac 和 Windows 上的开源语音输入法。用离线听写、选中改写、翻译、AI 学词、语音标注、收纳篮和朗读完成写作。查看 GIF 演示、设置截图和正式版下载。">
 <meta name="theme-color" content="#ffffff">
 <link rel="canonical" href="https://voco.qiaomu.ai/">
 <link rel="icon" href="/media/voco-192.png">
@@ -20,7 +20,7 @@
 <link rel="agent-skills" type="application/json" href="/.well-known/agent-skills/index.json">
 <meta property="og:title" content="Voco · 开口说，落笔成文">
 <meta property="og:type" content="website">
-<meta property="og:description" content="按住说话，松开就把整理好的文字写到光标处。">
+<meta property="og:description" content="开口写邮件，选中文字说出修改要求，指着屏幕留下批注。">
 <meta property="og:url" content="https://voco.qiaomu.ai/">
 <meta property="og:image" content="https://voco.qiaomu.ai/media/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -41,18 +41,18 @@
 </svg>
 <header><div class="wrap bar">
 <a href="#top" class="brand"><img src="/media/voco-192.png" width="39" height="39" alt=""><img src="/media/wordmark.svg" width="87" height="27" alt="Voco"></a>
-<nav aria-label="导航"><a href="#features">功能演示</a><a href="#guide">使用指南</a><a href="#faq">常见问题</a></nav>
+<nav aria-label="导航"><a href="#features">实机演示</a><a href="#guide">全部功能</a><a href="#faq">常见问题</a></nav>
 <a class="btn black" href="#download"><svg><use href="#arrow"/></svg>获取 Voco</a>
 <button id="menu" aria-expanded="false" aria-label="菜单"><svg><path d="M3 8h18M3 16h18"/></svg></button>
 </div></header>
 <main>
 <section class="wrap hero">
 <div class="lead">
-<div class="eyebrow"><svg><use href="#wave"/></svg>全局语音输入法</div>
+<div class="eyebrow"><svg><use href="#wave"/></svg>全局语音输入法 · Mac / Windows</div>
 <h1>开口说，<br>落笔成文<span>。</span></h1>
-<p>写邮件、回消息、记灵感。按住说话，松开后，Voco 把整理好的文字送到光标处。</p>
-<div class="actions"><a class="btn primary" href="#download"><svg><use href="#arrow"/></svg>查看下载版本</a>
-<a class="btn outline" id="intro" href="https://voco.qiaomu.ai/media/voco-intro.mp4" aria-label="播放 Voco 介绍片《键盘今天能下班吗？》，约两分钟"><svg aria-hidden="true"><use href="#play"/></svg>看演示 <small>2:06</small></a></div>
+<p>按一下说话，再按一下，文字就落在光标处。选中一句，还能让 AI 改得客气一点。</p>
+<div class="actions"><a class="btn primary" href="#download"><svg><use href="#arrow"/></svg>免费下载</a>
+<a class="btn outline" id="intro" href="https://voco.qiaomu.ai/media/voco-intro.mp4" aria-label="播放 Voco 介绍片《键盘今天能下班吗？》，约两分钟"><svg aria-hidden="true"><use href="#play"/></svg>看介绍片 <small>2:06</small></a></div>
 </div>
 <img class="art" src="/media/writer.webp" alt="说出口的话化成纸带，落在电脑屏幕上" width="1536" height="1024" fetchpriority="high">
 </section>
@@ -64,6 +64,7 @@
 <p><span id="answer" aria-live="polite">周五下午三点。</span><span class="caret"></span></p></div>
 <div class="switch"><button aria-label="上一个示例" data-step="-1">←</button><span>01 / 03</span><button aria-label="下一个示例" data-step="1">→</button></div>
 </section>
+<div class="wrap highlights"><strong><!-- EDITION --> 新功能</strong><a href="#learn">AI 学词</a><a href="#context">语境纠错</a><a href="#recording">听写预览</a><a href="#backup">长听写保护</a><a href="#guide">全部功能 ↓</a></div>
 <section id="features" class="wrap block">
 <div class="section-title"><h2>说完这句，放在哪里？</h2><p>直接输入、暂存一句，或标在屏幕上。</p></div>
 <div class="demos">
@@ -72,13 +73,9 @@
 <article><h3>指到哪里，标到哪里</h3><p>按左 <kbd>Option</kbd> 说出修改意见，指向目标再按一次。拖动文字，箭头依旧指着原处。</p>
 <!-- mark --></article>
 </div>
-<p class="caption">macOS 开发版实机演示 · 动图节选自操作录屏</p>
+<p class="caption">Mac 实机录屏节选 · 下方可查看新版操作步骤和设置</p>
 </section>
-<section id="guide" class="wrap block guide">
-<div><h2>让 Voco 顺手一点</h2><p>点开一个功能，看看在 Mac 上怎么用。</p>
-<div class="choices"><!-- CHOICES --></div></div>
-<button class="shot" data-view aria-label="放大设置截图"><img src="/media/dictate.webp" alt="听写键和粘贴方式" width="1520" height="1320" loading="lazy"><span><svg><use href="#expand"/></svg></span></button>
-</section>
+<section id="guide" class="wrap block guide"><!-- GUIDE --></section>
 <section id="download" class="wrap block">
 <div class="section-title"><h2>获取 Voco</h2><p><!-- STATUS --> <a class="releases" href="https://github.com/joeseesun/voco/releases">GitHub Releases ↗</a></p></div>
 <div class="platforms"><!-- PLATFORMS --></div>
@@ -90,11 +87,11 @@
 <footer><div class="wrap bar">
 <a href="#top" class="brand"><img src="/media/wordmark.svg" width="74" height="23" alt="Voco"></a>
 <small>© 2027 向阳乔木</small>
-<div class="links"><a href="https://tuijian.qiaomu.ai/" title="推荐站维护中">乔木推荐<span class="down">（维护中）</span></a><a href="https://github.com/joeseesun/">GitHub</a><a href="https://x.com/vista8">X</a>
+<div class="links"><a href="https://tuijian.qiaomu.ai/" title="推荐站维护中">乔木推荐<span class="down">（维护中）</span></a><a href="https://github.com/joeseesun/voco">GitHub</a><a href="https://x.com/vista8">X</a>
 <button title="关注向阳乔木" aria-label="关注向阳乔木" data-qr="follow.jpg"><svg><path d="M5 16a8 8 0 1 1 6 2L5 21l1-4Z"/><circle cx="9" cy="10" r=".7"/><circle cx="15" cy="10" r=".7"/></svg></button>
 <button title="打赏支持" aria-label="打赏支持" data-qr="reward.png"><svg><path d="M12 21 3 12a5.7 5.7 0 0 1 9-7 5.7 5.7 0 0 1 9 7Z"/></svg></button></div>
 </div></footer>
-<dialog id="lightbox" aria-labelledby="light-title"><div class="viewer"><div><strong id="light-title"></strong><button aria-label="关闭" id="dismiss"><svg><use href="#close"/></svg></button></div><img alt=""><p></p></div></dialog>
+<dialog id="lightbox" aria-labelledby="light-title"><div class="viewer"><div><strong id="light-title"></strong><button aria-label="关闭" id="dismiss"><svg><use href="#close"/></svg></button></div><img alt=""><button id="zoom" hidden>查看原图</button><p></p></div></dialog>
 <dialog id="cinema" aria-labelledby="film-title">
 <div class="viewer">
 <div><strong id="film-title">键盘今天能下班吗？</strong><button aria-label="关闭视频"><svg><use href="#close"/></svg></button></div>
