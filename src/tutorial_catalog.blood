@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前键位、写作开关、听写去向和平台。
-// [OUTPUT]: 教程按设置分组标示入口。按生效键位演示清屏与截图。改写只演示选文。Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
+// [OUTPUT]: 截图步骤跟随当前范围。教程按设置分组标示入口。按生效键位演示清屏与截图。改写只演示选文。Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
 // [POS]: 示例只使用固定文案。真实录音、历史和密钥不进入教程。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -101,8 +101,14 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
     let shot = voco.double_trigger(s.cfg,s.platform,.CopyMarks)
     let clear_clip = if clear is .Off { lesson("清屏","一次清空所有标注",.Menu,"右键标注","选择「清空所有标注」","收纳篮和最近输入都保留") }
         else { lesson("清屏","一次清空所有标注",.Clear,clear.label(s.platform),"空闲时快速连按两次","收纳篮和最近输入都保留") }
+    let shot_title = match s.cfg.shot_scope {
+        1 => "只复制标注所在窗口"
+        2 => "复制标注周围的区域"
+        3 => "复制标注所在的整屏"
+        _ => "优先复制标注所在窗口"
+    }
     let shot_clip = if shot is .Off { lesson("截图","截图快捷键已关闭",.Menu,"语音标注","复制标注截图","选择一个双击键") }
-        else { lesson("截图","复制标注所在的整屏",.Menu,shot.label(s.platform),"有标注时快速连按两次",if mac { "按 ⌘ V 粘贴" } else { "按 Ctrl + V 粘贴" }) }
+        else { lesson("截图",shot_title,.Menu,shot.label(s.platform),"有标注时快速连按两次",if mac { "按 ⌘ V 粘贴" } else { "按 Ctrl + V 粘贴" }) }
     if !mac {
         match group {
             1 => return [

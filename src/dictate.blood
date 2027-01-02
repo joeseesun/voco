@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 实时润色和终稿排版。
+// [OUTPUT]: 显示四种截图范围和当前说明。两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 实时润色和终稿排版。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -90,7 +90,7 @@ fn mark_picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, panel: vo
             let hint = match panel {
                 .Annotation => "单按开始，再按一次定位。"
                 .ClearMarks => "有标注时双击清屏，保留最近输入。"
-                _ => "双击复制标注所在的整屏，请留意隐私。"
+                _ => "双击复制截图，范围可在下方调整。"
             }
             v.text("hint",hint,note)
             v.spacer("fill",.Fill,.Fixed(1.0))
@@ -186,6 +186,23 @@ fn annotation_settings(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
     mark_picker(p,s,mut v,.CopyMarks,"copy_annotation_shot","复制标注截图")
     mark_picker(p,s,mut v,.ClearMarks,"clear_annotations","清空所有标注")
     reset_keys(p,mut v)
+}
+
+fn shot_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
+    let scope = s.cfg.shot_scope
+    v.row("options",ui.Box { w:.Fill,style:segment }) { mut v =>
+        seg_btn(p,mut v,"smart","智能识别",scope == 0,.SetShotScope(0))
+        seg_btn(p,mut v,"window","标注所在窗口",scope == 1,.SetShotScope(1))
+        seg_btn(p,mut v,"region","标注区域",scope == 2,.SetShotScope(2))
+        seg_btn(p,mut v,"screen","整个屏幕",scope == 3,.SetShotScope(3))
+    }
+    let hint = match scope {
+        1 => "只截有标注的窗口。多个窗口自动拼成一张图。"
+        2 => "截取标注周围的区域，可能包含其他窗口。"
+        3 => "截取有标注的整块屏幕，分享前请检查隐私。"
+        _ => "优先截取窗口。跨窗口或找不到窗口时，自动截取标注附近。"
+    }
+    caption(p,mut v,"scope_hint",hint)
 }
 
 fn mouse_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
@@ -336,6 +353,10 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 caption(p,mut v,"hint","说话后把指针移到要标注的位置。双击标注文字可编辑。")
                 section_title(p,mut v,"key_title",s.icons.keyboard.muted(dark),"标注快捷键")
                 v.col("keyboard",ui.Box { w:.Fill,style:card }) { mut v => annotation_settings(p,s,mut v) }
+                v.spacer("scope_gap",.Fill,.Fixed(2.0))
+                let label = st_label(p,mut v)
+                v.text("scope_title","截图范围",label)
+                shot_settings(p,s,mut v,segment)
             }
         }
         return

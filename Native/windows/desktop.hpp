@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 托盘可暂停和恢复听写与标注。录音时分开处理浮窗移动与字幕滚动。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 标注落点和截图共用窗口定位。托盘可暂停和恢复听写与标注。录音时分开处理浮窗移动与字幕滚动。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -197,7 +197,12 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         auto dc = BeginPaint(w, &ps);
         RECT r;
         GetClientRect(w, &r);
-        auto brush = CreateSolidBrush(notes.count(w) ? notes.at(w).color : RGB(26, 27, 30));
+        if (notes.count(w)) {
+            drawNote(dc, r, windowText(w), notes.at(w).color, uiFont);
+            EndPaint(w, &ps);
+            return 0;
+        }
+        auto brush = CreateSolidBrush(RGB(26, 27, 30));
         FillRect(dc, &r, brush);
         DeleteObject(brush);
         SetBkMode(dc, TRANSPARENT);
@@ -268,7 +273,7 @@ static void annotate(const string& text) {
     HWND w = panel();
     if (!w)
         return;
-    notes.emplace(w, Note{current.point});
+    notes.emplace(w, Note{current.point, current.markWindow});
     displayPanel(w, text, {current.point.x + 32, current.point.y + 26});
     updateArrow(w);
 }
@@ -409,7 +414,11 @@ static void previewTranslation(const string& text) {
     current = {};
 }
 #include "mark_shot.hpp"
-static bool locateMark() { return GetCursorPos(&current.point) != FALSE; }
+static bool locateMark() {
+    if (!GetCursorPos(&current.point)) return false;
+    current.markWindow = shotWindowAt(current.point);
+    return true;
+}
 #include "modifier_keys.hpp"
 #include "modifier_input.hpp"
 struct Gesture {

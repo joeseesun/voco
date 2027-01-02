@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: 离屏截图替换系统采集接口。VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: VOCO_SHOT_OFFSCREEN 隔离截图测试。用模拟授权替代系统请求。只供本地测试。与签名应用分开编译。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
@@ -13,7 +13,22 @@ static BOOL shotAllowed, shotGrant;
 static NSUInteger shotRequests;
 #define CGPreflightScreenCaptureAccess() shotAllowed
 #define CGRequestScreenCaptureAccess() (shotRequests++, shotGrant)
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+// ==== 不向 WindowServer 请求任何屏幕像素 ====
+@interface ShotFilterStub : NSObject
+@property NSInteger kind;
+@property(readonly) float pointPixelScale;
+- (instancetype)initWithDesktopIndependentWindow:(SCWindow *)window;
+- (instancetype)initWithDisplay:(SCDisplay *)display includingWindows:(NSArray *)windows;
+- (instancetype)initWithDisplay:(SCDisplay *)display excludingWindows:(NSArray *)windows;
++ (void)captureImageWithFilter:(ShotFilterStub *)filter configuration:(SCStreamConfiguration *)config
+             completionHandler:(void (^)(CGImageRef,NSError *))done;
+@end
+#define SCContentFilter ShotFilterStub
+#define SCScreenshotManager ShotFilterStub
 #import "../Native/voco_annotations.m"
+#undef SCScreenshotManager
+#undef SCContentFilter
 #undef CGRequestScreenCaptureAccess
 #undef CGPreflightScreenCaptureAccess
 #include <assert.h>

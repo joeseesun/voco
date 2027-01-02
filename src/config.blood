@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 截图范围默认智能识别。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -25,6 +25,7 @@ pub struct AppConfig {
     pub hotkey_trigger: str = "right_option"
     pub annotation_hotkey: str = "left_option"
     pub clear_hotkey: str = "left_option"
+    pub shot_scope: u64 = 0
     pub shot_hotkey: str = "right_option"
     pub hotkey_lock_mode: str = "single"
     pub collect_to_shelf: bool = false
@@ -110,6 +111,7 @@ pub fn encode_json(cfg: AppConfig) -> str {
 
 pub fn decode_json(text: str) -> AppConfig {
     let cfg = std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => default_config() }
+    if cfg.shot_scope > 3 { cfg.shot_scope = 0 }
     if cfg.sound_style > 4 { cfg.sound_style = 0 }
     if cfg.sound_level > 2 { cfg.sound_level = 1 }
     // 旧配置停用已移除的工具。由用户重新选择服务，避免自动转发文字。
@@ -397,7 +399,9 @@ test "配置首次保存和覆盖写入，损坏后使用默认值" {
         let cfg = default_config()
         assert(save(cfg))
         cfg.sound_enabled = false
+        cfg.shot_scope = 2
         assert(save(cfg))
+        assert(load().shot_scope == 2)
         assert(!load().sound_enabled)
         let bad = std.bytes.of_str("{")
         std.sys.Fs.write_atomic(config_path(), bad.view_of())?

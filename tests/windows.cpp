@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证截图范围、智能裁剪和标注留白。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -355,6 +355,20 @@ int wmain(int argc, wchar_t** argv) {
     annotate("Voko");
     check(notes.size() == 1 && notes.begin()->second.arrow, "anchored annotation");
     auto note = notes.begin()->first;
+    // 不采集真实屏幕，不改变剪贴板。模拟无可识别窗口的桌面落点。
+    vector<RECT> displays{{0, 0, 1200, 800}};
+    ShotPlan smart, strict, region, screen;
+    cfg.shotScope = VOCO_SHOT_SMART;
+    check(planShot(smart, displays) && smart.windows.empty() && smart.crops.size() == 1 &&
+          smart.crops[0].right == 200 && smart.crops[0].bottom == 160 &&
+          smart.labels.size() == 1 && smart.area.right >= smart.labels[0].box.right, "smart detail and label");
+    cfg.shotScope = VOCO_SHOT_WINDOW;
+    check(!planShot(strict, displays), "no desktop in window mode");
+    cfg.shotScope = VOCO_SHOT_REGION;
+    check(planShot(region, displays) && region.area.right < 1200 && region.area.bottom < 800, "mark region");
+    cfg.shotScope = VOCO_SHOT_SCREEN;
+    check(planShot(screen, displays) && EqualRect(&screen.area, &displays.front()), "explicit display");
+    cfg.shotScope = VOCO_SHOT_SMART;
     editNote(note, true, {});
     check(editor != nullptr, "annotation editing");
     SetWindowTextW(editor, L"Voco");
