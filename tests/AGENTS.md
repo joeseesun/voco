@@ -26,4 +26,7 @@
 设置 VOCO_SNAPSHOTS 后，测试只截取测试窗口。
 此目录不进入应用包。
 
+- updates.sh 在隔离的临时应用中安装测试框架。
+- updates.m 检查 Sparkle 清单签名和忙时重启，不请求安装。
+
 [PROTOCOL]: Update this header on change, then check AGENTS.md

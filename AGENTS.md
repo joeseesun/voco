@@ -82,4 +82,7 @@ NeuTTS 优先使用 GitHub Releases。失败时尝试 Sip 备用源。
 播放器与听写共用浮窗。开始录音先取消播放。
 密钥只进 macOS 钥匙串或 Windows 凭据管理器。配置文件只保存非密钥字段。
 
+标准 Mac 包使用 Sparkle 2.10.1。两种架构独立验签和更新。
+本机 NeuTTS 定制包不加入标准版更新渠道。
+
 [PROTOCOL]: Update this header on change, then check AGENTS.md

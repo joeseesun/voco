@@ -1,5 +1,5 @@
 #!/bin/bash
-# [INPUT]: 读取应用与内嵌朗读运行库。
+# [INPUT]: 读取应用、内嵌朗读运行库和可选更新框架。
 # [OUTPUT]: 由内向外签名，最后验证整包。
 # [POS]: 复用本机 Developer ID，缺失时使用临时签名。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -21,6 +21,13 @@ PLIST
 
 if security find-identity -v -p codesigning 2>/dev/null | grep -F "$dev_id" >/dev/null 2>&1; then
   echo "Signing with $dev_id"
+  sparkle="$app/Contents/Frameworks/Sparkle.framework"
+  if [[ -d "$sparkle" ]]; then
+    base="$sparkle/Versions/B"
+    for part in "$base"/XPCServices/*.xpc "$base/Autoupdate" "$base/Updater.app" "$sparkle"; do
+      codesign --force --options runtime --timestamp --sign "$dev_id" "$part"
+    done
+  fi
   for lib in "$app"/Contents/Frameworks/*.dylib; do
     codesign --force --options runtime --timestamp --sign "$dev_id" "$lib"
   done

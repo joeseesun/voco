@@ -100,8 +100,8 @@ if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -Err
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
 & $iscc /Qp /DPatch packaging/windows.iss
-$installer = Get-Item "$build/release/Voco-1.1.2-windows-x64.exe"
-$patch = Get-Item "$build/release/Voco-1.1.2-windows-x64-patch.exe"
+$installer = Get-Item "$build/release/Voco-1.1.3-windows-x64.exe"
+$patch = Get-Item "$build/release/Voco-1.1.3-windows-x64-patch.exe"
 if ($patch.Length -gt $installer.Length * 0.9) { throw 'Insufficient patch savings' }
 foreach ($file in @($installer,$patch)) {
     $sha = (Get-FileHash $file).Hash.ToLower()

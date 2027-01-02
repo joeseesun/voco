@@ -6,7 +6,7 @@ Mac 按住右 Option，Windows 按住右 Ctrl，说完松开后，Voco 把整理
 
 ## Windows 10 / 11 x64
 
-1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.2 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
+1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.3 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
 2. 安装后允许桌面应用访问麦克风。打开记事本，按住 **右 Ctrl** 说话，松开后检查文字。也可以短按开始，再按一次结束。Esc 取消。
 3. 关闭设置窗口后，Voco 留在系统托盘。单击 V 图标回到设置，右键可以暂停、打开收纳篮或退出。
 
@@ -32,7 +32,7 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
 
-**在线更新**　1.1.1 请先退出托盘中的 Voco，下载 [1.1.2 增量包](https://github.com/joeseesun/voco/releases/download/v1.1.2/Voco-1.1.2-windows-x64-patch.exe) 安装到原目录。首次安装或模型有变请用完整包。1.1.2 起默认启动时和每 6 小时检查官网，验证 GitHub 上的签名清单后下载。优先复用完整的模型和词表，增量包下载或校验失败会改下完整包。托盘退出时安装。关闭设置窗口不会退出。在「关于」可关闭自动下载、主动检查、取消、跳过或重启更新。检查更新不提交听写内容。
+**在线更新**　1.1.1 请先退出托盘中的 Voco，下载 [1.1.3 增量包](https://github.com/joeseesun/voco/releases/download/v1.1.3/Voco-1.1.3-windows-x64-patch.exe) 安装到原目录。首次安装或模型有变请用完整包。1.1.2 起默认启动时和每 6 小时检查官网，验证 GitHub 上的签名清单后下载。优先复用完整的模型和词表，增量包下载或校验失败会改下完整包。托盘退出时安装。关闭设置窗口不会退出。在「关于」可关闭自动下载、主动检查、取消、跳过或重启更新。检查更新不提交听写内容。
 
 **从源码构建**　在 Windows x64 安装 PowerShell 7、Git、Rust MSVC、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
 
@@ -41,6 +41,10 @@ Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka�
 1. 在「关于本机」查看芯片。M 系列对应 arm64，Intel 对应 x86_64。请使用 macOS 15 或更新版本，只下载发布页已列出的对应安装包。
 2. 打开 DMG，把 Voco 拖到「应用程序」，再从该目录启动。
 3. 按提示授权麦克风、语音识别和辅助功能。在备忘录里点一下，按住右 Option 说「周四下午三点，不对，周五三点」，松开后核对结果。
+
+**在线更新**　Mac 1.1.0 及更早版本需要先手动安装一次。升级前请保存要保留的临时记录，再退出 Voco。1.1.3 起，标准版默认每 6 小时检查更新，后台下载，退出时安装。点菜单栏的 V 或进入「关于 Voco」，可检查更新或关闭自动下载。听写和朗读期间会推迟更新重启。
+
+两种 Mac 架构分别读取签名清单。存在匹配差分时优先下载差分，还原失败时使用完整包。更新检查不发送听写内容。含 NeuTTS 的本机定制包不加入标准版更新渠道。
 
 ![Voco 的听写键和输入方式](docs/dictate.webp)
 
