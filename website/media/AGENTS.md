@@ -1,6 +1,7 @@
 # website/media/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- voco-intro.mp4 是单独部署的 1080p 介绍片。构建时随官网发布，不进 Git 和离线缓存。
 - writer.webp 是官网专用黑白口述插画。
 - share.jpg 是 1200 × 630 分享卡片。
 - wordmark.svg 取自应用 assets/icons 的新版字标。

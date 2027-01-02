@@ -1,5 +1,5 @@
 /* [INPUT]: 读取首页语义结构与本地字库。
-   [OUTPUT]: 定义报头、分栏、下载校验信息和响应式视图。
+   [OUTPUT]: 定义报头、分栏、介绍片播放器、下载校验信息和响应式视图。
    [POS]: 官网唯一样式入口。
    [PROTOCOL]: Update this header on change, then check AGENTS.md */
 @font-face{font-family:Ink;src:url(/media/serif.woff2) format("woff2");font-weight:700;font-display:swap}
@@ -38,7 +38,7 @@ h1{font-size:clamp(67px,6.8vw,98px);line-height:1.12;letter-spacing:-.014em;marg
 h1 span{color:var(--red);display:inline-block;width:.36em}
 p{color:var(--soft);line-height:1.85}
 .lead p{font-size:clamp(16px,1.35vw,19px);max-width:21em;text-wrap:pretty}
-.actions{gap:14px;margin-top:32px}
+.actions{gap:14px;margin-top:32px;flex-wrap:wrap}
 .art{mix-blend-mode:multiply;filter:grayscale(1);width:100%}
 .example{border-block:1px solid;display:grid;grid-template-columns:1fr 9% 1fr;align-items:center;padding:32px 0}
 .example .label{color:var(--soft);font-size:13px}
@@ -112,7 +112,12 @@ html:has(dialog[open]){overflow:hidden}
 .viewer p{text-align:center;font-size:14px}
 .viewer p:not(:empty){margin-top:10px}
 .viewer.qr img{width:min(75vw,310px)}
-#dismiss{width:38px}
+#dismiss,#cinema button{width:38px}
+#cinema button{display:grid;place-items:center;height:38px}
+#cinema video{display:block;background:black;width:min(86vw,1160px,136dvh);aspect-ratio:16/9;max-height:calc(94dvh - 90px)}
+#cinema a{text-decoration:underline}
+#intro small{font-weight:400;font-variant-numeric:tabular-nums}
+.actions .btn{white-space:nowrap}
 @media(max-width:980px){
 .wrap{width:92%}
 nav{gap:22px}
@@ -165,6 +170,10 @@ h1{font-size:clamp(56px,14vw,80px);margin:12px 0 16px}
 footer .bar{flex-wrap:wrap;gap:15px;justify-content:space-between}
 .links{margin:0;width:100%;justify-content:space-between;gap:8px}
 .viewer{padding:9px 12px 16px}
+}
+@media(max-width:380px){
+.actions{gap:8px}.actions .btn{padding-inline:12px;gap:6px}
+#intro small{display:none}
 }
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
 .switch{display:flex;align-items:center;gap:7px;align-self:center;white-space:nowrap}
