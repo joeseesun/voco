@@ -56,7 +56,25 @@ int main(int argc, const char **argv) {
             OSStatus err=noErr;
             if (enable) {
                 if (![prop(source,kTISPropertyInputSourceIsEnabled) boolValue]) err=TISEnableInputSource(source);
-                if (!err && [keyboard() isEqual:before]) err=TISSelectInputSource(source);
+                printf("enable=%d capable=%d selectable=%d\n",(int)err,
+                    [prop(source,kTISPropertyInputSourceIsEnableCapable) boolValue],
+                    [prop(source,kTISPropertyInputSourceIsSelectCapable) boolValue]);
+                if (err) return 6;
+                for (int i=0;i<25;i++) {
+                    for (id item in sources()) {
+                        TISInputSourceRef fresh=(__bridge TISInputSourceRef)item;
+                        if (![prop(fresh,kTISPropertyInputSourceID) isEqual:identifier] ||
+                            ![prop(fresh,kTISPropertyBundleID) isEqual:identifier] ||
+                            ![prop(fresh,kTISPropertyInputSourceCategory) isEqual:(__bridge id)kTISCategoryPaletteInputSource] ||
+                            ![prop(fresh,kTISPropertyInputSourceIsEnabled) boolValue]) continue;
+                        if (![keyboard() isEqual:before]) return 8;
+                        if (![prop(fresh,kTISPropertyInputSourceIsSelected) boolValue]) err=TISSelectInputSource(fresh);
+                        printf("select=%d\n",(int)err);
+                        return err || ![keyboard() isEqual:before] ? 6 : 0;
+                    }
+                    [NSThread sleepForTimeInterval:0.1];
+                }
+                return 9;
             } else {
                 if ([prop(source,kTISPropertyInputSourceIsSelected) boolValue]) err=TISDeselectInputSource(source);
                 if (!err && [prop(source,kTISPropertyInputSourceIsEnabled) boolValue]) err=TISDisableInputSource(source);
