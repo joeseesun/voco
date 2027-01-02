@@ -1,5 +1,5 @@
 // [INPUT]: Linux 系统服务、资源、配置目录、桌面主题和录音偏好。
-// [OUTPUT]: 桥接图标、设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
+// [OUTPUT]: 将 X11 类名映射到应用规则。桥接图标、设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
 // [POS]: 只实现 Linux 系统交互。设置导航、词库和最近输入继续由 Blood 管理。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -211,6 +211,21 @@ int voco_pick_application(char *out,int cap) {
     if(file.empty()) return 0;
     return writeText(out,cap,file.stem().string()+"\n"+file.filename().string());
 }
+// X11 提供 WM_CLASS，应用规则保存桌面文件 ID。
+string desktop::desktopApp(const string &name) {
+    if(name.empty() || !writing.contains("rules") || !writing["rules"].is_array()) return name;
+    for(const auto &rule:writing["rules"]) {
+        auto id=rule.value("value","");
+        if(rule.value("kind",0)!=1 || fs::path(id).extension()!=".desktop") continue;
+        if(!g_ascii_strcasecmp(fs::path(id).stem().c_str(),name.c_str())) return id;
+        auto *app=g_desktop_app_info_new(id.c_str());
+        if(!app) continue;
+        auto wm=str(g_desktop_app_info_get_startup_wm_class(app));
+        g_object_unref(app);
+        if(!g_ascii_strcasecmp(wm.c_str(),name.c_str())) return id;
+    }
+    return name;
+}
 int voco_rule_apps(char *out,int cap) {
     Json list=Json::array();auto *apps=g_app_info_get_all();
     for(auto *p=apps;p;p=p->next) {
@@ -280,4 +295,3 @@ void voco_shelf_open() {
     voco_show_main_window();
     send(100);
 }
-int voco_shelf_hotkey(const char *key) {return *key!=0;}

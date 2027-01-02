@@ -428,7 +428,7 @@ fn draw_linux_input(p: Palette,s: voco.AppState,mut v: ui.View<voco.Msg>,card: u
             caption(p,mut v,"paste",if s.has_ax { "快捷键听写通过剪贴板粘贴。切换窗口后，请手动复制。" } else { "Wayland 下请从听写浮窗或最近输入复制结果。" })
             if !s.last_text.is_empty() {
                 v.row("recent",ui.Box { w:.Fill,align:.Center }) { mut v =>
-                    section_title(p,mut v,"last",s.icons.mic.muted(dark),"上次听写")
+                    v.text("last","上次听写",label)
                     v.spacer("gap",.Fill,.Fixed(1.0))
                     quiet_btn(p,mut v,"copy",if s.copied { "已复制" } else { "复制" },.CopyLast)
                 }

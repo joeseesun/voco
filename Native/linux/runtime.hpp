@@ -15,6 +15,7 @@
 #include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 namespace desktop {
+std::string desktopApp(const std::string &name);
 using namespace voice;
 using Json=nlohmann::json;
 using namespace std::chrono_literals;

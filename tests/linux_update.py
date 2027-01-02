@@ -36,9 +36,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (stage / 'version').write_text('1.1.6')
     (stage / 'voco-bin').write_text('#!/bin/sh\necho "Voco 1.1.6"\n')
     (stage / 'voco-bin').chmod(0o755)
-    for name in ['voco', 'model.int8.onnx', 'tokens.txt', 'update.pem']:
+    (stage / 'assets/icons').mkdir(parents=True)
+    for name in ['voco', 'voco-ui', 'voco-cli', 'libvoco-linux.so', 'libvoco-text.so',
+                 'libwgpu_native.so', 'fonts.conf', 'assets/icons/ai-deepseek.png', 'model.int8.onnx', 'tokens.txt', 'update.pem']:
         (stage / name).touch()
-    (stage / 'voco').chmod(0o755)
+    for name in ['voco', 'voco-ui', 'voco-cli']:
+        (stage / name).chmod(0o755)
     deb = root / 'Voco-1.1.6-linux-x64.deb'
     deb.write_bytes(b'deb')
     archive = root / 'Voco-1.1.6-linux-x64.tar.gz'
@@ -74,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert client['selected'](base, data) == data / '1.1.6'
     advertised = '1.1.4'
     assert '1.1.6' in client['update'](base, data, fetch)
-    (data / '1.1.6/voco-bin').unlink()
+    (data / '1.1.6/libwgpu_native.so').unlink()
     assert client['selected'](base, data) == base
     advertised = '1.1.6'
     assert '1.1.6' in client['update'](base, data, fetch)

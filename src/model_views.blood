@@ -478,7 +478,7 @@ fn draw_agents_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     v.row("cat_${i}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 9.0), align: .Center }) { mut v =>
                         v.col("cm_${i}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                             v.text("cn_${i}", a.name, lbl_st)
-                            v.text("ci_${i}", if show { a.install_cmd } else { "请到工具官网查看 Windows 安装方法" }, mut_st)
+                            v.text("ci_${i}", if show { a.install_cmd } else if voco.linux_host() { "请到工具官网查看 Linux 安装方法" } else { "请到工具官网查看 Windows 安装方法" }, mut_st)
                         }
                         if show {
                             quiet_btn(p, mut v, "cc_${i}", if s.copied_install_idx == i { "✓ 已复制" } else { "复制命令" }, .CopyAgentInstall(i))

@@ -41,6 +41,8 @@ unzip -oq "$out/wgpu.zip" -d "$out/wgpu"
 cp "$out/wgpu/lib/libwgpu_native.so" "$pack/"
 cp "$logic/libvoco-text.so" "$pack/"
 cp -R assets/{icons,sounds} "$pack/assets/"
+cp Native/linux/fonts.conf "$pack/"
+FONTCONFIG_FILE="$pack/fonts.conf" fc-match -f "%{family}\n" sans-serif | grep -F "Noto Sans CJK SC"
 cp assets/*-256.png "$pack/assets/"
 cp Native/Notices/{Agent,Lucide,LobeHub,JSON,WgpuNative}.txt "$pack/Notices/"
 # Blood 清空 CPATH。显式要求窗口渲染器，缺头文件直接失败。
@@ -108,8 +110,7 @@ Priority: optional
 Maintainer: Voco <3236682+joeseesun@users.noreply.github.com>
 Homepage: https://voco.qiaomu.ai/
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libxtst6, libx11-6, pulseaudio-utils, libsecret-1-0, libcurl4t64, libxcb-randr0, libxkbcommon0, libwayland-client0, libvulkan1, mesa-vulkan-drivers, espeak-ng, python3 (>= 3.12), curl, ca-certificates, openssl
-Recommends: fonts-noto-cjk
+Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libxtst6, libx11-6, pulseaudio-utils, libsecret-1-0, libcurl4t64, libxcb-randr0, libxkbcommon0, libwayland-client0, libvulkan1, mesa-vulkan-drivers, espeak-ng, python3 (>= 3.12), curl, ca-certificates, openssl, fonts-noto-cjk
 Description: Offline desktop dictation using SenseVoice and Blood
 EOF
 cd "$out/release"

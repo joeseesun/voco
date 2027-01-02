@@ -4,6 +4,7 @@
 - README.md 说明两种桌面的安装、快捷键与交付差异。
 - package.blood 独立构建 Blood 动态库。打包时复用 src/core.blood。
 - dictation.blood 接收 UTF-8 原稿和词典，校验词对，生成终稿。
+- fonts.conf 为 Blood 指定可显示中文的默认字形。
 - launcher.cpp 转发命令，配置 XDG 目录。启动共享 Blood 桌面。
 - runtime.hpp 在 Blood 主循环交换事件与服务返回值。
 - main.cpp 管理听写、标注、浮窗、设备与快捷键。

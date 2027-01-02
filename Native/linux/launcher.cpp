@@ -1,4 +1,4 @@
-// [INPUT]: 安装入口的参数、会话总线和 XDG 用户目录。
+// [INPUT]: 安装入口的参数、会话总线、fonts.conf 和 XDG 用户目录。
 // [OUTPUT]: 单实例转发命令。离线 WAV 模式不打开图形窗口。
 // [POS]: 只启动随包的 Blood 桌面进程。隶属同一用户的设置与模型复用同一路径。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -47,6 +47,9 @@ int main(int argc,char **argv) {
         opt.rfind("--tab=",0) && opt.rfind("--theme=",0)) return 2;
     g_setenv("LOCALAPPDATA",cfg.c_str(),TRUE);
     g_setenv("VOCO_ACTION",opt.c_str(),TRUE);
+    if(auto *file=g_getenv("FONTCONFIG_FILE")) g_setenv("VOCO_FONTCONFIG_PREVIOUS",file,TRUE);
+    else g_unsetenv("VOCO_FONTCONFIG_PREVIOUS");
+    g_setenv("FONTCONFIG_FILE",(base()+"/fonts.conf").c_str(),TRUE);
     auto path=base()+"/voco-ui";
     execv(path.c_str(),argv);
     perror("Voco");

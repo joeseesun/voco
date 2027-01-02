@@ -13,6 +13,7 @@ tar xzf release/*.tar.gz -C portable
 voco --version
 cmp /usr/lib/voco/voco portable/voco/voco
 cmp /usr/lib/voco/voco-bin portable/voco/voco-bin
+cmp /usr/lib/voco/voco-ui portable/voco/voco-ui
 zh="$PWD/model/test_wavs/zh.wav"
 voco --transcribe "$zh" | tee zh.txt
 grep -P '\p{Han}' zh.txt
@@ -45,6 +46,10 @@ wait_for() {
 wait_for idle
 sleep 1
 import -window root settings.png
+# 固定分辨率和 Openbox 下，四个中文字应占满标题宽度。缺字方框只占约 52 px。
+width=$(convert settings.png -crop 130x37+450+142 +repage -colorspace gray -threshold 65% -trim -format '%w' info:)
+echo "中文标题宽度 $width px"
+(( width >= 76 && width <= 105 ))
 /usr/bin/python3 - <<'PY' &
 import gi
 gi.require_version("Gtk","3.0")

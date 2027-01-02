@@ -5,6 +5,10 @@
 namespace voco.ui_views
 
 fn shortcut_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, shelf: bool) {
+    if voco.linux_host() && !s.has_ax {
+        caption(p,mut v,"shortcut_hint","全局快捷键需要 X11 桌面。")
+        return
+    }
     let key = if shelf { s.cfg.shelf_hotkey } else { s.cfg.read_hotkey }
     let off = key == "off"
     let label = st_label(p,mut v)
@@ -235,11 +239,13 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.col("tts_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                 v.col("read_keys", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
                     shortcut_row(p,s,mut v,false)
-                    v.text("read_hint", read_shortcut_hint(s), sec_st)
+                    if !voco.linux_host() || s.has_ax { v.text("read_hint", read_shortcut_hint(s), sec_st) }
                 }
+                if !voco.linux_host() {
                 v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
                     mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", if s.platform is .Windows { "使用系统音色，文字留在本机" } else { "支持中英文，文字留在本机" }, local, .SelectTtsEngine(local_idx))
                     mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
+                }
                 }
                 v.col("tts_form", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
                     v.row("tf_top", ui.Box { align: .Center }) { mut v =>

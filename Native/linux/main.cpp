@@ -1,5 +1,5 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。浮窗展示预览。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗展示预览。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -129,7 +129,7 @@ static string application(Window id) {
         if (hint.res_name) XFree(hint.res_name);
     }
     gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
-    return name;
+    return desktopApp(name);
 }
 bool paste(const string &text) {
     if (!target || !pasteEnabled || focus()!=target) return false;
@@ -157,7 +157,7 @@ struct Pair {string from,to;bool judge;};
 static std::vector<Pair> rules,candidates;
 static int ticket=0,decisions=0;
 static string judgedText;
-static Json appRule;
+static Json appRule=Json::object();
 static int action=0;
 static string selection;
 static string formatText(const string &text,bool draft) {
@@ -327,6 +327,77 @@ static void toggle(bool external,bool annotate) {
     auto *pipe=g_subprocess_get_stdout_pipe(capture);
     g_input_stream_read_all_async(pipe,samples,sizeof(samples),G_PRIORITY_DEFAULT,nullptr,receive,nullptr);
 }
+static bool grab(KeySym code,int mods,bool on=true) {
+    if(!display) return false;
+    auto *d=gdk_display_get_default();
+    auto root=DefaultRootWindow(display);
+    auto key=XKeysymToKeycode(display,code);
+    if (!key) return false;
+    gdk_x11_display_error_trap_push(d);
+    for(int lock:{0,LockMask,Mod2Mask,LockMask|Mod2Mask}) {
+        if(on) XGrabKey(display,key,mods|lock,root,False,GrabModeAsync,GrabModeAsync);
+        else XUngrabKey(display,key,mods|lock,root);
+    }
+    if(!gdk_x11_display_error_trap_pop(d)) return true;
+    if(on) grab(code,mods,false);
+    return false;
+}
+// ==== 朗读和收纳复用系统组合键，冲突时保留原绑定 ====
+struct Binding {
+    KeySym key=0;
+    unsigned int mods=0;
+    bool matches(KeySym k,unsigned state) const {return key && k==key && mods==state;}
+};
+static Binding readKey,shelfKey;
+static bool setBinding(Binding &dest,string label) {
+    Binding next;
+    if(label!="off" && !label.empty()) {
+        if(!display) return false;
+        if(label.find("Alt")!=string::npos || label.find("⌥")!=string::npos) next.mods|=Mod1Mask;
+        if(label.find("Ctrl")!=string::npos) next.mods|=ControlMask;
+        if(label.find("Shift")!=string::npos) next.mods|=ShiftMask;
+        auto key=label.substr(label.find_last_of(' ')+1);
+        if(key.size()==1) key[0]=g_ascii_tolower(key[0]);
+        next.key=XStringToKeysym(key.c_str());
+        if(!next.key || (!next.mods && !(next.key>=XK_F1 && next.key<=XK_F20))) return false;
+        if(dest.matches(next.key,next.mods)) return true;
+        if(readKey.matches(next.key,next.mods) || shelfKey.matches(next.key,next.mods)) return false;
+        if(next.mods==(ControlMask|Mod1Mask) && (next.key==XK_space || next.key==XK_m || next.key==XK_v ||
+            next.key==XK_t || next.key==XK_e || next.key==XK_y)) return false;
+        if(!grab(next.key,next.mods)) return false;
+    }
+    if(dest.key) grab(dest.key,dest.mods,false);
+    dest=next;
+    return true;
+}
+static bool captureShortcut() {
+    if(!display) return false;
+    auto *dialog=gtk_dialog_new_with_buttons("Voco · 录入快捷键",nullptr,GTK_DIALOG_MODAL,
+        "取消",GTK_RESPONSE_CANCEL,nullptr);
+    auto *label=gtk_label_new("请按 Ctrl 或 Alt 加字母、数字，或 F1–F20");
+    gtk_container_set_border_width(GTK_CONTAINER(dialog),22);
+    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),label);
+    string key;
+    g_signal_connect(dialog,"key-press-event",G_CALLBACK(+[](GtkWidget *widget,GdkEventKey *e,gpointer data)->gboolean {
+        auto code=gdk_keyval_to_upper(e->keyval);
+        if(code==XK_Escape) return FALSE;
+        bool fn=code>=XK_F1 && code<=XK_F20;
+        if(!fn && !((code>=XK_A && code<=XK_Z)||(code>=XK_0 && code<=XK_9))) return TRUE;
+        if(!fn && !(e->state&(Mod1Mask|ControlMask))) return TRUE;
+        auto &name=*static_cast<string*>(data);
+        if(e->state&ControlMask) name+="Ctrl + ";
+        if(e->state&Mod1Mask) name+="Alt + ";
+        if(e->state&ShiftMask) name+="Shift + ";
+        name+=gdk_keyval_name(code);
+        gtk_dialog_response(GTK_DIALOG(widget),GTK_RESPONSE_OK);
+        return TRUE;
+    }),&key);
+    gtk_widget_show_all(dialog);
+    int result=gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    send(VOCO_EV_READ_KEY,key,"",result==GTK_RESPONSE_OK?1:-1);
+    return true;
+}
 static GdkFilterReturn keyEvent(GdkXEvent *event,GdkEvent *,gpointer) {
     auto *x=static_cast<XEvent *>(event);
     if (x->type!=KeyPress) return GDK_FILTER_CONTINUE;
@@ -358,26 +429,11 @@ static GdkFilterReturn keyEvent(GdkXEvent *event,GdkEvent *,gpointer) {
             } else toggle(true,false);
         }
     }
-    if (state==Mod1Mask && symbol==XK_r) {
+    if (readKey.matches(symbol,state)) {
         if(voco_tts_is_speaking()) voco_tts_stop(); else send(VOCO_EV_SPEAK_LAST);
     }
-    if (state==Mod1Mask && symbol==XK_b) voco_shelf_open();
+    if (shelfKey.matches(symbol,state)) voco_shelf_open();
     return GDK_FILTER_CONTINUE;
-}
-static bool grab(KeySym code,int mods,bool on=true) {
-    if(!display) return false;
-    auto *d=gdk_display_get_default();
-    auto root=DefaultRootWindow(display);
-    auto key=XKeysymToKeycode(display,code);
-    if (!key) return false;
-    gdk_x11_display_error_trap_push(d);
-    for(int lock:{0,LockMask,Mod2Mask,LockMask|Mod2Mask}) {
-        if(on) XGrabKey(display,key,mods|lock,root,False,GrabModeAsync,GrabModeAsync);
-        else XUngrabKey(display,key,mods|lock,root);
-    }
-    if(!gdk_x11_display_error_trap_pop(d)) return true;
-    if(on) grab(code,mods,false);
-    return false;
 }
 void shortcuts() {
     if(!display) return;
@@ -408,6 +464,10 @@ extern "C" void voco_linux_capture(int action) {
 }
 void voco_init_runtime(uint64_t) {
     gtk_init(nullptr,nullptr);
+    // 主窗口已载入字形。外部程序沿用桌面原来的字体配置。
+    if(auto *file=g_getenv("VOCO_FONTCONFIG_PREVIOUS")) g_setenv("FONTCONFIG_FILE",file,TRUE);
+    else g_unsetenv("FONTCONFIG_FILE");
+    g_unsetenv("VOCO_FONTCONFIG_PREVIOUS");
     app=g_application_new("ai.qiaomu.voco",G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app,"command-line",G_CALLBACK(remote),nullptr);
     if(!g_application_register(app,nullptr,nullptr) || g_application_get_is_remote(app)) {stopping=true;return;}
@@ -471,6 +531,7 @@ int voco_accept_draft(int sid,const char *value,int flags) {
     deliver(sid,str(value));return 0;
 }
 void voco_complete_ai_for_session(int sid,const char *text,const char *error) {
+    if(sid!=session || !finishing || discard) return;
     if(str(text).empty() && (action!=0 || !appRule.value("target","").empty())) {reset();toast(str(error));return;}
     deliver(sid,str(text).empty()?rawText:str(text));
     if(!str(error).empty()) g_warning("Voco: AI request failed");
@@ -521,3 +582,7 @@ int voco_term_answer(int id,int mask) {
     if(mask>=0) decisions=mask;
     return 1;
 }
+
+void voco_tts_hotkey(const char *key) {setBinding(readKey,str(key));}
+int voco_shelf_hotkey(const char *key) {return setBinding(shelfKey,str(key));}
+int voco_record_read_key(int on) {return on && captureShortcut();}

@@ -21,8 +21,9 @@ def version(text):
 
 def complete(folder, release):
     return ((folder / 'version').read_text().strip() == release and
-            all((folder / name).is_file() for name in ('voco-bin', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco')) and
-            os.access(folder / 'voco-bin', os.X_OK) and os.access(folder / 'voco', os.X_OK))
+            all((folder / name).is_file() for name in ('voco-bin', 'voco-ui', 'voco-cli', 'libvoco-linux.so', 'libvoco-text.so',
+                'libwgpu_native.so', 'fonts.conf', 'assets/icons/ai-deepseek.png', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco')) and
+            all(os.access(folder / name, os.X_OK) for name in ('voco-bin', 'voco', 'voco-ui', 'voco-cli')))
 
 
 def selected(base, data):

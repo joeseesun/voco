@@ -179,7 +179,3 @@ void voco_tts_start(int,const char *fallback,const char *options,const char *,in
         }
     },nullptr);
 }
-void voco_tts_hotkey(const char *key) {
-    if(display && str(key)=="Alt + R") XGrabKey(display,XKeysymToKeycode(display,XK_r),Mod1Mask,DefaultRootWindow(display),False,GrabModeAsync,GrabModeAsync);
-}
-int voco_record_read_key(int) {return 0;}
