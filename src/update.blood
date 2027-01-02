@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: Windows 进入识别页重新扫描，本机选择与草稿分开。切页初始化键位、设备和写作草稿。离开词典清除试写。试听指定音色不改偏好。保存本机 Agent 授权。关闭文字预览时同时关闭 AI 实时润色。打开设备菜单或切换实时预览。换键前检查触发方式和占用。分发收纳篮设置与内容操作。分发词对编辑与确认删除。转发 桌面更新操作。Windows 恢复 Alt + R。直接提交异步请求。草稿改变时撤销旧回执。外链点击后交给系统打开。分发勾选与导出。切换搜索时清除勾选。切换离线模型列表的展开状态。分发教程控制与节拍。保存音效并试听。分发模型重试、工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
+// [OUTPUT]: 保存截图范围后同步原生层。Windows 进入识别页重新扫描，本机选择与草稿分开。切页初始化键位、设备和写作草稿。离开词典清除试写。试听指定音色不改偏好。保存本机 Agent 授权。关闭文字预览时同时关闭 AI 实时润色。打开设备菜单或切换实时预览。换键前检查触发方式和占用。分发收纳篮设置与内容操作。分发词对编辑与确认删除。转发 桌面更新操作。Windows 恢复 Alt + R。直接提交异步请求。草稿改变时撤销旧回执。外链点击后交给系统打开。分发勾选与导出。切换搜索时清除勾选。切换离线模型列表的展开状态。分发教程控制与节拍。保存音效并试听。分发模型重试、工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -198,6 +198,15 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .SetHotkey(key) => set_input_key(mut s, .Keyboard, key, s.cfg.hotkey_lock_mode == "double")
         .SetMarkKey(panel,key) => set_input_key(mut s, panel, key, false)
+        .SetShotScope(scope) => {
+            let old = s.cfg.shot_scope
+            s.cfg.shot_scope = scope
+            if voco.config.save(s.cfg) { sync_native(s) }
+            else {
+                s.cfg.shot_scope = old
+                voco.bridge.VocoMac.hud_toast(c"未能保存截图范围，已保留原设置")
+            }
+        }
         .ResetInputKeys => set_input_key(mut s, .More, .Off, false)
         .SetHotkeyLockSingle(single) => {
             let key = current_trigger(s.cfg.hotkey_trigger,s.platform)

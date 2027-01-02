@@ -1,5 +1,5 @@
 // [INPUT]: 接收本次听写结果、屏幕布局和定位时的鼠标坐标。
-// [OUTPUT]: 合成带标注的截屏。绘制文字和箭头，双击原地编辑。右键菜单支持移除与清屏。
+// [OUTPUT]: 定位时保留窗口编号，截图时固定当前范围。合成带标注的截屏。绘制文字和箭头，双击原地编辑。右键菜单支持移除与清屏。
 // [POS]: 保存时回传前后文字。保留箭头落点和初始转写记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_annotations.h"
@@ -211,6 +211,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
 @property(nonatomic,copy) void (^onClose)(VocoAnnotation *);
 @property(nonatomic,copy) void (^onColor)(NSInteger);
 @property(nonatomic) NSPoint anchor;
+@property(nonatomic) CGWindowID shotWindow;
 @property(nonatomic,strong) VocoMarkText *label;
 @property(nonatomic,strong) NSScrollView *scroll;
 @property(nonatomic,strong) VocoMarkPanel *linePanel;
@@ -511,6 +512,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
 @property(nonatomic,copy) void (^onPlacement)(void);
 @property(nonatomic) NSInteger ink;
 @property(nonatomic) BOOL takingShot;
+@property(nonatomic) CGWindowID shotWindow;
 @end
 
 #import "voco_annotation_shot.h"
@@ -533,7 +535,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
 - (void)copyScreenshotWithCompletion:(void (^)(NSString *))completion {
     if (self.takingShot || self.pending || self.editing || !self.count) return;
     self.takingShot = YES;
-    captureMarkedScreens(self.notes, ^(NSString *message) {
+    captureMarkedScreens(self.notes, self.shotScope, ^(NSString *message) {
         self.takingShot = NO;
         completion(message);
     });
@@ -561,6 +563,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
         [note setFrame:markFit(note.frame,area) display:YES];
         if (!NSPointInRect(note.anchor,markScreen(note.anchor).frame)) {
             note.anchor = NSMakePoint(NSMinX(note.frame),NSMinY(note.frame));
+            note.shotWindow = kCGNullWindowID;
             note.hideArrow = YES;
             [note buildMenu];
             [note redrawArrow];
@@ -636,6 +639,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
     self.pending = YES;
     self.located = YES;
     self.anchor = point;
+    self.shotWindow = shotWindowAt(point,shotWindowList(),NSMaxY(NSScreen.screens.firstObject.frame));
     [self commitOrPreview];
 }
 - (void)acceptText:(NSString *)text onPlacement:(void (^)(void))onPlacement {
@@ -649,6 +653,7 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
     if (!self.text.length) { [self renderPreview]; return; }
     VocoAnnotation *note = [VocoAnnotation new];
     __weak VocoAnnotationBoard *weak = self;
+    note.shotWindow = self.shotWindow;
     note.onClose = ^(VocoAnnotation *closed){ [weak.notes removeObject:closed]; };
     note.onColor = ^(NSInteger ink){ weak.ink = ink; };
     [note showText:self.text at:self.anchor ink:self.ink others:self.notes];
