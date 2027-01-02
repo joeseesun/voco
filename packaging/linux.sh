@@ -14,10 +14,15 @@ mkdir -p "$out"/{compiler,sdk,release} "$logic/src" "$pack/Notices" "$root"/{DEB
 fetch() {
   curl --fail --location --silent --show-error --retry 3 "$1" -o "$out/$2"
   echo "$3  $out/$2" | sha256sum -c -
-  tar xf "$out/$2" -C "$out/$4" --strip-components=1
+  if [[ $4 == compiler ]]; then
+    tar xf "$out/$2" -C "$out/$4"
+  else
+    tar xf "$out/$2" -C "$out/$4" --strip-components=1
+  fi
 }
 fetch https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz blood.tgz 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab compiler
 blood=$(find "$out/compiler" -type f -name blood -print -quit)
+test -x "$blood" || { ls -l "$out/compiler"; exit 1; }
 export BLOOD_CPU=x86-64 BLOOD_CC=clang-18
 cp Native/linux/package.blood "$logic/"
 cp src/core.blood Native/linux/dictation.blood "$logic/src/"
