@@ -1,5 +1,5 @@
-// [INPUT]: 通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 忽略 Windows 更新操作。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [INPUT]: 接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [OUTPUT]: 缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 连按左 Option 清屏。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -1425,6 +1425,7 @@ static void voco_cancel_active_ai(void) {
 
 static VocoNative *g_native = nil;
 #import "voco_sounds.h"
+#import "voco_updates.h"
 
 static CGEventRef voco_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     (void)proxy; (void)refcon;
@@ -1535,6 +1536,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 }
 
 - (void)periodicCheck {
+    if (vocoUpdates.resumeInstall) [vocoUpdates resumeWhenIdle];
     if (g_recent_span && CACurrentMediaTime()>g_recent_span.deadline) g_recent_span=nil;
     if (self.readRecordUntil) [self recordingReadKey];
     CFTimeInterval now = CACurrentMediaTime();
@@ -1752,6 +1754,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [menu addItem:histRoot];
 
     [menu addItem:[NSMenuItem separatorItem]];
+    [vocoUpdates addToMenu:menu];
     [menu addItemWithTitle:@"退出 Voco" action:@selector(onQuit) keyEquivalent:@"q"].target = self;
 }
 
@@ -2967,6 +2970,8 @@ void voco_init_runtime(uint64_t ui_host) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!g_native) {
             g_native = [[VocoNative alloc] init];
+            VocoUpdates *updates = [VocoUpdates new];
+            if ([updates start]) vocoUpdates = updates;
         }
         voco_install_close_to_hide();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2978,6 +2983,7 @@ void voco_init_runtime(uint64_t ui_host) {
 
 void voco_shutdown_runtime(void) {
     g_ui_host = 0;
+    vocoUpdates = nil;
     if (g_native) {
         [g_native teardown];
         g_native = nil;

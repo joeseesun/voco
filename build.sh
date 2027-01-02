@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
-# [OUTPUT]: 按架构打包 Pokka、听写提示音和许可。生成签名后的 Voco.app。
+# [OUTPUT]: 按架构打包标准版更新器、Pokka、听写提示音和许可。生成签名后的 Voco.app。
 # [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -68,6 +68,10 @@ cp Native/Notices/*.txt Native/Notices/Blood-Third-Party.md LICENSE "$notices/"
 # ==== 推理库单独签名。权重由首次朗读按需准备 ====
 cargo build --target "$triple" --release --locked --manifest-path Native/reader/Cargo.toml
 python3 Native/reader/prepare.py "$app" "$triple"
+
+if [[ "${VOCO_NEUTTS:-0}" != 1 ]]; then
+  bash packaging/sparkle.sh "$app"
+fi
 
 # Build release Blood binary
 blood build --release --target "$triple" voco.main -o "$app/Contents/MacOS/Voco"

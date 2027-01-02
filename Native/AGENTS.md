@@ -69,4 +69,6 @@
 取消或超时时停止云端请求。过期回调按会话编号丢弃。
 变更状态位时同步 src/runtime.blood。
 
+- voco_updates.h 连接签名包内的 Sparkle。菜单栏提供检查与自动下载开关。听写或朗读时暂缓重启。
+
 [PROTOCOL]: Update this header on change, then check AGENTS.md

@@ -10,7 +10,8 @@ import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {platform,listReleases,resolvePlatforms,verify} from './github.mjs'
 import {template} from './build.mjs'
-import {sync} from './sync.mjs'
+import {sync as publish,appcasts} from './sync.mjs'
+const sync=(dir,opts)=>publish(dir,{loadFeeds:async()=>new Map(),...opts})
 
 process.argv.push('--analytics-outage')
 const sha=createHash('sha256').update('abc').digest('hex')
@@ -142,4 +143,37 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
   list.shift()
   await run()
   assert.doesNotMatch(get('index.html'),/未签名|右 Ctrl/)
+})
+
+test('Mac 清单按架构原样发布，缺件、摘要错误与错包不切站',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'voco-feed-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const item=release('1.1.3',arm,intel,'macos-arm64.xml','macos-x86_64.xml')
+  const files=new Map()
+  for (const i of [0,1]) {
+    const file=item.assets[i+2]
+    file.name=file.name.replace("Voco-1.1.3-","")
+    file.browser_download_url=new URL(file.name,item.assets[i].browser_download_url).href
+    const body='url="'+item.assets[i].browser_download_url+'" <!-- sparkle-signatures: -->'
+    file.size=body.length
+    file.digest='sha256:'+createHash('sha256').update(body).digest('hex')
+    files.set(file.browser_download_url,body)
+  }
+  const run=()=>publish(dir,{load:async()=>[item],check:async()=>sha,refresh:true,
+    loadFeeds:(p,r)=>appcasts(p,r,async url=>response(files.get(url)))})
+  await run()
+  const current=join(dir,'current')
+  const old=readlinkSync(current)
+  for (const file of item.assets.slice(2)) {
+    assert.equal(readFileSync(join(current,'updates',file.name),'utf8'),files.get(file.browser_download_url))
+  }
+  const last=item.assets.pop()
+  await assert.rejects(run(),/缺少更新清单/)
+  item.assets.push({...last,digest:'sha256:'+sha})
+  await assert.rejects(run(),/清单摘要不符/)
+  const wrong=files.get(item.assets[2].browser_download_url)
+  files.set(last.browser_download_url,wrong)
+  Object.assign(item.assets[3],{size:wrong.length,digest:item.assets[2].digest})
+  await assert.rejects(run(),/清单与下载地址不符/)
+  assert.equal(old,readlinkSync(current))
 })

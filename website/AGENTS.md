@@ -19,4 +19,6 @@
 - .gitignore 排除生成物与本地上线记录。
 - [media](media/AGENTS.md) 提供插画、实机素材、字库及品牌资源。
 
+- updates/ 由 sync.mjs 在发布时生成。按架构保留 GitHub 清单原文。
+
 [PROTOCOL]: Update this header on change, then check AGENTS.md
