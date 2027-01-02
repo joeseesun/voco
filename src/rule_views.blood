@@ -399,7 +399,10 @@ test "快速添加在小窗口直接点选第五个图标，保留添加应用�
         assert(scene.rect_of(pane.child("rule_header").child("add")) is .Some(_))
         let row = pane.child(tab_name(.Rules)).child("body_inner").child("suggestions")
         let .Some(r) = scene.rect_of(row.child("app_4")) else { assert(false); return }
-        let click = shelf_click(r)
+        assert(r.x>=0.0 && r.y>=0.0 && r.x+r.w<=704.0 && r.y+r.h<=520.0)
+        let x = r.x+r.w*0.5
+        let y = r.y+r.h*0.5
+        let click = ui.Tape { steps:[ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
         let _ = click.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
             if msg is .Write(.ChooseApp(name,app)) { state.basic_status = "${name}/${app}" }
             move cmds
