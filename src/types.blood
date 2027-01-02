@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、语音模型、字标和图标句柄。
-// [OUTPUT]: 保存 桌面更新阶段和偏好。保存界面请求编号和复制反馈序号。定义更多应用页、图标与外链消息。持有最近输入的临时选择和导出动作。保存离线列表的临时展开状态。持有教程播放状态和消息。定义提示音选择和试听消息。定义 SenseVoice 准备状态、工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
+// [OUTPUT]: 声明删除确认和纠错词对编辑状态。保存 桌面更新阶段和偏好。保存界面请求编号和复制反馈序号。定义更多应用页、图标与外链消息。持有最近输入的临时选择和导出动作。保存离线列表的临时展开状态。持有教程播放状态和消息。定义提示音选择和试听消息。定义 SenseVoice 准备状态、工具探测序号、恢复目录消息、写作工具、朗读密钥来源与操作、朗读服务商菜单、朗读键录入状态、个人词典和三种听写去向。标注键独立触发。
 // [POS]: 分离朗读、识别配置草稿和生效设置。缓存录音、重试队列和原文复制状态。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -34,6 +34,7 @@ pub enum AppTab {
     Voice
     ReadAloud
     History
+    Corrections
     About
     MoreApps
 }
@@ -108,6 +109,7 @@ pub enum Msg {
     TranslateLastText
     CopyHistoryAt(u64)
     ClearHistory
+    DeleteHistory
 
     // Basic
     SetLang(u64)
@@ -118,8 +120,7 @@ pub enum Msg {
     SetHoldMs(u64)
     SetQuickBtn(u64)
     ToggleAutoLearn
-    ShowDictionary
-    ForgetTerm(str)
+    Terms(TermAction)
     ToggleKeepRecent
     OpenRecoveryFolder
     ToggleFillerScrub
@@ -260,6 +261,7 @@ pub struct VocoIcons {
     pub mouse: IconVariants
     pub globe: IconVariants
     pub inbox: IconVariants
+    pub corrections: IconVariants
     pub history: IconVariants
     pub settings: IconVariants
     pub sliders: IconVariants
@@ -322,6 +324,7 @@ pub fn VocoIcons.none() -> VocoIcons {
         globe: iv
         inbox: iv
         history: iv
+        corrections: iv
         settings: iv
         sliders: iv
         cpu: iv
@@ -427,7 +430,7 @@ pub struct AppState {
     pub dictionary: Dictionary = Dictionary {}
     pub dictionary_readable: bool = true
     pub dictionary_write_failed: bool = false
-    pub show_dictionary: bool = false
+    pub terms: TermEditor = TermEditor {}
     pub has_last_audio: bool = false
     pub copied: bool = false
     pub speaking: bool = false

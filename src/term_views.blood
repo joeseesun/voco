@@ -1,0 +1,85 @@
+// [INPUT]: 读取本机词对、搜索词和编辑草稿。
+// [OUTPUT]: 绘制固定搜索栏、双列词对、编辑和移除确认。
+// [POS]: 纠错词对页只发送消息。learning.blood 校验并保存。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let draft = s.terms
+    let muted = st_muted(p, mut v)
+    let field = st_field(p, mut v, draft.search.is_empty())
+    let pad = ui.Insets { left: 26.0, right: 26.0, top: 0.0, bottom: 10.0 }
+    v.col("term_tools", ui.Box { w: .Fill, gap: 10.0, pad }) { mut v =>
+        let hint = if s.cfg.auto_learn { "仅在本机保存，听写时自动替换。" } else { "已暂停自动替换，仍可编辑词对。" }
+        toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+        if !s.dictionary_readable || s.dictionary_write_failed {
+            let warn = st_warn(p, mut v)
+            v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留。" } else { "无法保存修改，请检查文件夹权限后重试。" }, warn)
+        }
+        if !s.dictionary_readable || s.dictionary.entries.is_empty() { return }
+        if !draft.original.is_empty() {
+            v.key(.Escape, ui.Mods {}, .Terms(.Cancel))
+            let st = st_field(p, mut v)
+            let label = st_label(p, mut v)
+            if draft.removing {
+                v.text("ask", "移除「${draft.original} → ${draft.previous}」？", label)
+            } else {
+                v.row("edit", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                    v.field("wrong", "识别成了", draft.wrong, ui.FieldSpec { style: st }) { move val => .Terms(.Wrong(move val)) }
+                    v.describe_label("识别成了")
+                    v.text("arrow", "→", muted)
+                    v.field("right", "改成", draft.right, ui.FieldSpec { style: st }) { move val => .Terms(.Right(move val)) }
+                    v.describe_label("改成")
+                }
+            }
+            if !draft.error.is_empty() { v.text("reason", draft.error, st_warn(p, mut v)) }
+            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.spacer("space", .Fill, .Fixed(1.0))
+                quiet_btn(p, mut v, "cancel", "取消", .Terms(.Cancel))
+                primary_btn(p, mut v, "commit", if draft.removing { "确认移除" } else { "保存" }, .Terms(.Commit))
+            }
+            return
+        }
+        v.row("search", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+            v.field("query", "搜索错词或正确写法…", draft.search, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+                .Terms(.Search(move val))
+            }
+            let n = s.dictionary.entries.len()
+            let count = if draft.search.trim().is_empty() { "${n} 组" } else { "${voco.term_hits(s.dictionary, draft.search).len()} / ${n} 组" }
+            v.text("count", count, muted)
+        }
+    }
+}
+
+fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    if !s.dictionary_readable { return }
+    let hits = voco.term_hits(s.dictionary, s.terms.search)
+    if hits.is_empty() {
+        let hint = if s.dictionary.entries.is_empty() { "还没有纠错词对。开启后，试着把听写的「维可」改成「Voco」。" } else { "没有匹配的词对，换个词试试。" }
+        caption(p, mut v, "empty", hint)
+        return
+    }
+    let muted = st_muted(p, mut v)
+    let body = st_body(p, mut v)
+    v.row("columns", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", "识别成了", muted) }
+        v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", "改成", muted) }
+        v.spacer("space", .Fixed(94.0), .Fixed(1.0))
+    }
+    v.col("pairs", ui.Box { w: .Fill }) { mut v =>
+        for i in hits {
+            let pair = s.dictionary.entries[i]
+            divider(p, mut v, "line_${i}")
+            v.row("pair_${i}", ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+                v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", pair.wrong, body) }
+                v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", pair.right, body) }
+                v.row("actions", ui.Box { w: .Fixed(94.0), justify: .End, align: .Center }) { mut v =>
+                    if s.terms.original.is_empty() {
+                        quiet_btn(p, mut v, "edit", "编辑", .Terms(.Open(i, false)))
+                        quiet_btn(p, mut v, "remove", "移除", .Terms(.Open(i, true)))
+                    }
+                }
+            }
+        }
+    }
+}

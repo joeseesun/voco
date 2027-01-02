@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 校验短词。删除最新记录时保留重试队列。事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -114,6 +114,8 @@ int32_t voco_open_recovery_folder(void);
 int32_t voco_recovery_count(void);
 int32_t voco_recovery_error(void);
 void voco_retry_failed(int32_t index);
+void voco_discard_latest(const char *next);
+int32_t voco_valid_term(const char *word);
 void voco_clear_audio(void);
 int32_t voco_accept_draft(int32_t session_id, const char *text, int32_t proofread);
 void voco_export_history(const char *rows, int32_t pdf);

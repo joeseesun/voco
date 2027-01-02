@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]:
+// [OUTPUT]: 验证删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -114,6 +114,11 @@ int wmain(int argc, wchar_t** argv) {
     check(voco_recovery_count() == 0 && fs::is_empty(wide(store)), "recovery removal");
     saveFailed();
     check(voco_recovery_count() == 1 && fs::is_empty(wide(store)), "private in-memory retry");
+    auto samples = audio;
+    voco_discard_latest("previous");
+    check(audio.empty() && lastFinal == "previous" && voco_recovery_count() == 1, "delete latest only");
+    check(voco_valid_term("Voco") && !voco_valid_term("123"), "learned term validation");
+    audio = std::move(samples);
     removeRetried();
     check(voco_recovery_count() == 0, "clear completed retry");
     cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁"}]})");

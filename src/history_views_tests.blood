@@ -1,5 +1,5 @@
 // [INPUT]: 使用最小设置窗口、FakeShell 和合成输入。
-// [OUTPUT]: 检查两平台的工具栏、搜索结果、勾选和导出格式。
+// [OUTPUT]: 检查两平台的纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
 // [POS]: 分发实际选择消息。截获导出消息，不打开系统面板。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -29,7 +29,7 @@ test "最窄窗口勾选搜索结果后两种导出均可点击，Esc 退出多�
         let _ = scene.step_with(s, mut shell, text, draw)
         let .Some(field) = scene.rect_of(search.child("hist_search")) else { assert(false); return }
         assert(field.y >= 64.0 && field.w > 250.0 && field.h >= 30.0)
-        for key in [search.child("select"), list.child("pick_1"), batch.child("md"), batch.child("pdf"), batch.child("all")] {
+        for key in [search.child("select"), list.child("pick_1"), batch.child("md"), batch.child("pdf"), batch.child("delete"), batch.child("keep"), batch.child("all")] {
             let .Some(r) = scene.rect_of(key) else { assert(false); return }
             assert(r.x >= 172.0 && r.x + r.w <= 680.0 && r.y + r.h <= 520.0)
             let x = r.x + r.w * 0.5
@@ -43,10 +43,79 @@ test "最窄窗口勾选搜索结果后两种导出均可点击，Esc 退出多�
             if key == list.child("pick_1") { assert(s.selection.has(1)) }
             if key == batch.child("md") { assert(s.dictate_status == "md") }
             if key == batch.child("pdf") { assert(s.dictate_status == "pdf") }
+            if key == batch.child("delete") { assert(s.selection.confirming) }
+            if key == batch.child("keep") { assert(!s.selection.confirming && s.selection.has(1)) }
         }
         assert(s.selection.rows.len() == 32 && !s.selection.has(0))
         let cancel = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
         let _ = cancel.run_with(mut scene, mut s, mut shell, text, draw, history_event)
         assert(!s.selection.active && s.selection.rows.is_empty())
+    }
+}
+
+test "最新、旧记录和筛选结果都能单独确认删除，Esc 保留" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let s = voco.AppState { platform, tab: .History, last_text: "新记录" }
+        s.history.save_pair("旧记录", "原文")
+        s.history.save("新记录")
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let pane = ui.key("root").child("pane")
+        let base = pane.child(tab_name(.History)).child("body_inner")
+        let content = base.child("content")
+        for row in [content.child("recent").child("meta"), content.child("records").child("record_1"), base.child("records").child("record_1")] {
+            if row == base.child("records").child("record_1") { s.edit_history_search = "旧" }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, text, draw)
+            if !s.edit_history_search.is_empty() {
+                assert(scene.rect_of(pane.child("history_tools").child("search").child("hist_search")) is .Some(_))
+            }
+            let .Some(r) = scene.rect_of(row.child("delete")) else { assert(false); return }
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+            let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+            assert(s.selection.confirming && scene.rect_of(row.child("confirm_delete")) is .Some(_))
+            let cancel = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+            let _ = cancel.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+            assert(!s.selection.confirming && s.history.entries.len() == 2)
+        }
+    }
+}
+
+test "两平台最小窗口从侧栏查看、搜索、编辑和移除词对" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let s = voco.AppState { platform, tab: .Corrections }
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let pane = ui.key("root").child("pane")
+        let base = pane.child(tab_name(.Corrections)).child("body_inner")
+        let tools = pane.child("term_tools")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(ui.key("root").child("sidebar").child("tab_terms")) is .Some(_))
+        assert(scene.rect_of(base.child("empty")) is .Some(_))
+        s.dictionary.entries.push(voco.LearnedTerm { wrong: "乔母", right: "乔木" })
+        s.dictionary.entries.push(voco.LearnedTerm { wrong: "维可", right: "Voco" })
+        s.terms.search = "vo"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(tools.child("search").child("query")) is .Some(_))
+        assert(scene.rect_of(base.child("pairs").child("pair_0")) is .None)
+        let actions = base.child("pairs").child("pair_1").child("actions")
+        for key in [actions.child("edit"), actions.child("remove")] {
+            let .Some(r) = scene.rect_of(key) else { assert(false); return }
+            assert(r.x + r.w <= 680.0 && r.y + r.h <= 520.0)
+        }
+        s.terms.original = "维可"
+        s.terms.previous = "Voco"
+        for removing in [false, true] {
+            s.terms.removing = removing
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, text, draw)
+            assert((scene.rect_of(tools.child("edit").child("wrong")) is .Some(_)) != removing)
+            assert(scene.rect_of(tools.child("actions").child("commit")) is .Some(_))
+        }
     }
 }

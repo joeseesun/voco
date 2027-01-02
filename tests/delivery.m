@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -127,6 +127,15 @@ static void testRecovery(void) {
     assert(g_history_items.count==2 && [g_history_items[1] isEqual:@"两行\n一条"]);
     assert(!g_recordings[first] && g_recordings[second]);
     [s takeReadyText];
+    assert(voco_has_last_wav());
+    voco_discard_latest("两行\n一条");
+    voco_sync_history_json("{\"entries\":[\"两行\\n一条\"],\"originals\":[\"原文\"]}");
+    NSString *path = [dir stringByAppendingPathComponent:kHistoryFile];
+    NSDictionary *kept = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] options:0 error:nil];
+    assert([kept[@"entries"] isEqual:@[@"两行\n一条"]] && [kept[@"originals"] isEqual:@[@"原文"]]);
+    assert(!voco_has_last_wav() && voco_recovery_count()==1 && g_recordings[second]);
+    voco_sync_history_json("{\"entries\":[],\"originals\":[]}");
+    assert(![NSFileManager.defaultManager fileExistsAtPath:path] && g_recordings[second]);
     voco_configure_recovery(dir.UTF8String,0);
     assert(!voco_open_recovery_folder());
     assert(![NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil].count);

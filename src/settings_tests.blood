@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: 验证 Windows 写作入口。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 核对识别页的词对入口。验证 Windows 写作入口。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -536,7 +536,7 @@ test "没有成功转写也能重试，整理稿可复制原文" {
     assert(scene.rect_of(base.child("content").child("recent").child("original")) is .Some(_))
 }
 
-test "已学词默认折叠，离线和云端都能查看并忘记" {
+test "本机与云端识别均常驻词对管理入口" {
     let s = voco.AppState { tab: .Voice }
     s.dictionary.entries.push(voco.LearnedTerm { wrong: "维可", right: "Voco" })
     let shell = ui.FakeShell {}
@@ -545,15 +545,10 @@ test "已学词默认折叠，离线和云端都能查看并忘记" {
     let book = ui.key("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("dictionary")
     for cloud in [false, true] {
         s.browsing_cloud = cloud
-        s.show_dictionary = false
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, text, draw)
         assert(scene.rect_of(book.child("learn")) is .Some(_))
-        assert(scene.rect_of(book.child("divider_0")) is .None)
-        s.show_dictionary = true
-        scene.invalidate()
-        let _ = scene.step_with(s, mut shell, text, draw)
-        assert(scene.rect_of(book.child("divider_0")) is .Some(_))
+        assert(scene.rect_of(book.child("summary").child("show")) is .Some(_))
     }
 }
 
