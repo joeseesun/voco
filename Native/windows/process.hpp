@@ -27,7 +27,7 @@ static wstring quotedArg(const wstring& a) {
 }
 static atomic<bool> exiting = false;
 static atomic<int> activeDownload = 0;
-static bool runExe(fs::path file, const vector<wstring>& args, string& out, int seconds, int download = 0) {
+static bool runExe(fs::path file, const vector<wstring>& args, string& out, int seconds, int download = 0, const atomic<bool>* cancelled = nullptr) {
     if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".exe") != 0)
         return false;
     wstring line = quotedArg(file);
@@ -83,7 +83,7 @@ static bool runExe(fs::path file, const vector<wstring>& args, string& out, int 
     }
     auto deadline = GetTickCount64() + clamp(seconds, 1, 900) * 1000;
     bool done = false;
-    while (!exiting && GetTickCount64() < deadline && (!download || activeDownload == download)) {
+    while (!exiting && (!cancelled||!cancelled->load())&&GetTickCount64() < deadline && (!download || activeDownload == download)) {
         DWORD count = 0;
         char buf[8192];
         if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &count, nullptr) && count) {

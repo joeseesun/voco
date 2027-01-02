@@ -13,7 +13,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
         windows: Link {
-            libs: ["voco-win", "tinyasr", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
+            libs: ["voco-win", "tinyasr", "bcrypt", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
             lib_dirs: ["build/win"]
         }
         macos: Link {

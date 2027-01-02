@@ -1,15 +1,38 @@
 # [INPUT]: 已封装的 Inno Setup 安装程序和隔离的 Windows 桌面。
-# [OUTPUT]: 按进程和标题核验设置窗口。记录后台启动、截图和卸载。
+# [OUTPUT]: 按进程和标题核验设置窗口。对比增量与完整安装。验证后台启动、截图和卸载。
 # [POS]: 仅在隔离的持续集成主机上运行。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
-param([string]$Installer, [string]$Build)
+param([string]$Installer, [string]$Build, [string]$Patch)
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'Test runner required' }
 $dir = "$Build\安装测试"
 $profile = "$env:LOCALAPPDATA\Voco"
 if (Test-Path $profile) { throw 'Profile already exists' }
+function Install-Candidate([string]$File) {
+    $proc = Start-Process $File -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -PassThru -Wait
+    return $proc.ExitCode
+}
+if ((Install-Candidate "$Build/base.exe") -ne 0) { throw 'Old installation failed' }
+$tokens = [IO.File]::ReadAllBytes("$dir/tokens.txt")
+[IO.File]::WriteAllText("$dir/tokens.txt",'damaged')
+if ((Install-Candidate $Patch) -eq 0) { throw 'Accepted invalid base' }
+[IO.File]::WriteAllBytes("$dir/tokens.txt",$tokens)
+if ((Install-Candidate $Patch) -ne 0) { throw 'Patch failed' }
+function Get-Payload([string]$Folder) {
+    Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object { $_.Name -notmatch '^unins\d+\.' } | ForEach-Object {
+        $name = [IO.Path]::GetRelativePath($Folder,$_.FullName)
+        "$name $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+    }
+}
+$applied = Get-Payload $dir
+if (Compare-Object $applied (Get-Payload "$Build/staging")) { throw 'Patched files differ from staging' }
+Write-Host 'PASS 1.1.1 patch rejects damaged model and restores full payload'
+$p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+if ($p.ExitCode) { throw 'Patch uninstall failed' }
 $p = Start-Process $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
 if ($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
+if (Compare-Object $applied (Get-Payload $dir)) { throw 'Payload differs from complete installation' }
+Write-Host 'PASS full and patched installation identical'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -28,7 +51,7 @@ public static class VocoWindow {
     }
 }
 '@
-foreach ($page in @('first','apps','tts','dictate','voice','models')) {
+foreach ($page in @('first','apps','tts','dictate','voice','models','about')) {
     $app = if ($page -eq 'first') { Start-Process "$dir\Voco.exe" -PassThru } else { Start-Process "$dir\Voco.exe" -ArgumentList "--tab=$page --model-tab=agents" -PassThru }
     try {
         for ($i=0; $i -lt 30; $i++) {

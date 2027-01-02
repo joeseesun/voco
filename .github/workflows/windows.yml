@@ -70,5 +70,8 @@ jobs:
           [[ "$(sha256sum "$file")" == "$(cat "$file.sha256")" ]]
           gh release view "$tag" --json isDraft,targetCommitish,assets | jq -e --arg head "$GITHUB_SHA" '
             .isDraft and .targetCommitish==$head and (.assets|length)==0'
-          gh release upload "$tag" "$file" "$file.sha256"
+          patch="${file%.exe}-patch.exe"
+          [[ -f "$patch" && -f "$patch.sha256" && ! -L "$patch" && ! -L "$patch.sha256" ]]
+          [[ "$(sha256sum "$patch")" == "$(cat "$patch.sha256")" ]]
+          gh release upload "$tag" "$file" "$file.sha256" "$patch" "$patch.sha256"
           sha256sum "$file" "$file.sha256"
