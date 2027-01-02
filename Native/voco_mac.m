@@ -1,5 +1,5 @@
-// [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 支持翻译输入选择 Option 侧键。打开配置目录。拒绝输出超限的 AI 回复。按真实音频帧更新录音状态并拒绝全零样本。菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [INPUT]: voco_caption.h 接续同次录音的预览。voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [OUTPUT]: 普通听写预览应用已启用的纠错词对，保留识别原文。支持翻译输入选择 Option 侧键。打开配置目录。拒绝输出超限的 AI 回复。按真实音频帧更新录音状态并拒绝全零样本。菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // 设置窗口仅从标题栏移动。内容拖动交给 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -959,6 +959,7 @@ static BOOL voco_paste_text_frontmost(NSString *text,pid_t pid,BOOL learn) {
 // ==== 听写、待输入和朗读共用非激活面板 ====
 #import "voco_microphone.h"
 #import "voco_hud.h"
+#import "voco_caption.h"
 #import "voco_live_polish.h"
 
 // Local SenseVoice Engine + Audio Capture + SpeechRecognizer
@@ -1119,6 +1120,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic, copy) NSString *captionPrefix;
 @property (nonatomic) NSUInteger captionOffset;
 @property (nonatomic, copy) NSString *previewCaption;
+@property (nonatomic, strong) VocoCaptionStream *captionStream;
 @property (nonatomic, strong) VocoLivePolish *polish;
 @property (nonatomic) double nextCaption;
 @property (nonatomic) BOOL captionPending;
@@ -2273,6 +2275,13 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.collectSession = !voiceMark && g_collect && self.activeTrigger<VocoTriggerTranslate;
     self.annotationSession = voiceMark;
 }
+// 普通听写只对显示的副本纠错。停录等待终稿时也保持相同的拼写。
+- (NSString *)displayDictation:(NSString *)text {
+    if (!vocoLivePreview) return nil;
+    if (self.plan.verbatim || self.plan.literal || self.plan.translating ||
+        self.pendingSelection.length || self.collectSession || self.annotationSession) return text;
+    return voco_apply_learned(text);
+}
 - (void)showProcessing:(NSString *)title {
     if (self.annotationSession) {
         [self.hud hide];
@@ -2280,7 +2289,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         if (!VocoAnnotationBoard.shared.located) [VocoAnnotationBoard.shared lockAt:NSEvent.mouseLocation];
     } else {
         BOOL choose = self.capturing && !self.collectSession;
-        [self.hud showMode:choose ? VocoBubbleChoose : VocoBubbleFinish title:title body:(vocoLivePreview ? self.liveText : nil) accent:nil];
+        [self.hud showMode:choose ? VocoBubbleChoose : VocoBubbleFinish title:title body:[self displayDictation:self.liveText] accent:nil];
     }
 }
 
@@ -2290,6 +2299,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.captionPending = NO;
     if (!vocoLivePreview || !self.capturing || self.finishing || (self.liveText.length && !self.appleFinished) || !text.length) return;
     self.previewCaption = text;
+    [self.captionStream accept:text start:0 end:0];
     [self showRecordingStatus];
 }
 - (void)updateCaptionAt:(double)now {
@@ -2394,6 +2404,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     NSString *caption = self.liveText.length && (!self.appleFinished || !self.previewCaption.length)
         ? self.liveText : self.previewCaption;
+    if (self.captionStream.text.length) caption=self.captionStream.text;
     if (!accent && caption.length && vocoLivePreview) title = self.locked ? @"听写中 · 再按结束" : @"听写中 · 松开结束";
     if (accent) { [self endPolish]; self.hud.bubble.pickScene=nil; }
     if (self.polish && caption.length) {
@@ -2403,6 +2414,8 @@ static void voco_restore_output_mute(VocoNative *s) {
         else if (self.polish.ticket || self.polish.edited.length)
             title = self.locked ? @"AI 润色 · 再按结束" : @"AI 润色 · 松开结束";
     }
+    // 润色仍核对识别原文，避免提前把本机纠错词送入润色请求。
+    caption=[self displayDictation:caption];
     if (self.remainingSeconds>0) title=[NSString stringWithFormat:@"%d 秒后自动结束",self.remainingSeconds];
     if (self.inputHealth.length) title = self.inputHealth;
     [self.hud showMode:VocoBubbleRecord title:title body:caption accent:accent];
@@ -2441,6 +2454,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.pendingSelection = nil;
     self.heardSignal = NO;
     self.previewCaption = nil;
+    self.captionStream = vocoLivePreview ? [VocoCaptionStream new] : nil;
     self.captionPending = NO;
     self.nextCaption = self.captureStart + 0.85;
     self.captionOffset = 0;
@@ -2596,7 +2610,13 @@ static void voco_restore_output_mute(VocoNative *s) {
                         : s.segmentLiveText;
                     s.previewCaption = nil;
                     s.liveText = joined;
-                    if (s.capturing && !s.finishing) [s showRecordingStatus];
+                    if (s.capturing && !s.finishing) {
+                        NSArray<SFTranscriptionSegment *> *segments=result.bestTranscription.segments;
+                        SFTranscriptionSegment *last=segments.lastObject;
+                        [s.captionStream accept:txt start:segments.firstObject.timestamp
+                            end:last.duration>0 ? last.timestamp+last.duration : 0];
+                        [s showRecordingStatus];
+                    }
                 }
                 if (result.isFinal || error) {
                     if (s.liveText.length) {
@@ -2653,6 +2673,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     if (self.engine) voco_diag([NSString stringWithFormat:@"HUD caption system=%d local=%d voice=%d",
         self.liveText.length>0,self.previewCaption.length>0,self.heardSignal]);
     self.previewCaption=nil;
+    self.captionStream=nil;
     if (self.engine) {
         [self.engine stop];
         [self.engine.inputNode removeTapOnBus:0];
@@ -3110,6 +3131,7 @@ void voco_sync_input(const char *uid, const char *name, int32_t preview) {
     vocoLivePreview = preview != 0;
     if (changed && g_native.capturing && !g_native.finishing) {
         g_native.previewCaption = nil;
+        g_native.captionStream = vocoLivePreview ? [VocoCaptionStream new] : nil;
         g_native.captionOffset = g_native.captureBuffer.byteCount;
         g_native.captionPrefix = nil;
         [g_native showRecordingStatus];
