@@ -1,8 +1,14 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 侧栏和模型与连接可直达语音识别。侧栏默认进最近输入。历史选词提供返回入口。标注状态只显示在浮窗。固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
+// [OUTPUT]: 进入识别页时重置滚动位置。侧栏和模型与连接可直达语音识别。侧栏默认进最近输入。历史选词提供返回入口。标注状态只显示在浮窗。固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
+
+pub fn settings_scroll_key(s: voco.AppState) -> str {
+    if s.tab is .Voice && s.voice_visit > 0 { return "voice_${s.voice_visit}" }
+    if s.tab is .Rules && !s.tools.draft.value.is_empty() { return "rule_${s.tools.panel}" }
+    tab_name(s.tab)
+}
 
 fn tab_name(tab: voco.AppTab) -> str {
     match tab {
@@ -249,7 +255,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
             if s.tab is .History { history_toolbar(p, s, mut v) }
             if s.tab is .Corrections { term_toolbar(p, s, mut v) }
             if s.tab is .Rules { rule_header(p,s,mut v) }
-            let scroll = if s.tab is .Rules && !s.tools.draft.value.is_empty() { "rule_${s.tools.panel}" } else { tab_name(s.tab) }
+            let scroll = settings_scroll_key(s)
             v.scroll(scroll, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("body_inner", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets { left: 26.0, top: 4.0, right: 26.0, bottom: 24.0 } }) { mut v =>
                     match s.tab {
