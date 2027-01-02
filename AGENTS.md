@@ -35,6 +35,18 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
    核验合并或归档后，清理本任务的工作目录和分支。
    保留其他任务的改动、活跃工作目录与共享缓存。
 
+## 防止跨线程遗漏
+
+- 合并前、合并后和替换前都核对。先执行 `git fetch origin --prune --tags` 和 `gh pr list`。
+- 执行 `python3 packaging/check_integration.py HEAD`。合并后对 `origin/main` 再跑一次。
+- 对照本地分支、远程跟踪分支、归档和工作树。逐项说明未包含的功能。归档只保留代码，不代表合入。
+- 全量合并时加 `--require-all`。有待核对项时先说明去向。不得为消除提示合入无关任务或删除归档。
+- 补丁等效只代表历史中有相同变更。检查后续改动，再运行功能回归。
+- 日用构建设置 `VOCO_DAILY=1`，沿用当前朗读库选项。脚本在构建前和签名前核对主干与日用提交。
+- 旧包无来源字段时，用 `VOCO_INSTALLED_BUILD` 指定含 Voco.app 和 commit.txt 的原构建目录。
+- 取得日用安装锁后，替换前再跑 `python3 packaging/check_integration.py --daily`。
+- 替换后核对签名包内 VocoSourceCommit、运行路径和文件摘要。交付前再次核对，报告与主干的差异。
+
 ## 模块
 
 - [src](src/AGENTS.md) 定义设置、状态、配置和服务。
@@ -53,7 +65,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
 - test.sh 依次执行检查、测试和 lint。
-- build.sh 用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。local-sign.sh 从内到外签名。
+- build.sh 日用构建写入来源提交。用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。local-sign.sh 从内到外签名。
 - README.md 说明使用和构建方式。
 - CONTRIBUTING.md 说明贡献流程。LICENSE 为 AGPL-3.0-only。原始组件保留各自许可。
 

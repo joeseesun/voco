@@ -1,6 +1,7 @@
 # tests/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- integration.py 在临时仓库核对漏合归档、等效补丁、未提交文件和日用包来源。
 - ready_click.m 模拟微信窗口、选择范围与面板。验证误点、取消和剪贴板恢复。
 - palette.sh 接受签名面板路径时加测安装，不注册输入源。
 - palette_install.m 用临时目录核对安装和回滚。可传入较新面板验证升级。
