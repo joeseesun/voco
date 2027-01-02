@@ -1,5 +1,5 @@
 /* [INPUT]: 读取首页语义结构与本地字库。
-   [OUTPUT]: 定义报头、分栏、介绍片播放器、下载校验信息和响应式视图。
+   [OUTPUT]: 定义报头、分栏、介绍片播放器、四种安装包与校验信息和响应式视图。
    [POS]: 官网唯一样式入口。
    [PROTOCOL]: Update this header on change, then check AGENTS.md */
 @font-face{font-family:Ink;src:url(/media/serif.woff2) format("woff2");font-weight:700;font-display:swap}
@@ -80,8 +80,8 @@ figcaption svg,.links svg{width:17px}
 .shot svg{width:16px;height:16px}
 #download{border-top:4px double;padding-top:44px}
 .releases{color:var(--ink);font-size:14px;white-space:nowrap;text-decoration:underline;text-underline-offset:4px}
-.platforms{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid;padding:26px 0}
-.platforms article{padding:10px 28px;display:flex;gap:8px;align-items:start;flex-direction:column}
+.platforms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid;padding:26px 0}
+.platforms article{padding:10px 18px;display:flex;gap:8px;align-items:start;flex-direction:column}
 .platforms article+article{border-left:1px solid var(--rule)}
 .platforms article:first-child{padding-left:0}
 .platforms h3{font:600 clamp(18px,1.7vw,25px)/1.3 -apple-system,sans-serif}
@@ -118,6 +118,10 @@ html:has(dialog[open]){overflow:hidden}
 #cinema a{text-decoration:underline}
 #intro small{font-weight:400;font-variant-numeric:tabular-nums}
 .actions .btn{white-space:nowrap}
+@media(min-width:761px) and (max-width:1060px){
+.platforms{grid-template-columns:1fr 1fr;row-gap:24px}
+.platforms article:nth-child(3){border-left:0;padding-left:0}
+}
 @media(max-width:980px){
 .wrap{width:92%}
 nav{gap:22px}

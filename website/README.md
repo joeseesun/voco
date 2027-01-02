@@ -7,17 +7,18 @@
 ## 桌面端发版
 
 在 [joeseesun/voco](https://github.com/joeseesun/voco/releases) 发布正式 Release。使用 v1.0.0 这样的版本标签。
-签名与公证由桌面端发版流程完成。三个平台可分批上传，官网无需手工改版号。
+签名与公证由桌面端发版流程完成。Linux 使用独立标签 linux-v1.1.5，不更改 GitHub Latest。各平台可分批上传，官网无需手工改版号。
 
 | 平台 | 首选附件名示例 | 其他识别方式 |
 | --- | --- | --- |
 | Mac · Apple Silicon | Voco-1.0.0-macos-arm64.dmg | aarch64、Apple-Silicon，支持 PKG |
 | Mac · Intel | Voco-1.0.0-macos-x86_64.dmg | x64、Intel，支持 PKG |
+| Linux x86_64 | Voco-1.1.5-linux-x64.deb | 只匹配 Linux 标签的同版 DEB。便携版另见发布页。 |
 | Windows | Voco-1.0.0-windows-x64.exe | 支持 MSI，ZIP 要带 windows 或 win 标记 |
 
 - 安装包名称以 Voco 和分隔符开头。如带版本，须与标签一致。不要把未标架构的 Voco.dmg 当作两种 Mac 包。
 - 只使用已上传的公开正式附件。跳过草稿、预发布、增量包、签名文件及不匹配的架构。
-- 每个平台按数值版本分别选择。只发布一种架构时，另外两项沿用各自仍公开的正式包。未曾发布或全部撤回时显示暂未发布。
+- 每个平台按数值版本分别选择。只发布一种架构时，其他平台沿用各自仍公开的正式包。未曾发布或全部撤回时显示暂未发布。
 - 首次遇到附件时，按 GitHub 直链下载并计算 SHA-256。核对字节数及 GitHub 提供的摘要。相同附件不重复下载。build 字段记录 GitHub 附件 ID。
 - 单个新包验证失败时保留该平台仍公开的已验包。其他平台独立更新。列表读取失败时不改官网。每次最多读取四页，每页 100 条。超过预算且仍缺平台时保留旧站并记录错误。
 - 每五分钟检查。实际显示时间另计 GitHub 缓存和下载校验时间。网页、/release.json、/index.md 和 llms 文件同批切换。源码 release.json 只是本地预览初值。

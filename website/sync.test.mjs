@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 覆盖 Linux 独立标签、错包与撤回。检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -67,7 +67,7 @@ test('下载地址、大小、摘要和上传状态均参与判断',async()=>{
   r.assets[0].browser_download_url='https://example.org/a'
   r.assets[1].state='starter'
   r.assets[2].size=0
-  assert.deepEqual(versions((await resolvePlatforms(template,[r],null,check)).manifest),[null,null,null])
+  assert.deepEqual(versions((await resolvePlatforms(template,[r],null,check)).manifest),[null,null,null,null])
 })
 test('单平台发版、同标签补包、跨版本保留、撤包、断网及部分失败',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'voco-sync-'))
@@ -78,34 +78,34 @@ test('单平台发版、同标签补包、跨版本保留、撤包、断网及�
   const list=[first,{...release('3.0.0',win),draft:true},{...release('4.0.0',intel),prerelease:true},release('5.0.0-beta',win)]
   let checks=0
   const run=()=>sync(dir,{load:async()=>list,check:async a=>{checks++;return check(a)}})
-  assert.deepEqual(versions(await run()),['1.0.0',null,null])
+  assert.deepEqual(versions(await run()),['1.0.0',null,null,null])
   const before=current()
   await run()
   assert.equal(checks,1)
   assert.equal(current(),before)
   first.assets.push(...release('1.0.0',intel).assets)
-  assert.deepEqual(versions(await run()),['1.0.0','1.0.0',null])
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0',null,null])
   list.push(release('1.10.0',win),release('1.9.0',win))
-  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0'])
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0',null])
   const next=release('1.11.0',arm,intel)
   next.assets[0].digest='sha256:'+'0'.repeat(64)
   list.push(next)
   await assert.rejects(run(),/校验失败/)
-  assert.deepEqual(versions(JSON.parse(get('release.json'))),['1.0.0','1.11.0','1.10.0'])
+  assert.deepEqual(versions(JSON.parse(get('release.json'))),['1.0.0','1.11.0','1.10.0',null])
   for (const file of ['index.html','llms.txt','index.md','llms-full.txt']) {
     assert.ok(get(file).includes(first.assets[0].browser_download_url))
     assert.ok(get(file).includes(next.assets[1].browser_download_url))
     assert.ok(!get(file).includes(next.assets[0].browser_download_url))
   }
   next.assets[0].digest='sha256:'+sha
-  assert.deepEqual(versions(await run()),['1.11.0','1.11.0','1.10.0'])
+  assert.deepEqual(versions(await run()),['1.11.0','1.11.0','1.10.0',null])
   const last=current()
   await assert.rejects(sync(dir,{load:async()=>{throw Error('GitHub Releases HTTP 404')}}))
   assert.equal(current(),last)
   list.pop()
-  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0'])
+  assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0',null])
   list.length=0
-  assert.deepEqual(versions(await run()),[null,null,null])
+  assert.deepEqual(versions(await run()),[null,null,null,null])
 })
 
 test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=>{
@@ -115,7 +115,7 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
   const run=()=>sync(dir,{load:async()=>list,check:async()=>sha})
   const get=name=>readFileSync(join(dir,'current',name),'utf8')
   const result=await run()
-  assert.deepEqual(result.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.1'])
+  assert.deepEqual(result.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.1',null])
   for (const file of ['index.html','index.md','llms-full.txt']) {
     assert.match(get(file),/右 Ctrl/)
     assert.match(get(file),/Voco-1\.1\.1-windows-x64\.exe/)
@@ -124,7 +124,7 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
   list.unshift(release('1.1.2','windows-x64.exe','windows-x64-patch.exe'))
   list[0].assets[0].size=20
   const latest=await run()
-  assert.deepEqual(latest.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.2'])
+  assert.deepEqual(latest.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.2',null])
   for(const file of ['index.html','index.md','llms-full.txt']){
     assert.match(get(file),/Ctrl \+ Alt \+ E 改写选文、/)
     assert.match(get(file),/Ctrl \+ Alt \+ Y/)
@@ -140,14 +140,14 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
   assert.match(get('index.html'),/未签名/)
   list.unshift(release('1.1.4',arm,intel,'windows-x64.exe'))
   const unified=await run()
-  assert.deepEqual(unified.platforms.map(p=>p.version),['1.1.4','1.1.4','1.1.4'])
+  assert.deepEqual(unified.platforms.map(p=>p.version),['1.1.4','1.1.4','1.1.4',null])
   for(const file of ['index.html','index.md','llms.txt','llms-full.txt']){
     assert.equal(get(file).match(/未签名/g)?.length,1)
     if(file!=='llms.txt'){
       assert.match(get(file),/双击右 Option/)
       assert.match(get(file),/双击右 Ctrl/)
     }
-    for(const p of unified.platforms) assert.ok(get(file).includes(p.url))
+    for(const p of unified.platforms.filter(p=>p.url)) assert.ok(get(file).includes(p.url))
   }
   list.unshift(release('1.1.5',arm,intel,'windows-x64.exe','windows-x64-patch.exe'))
   const withPatch=await run()
@@ -197,4 +197,25 @@ test('Mac 清单按架构原样发布，缺件、摘要错误与错包不切站'
   Object.assign(item.assets[3],{size:wrong.length,digest:item.assets[2].digest})
   await assert.rejects(run(),/清单与下载地址不符/)
   assert.equal(old,readlinkSync(current))
+})
+
+test('独立 Linux 标签只接受同版 DEB，不覆盖其他桌面包',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'voco-linux-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const desktop=release('1.1.5',arm,intel,win,'linux-x64.deb')
+  const linux=release('1.1.6',arm,win,'linux-x64.tar.gz','linux-arm64.deb','linux-x64.deb')
+  linux.tag_name='linux-v1.1.6'
+  for(const a of linux.assets) a.browser_download_url=a.browser_download_url.replace('/v1.1.6/','/linux-v1.1.6/')
+  const list=[desktop,linux]
+  const run=()=>sync(dir,{load:async()=>list,check})
+  const page=()=>readFileSync(join(dir,'current','index.html'),'utf8')
+  const result=await run()
+  assert.deepEqual(versions(result),['1.1.5','1.1.5','1.1.5','1.1.6'])
+  assert.equal(result.platforms[3].url,linux.assets.at(-1).browser_download_url)
+  assert.ok(page().includes(result.platforms[3].url))
+  assert.match(page(),/Wayland/)
+  assert.equal(platform('Voco-1.1.5-linux-x64.deb','1.1.6'),undefined)
+  list.pop()
+  assert.deepEqual(versions(await run()),['1.1.5','1.1.5','1.1.5',null])
+  assert.doesNotMatch(page(),/linux-v1\.1\.6/)
 })
