@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
@@ -451,6 +451,7 @@ static void submit(bool markLocated) {
     voco_preview_sound(1);
     recognize();
 }
+static string applyDictionary(const string& text);
 static string applyRules(string text) {
     auto& rules = cfg.writing;
     if (rules.contains("rules") && rules["rules"].is_array()) {
@@ -462,6 +463,9 @@ static string applyRules(string text) {
                 return field(item, "value");
         }
     }
+    return applyDictionary(text);
+}
+static string applyDictionary(const string& text) {
     if (!cfg.dictionary.contains("entries")) return text;
     // 与 Mac 一致。按最早位置、最长错词选择，只扫描原文。
     string out;

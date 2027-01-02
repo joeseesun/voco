@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 读取 VOCO_ARCH、固定摘要和本地静态库缓存。
-# [OUTPUT]: 准备目标架构的 SherpaONNX、TinyASR 与 VAD。
+# [OUTPUT]: 编译本机 Agent 静态库。准备目标架构的 SherpaONNX、TinyASR 与 VAD。
 # [POS]: 构建和测试共用同一 SDK。切换架构时更换静态库。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -40,6 +40,8 @@ if [[ ! -f "$sdk/lib/libsherpa-onnx-c-api.a" || ! -f "$sdk/$archive.ready" ]]; t
   touch "$sdk/$archive.ready"
 fi
 
+cargo build --locked --release --target "$triple" --manifest-path "$root/Native/agent/Cargo.toml" --lib
+cp "$root/Native/agent/target/$triple/release/libvoco_agent.a" "$sdk/lib/"
 tiny_dir="$root/Native/tinyasr"
 cargo build --locked --manifest-path "$tiny_dir/Cargo.toml" --release --target "$triple" --features "std,c-api"
 cp "$tiny_dir/target/$triple/release/libtinyasr.a" "$sdk/lib/"

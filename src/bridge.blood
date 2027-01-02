@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生 C 接口、事件队列、LocalEngine 和 AiHttpRequest。
-// [OUTPUT]: 按事件 36 的编号传回预览请求。打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [OUTPUT]: 桥接本机 Agent 请求、候选提取和纠错预览。按事件 36 的编号传回预览请求。打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
 // [POS]: 连接设置、标注、收纳与原生窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.bridge
@@ -43,6 +43,11 @@ pub const EV_INPUT: i32 = 35
 pub const EV_LIVE_POLISH: i32 = 36
 
 pub extern service VocoMac {
+    fn agent_enable(on: i32) -> i32 = "voco_agent_enable"
+    fn agent_pending() -> i32 = "voco_agent_pending"
+    fn agent_take(@ptr out_buf: [u8], cap: i32) -> i32 = "voco_agent_take"
+    fn agent_reply(json: std.ffi.CStr) = "voco_agent_reply"
+    fn agent_text(before: std.ffi.CStr, after: std.ffi.CStr, @ptr out_buf: [u8], cap: i32) -> i32 = "voco_agent_text"
     fn shelf_open() = "voco_shelf_open"
     fn shelf_sync(path: std.ffi.CStr, json: std.ffi.CStr, change: i32) = "voco_shelf_sync"
     fn ping() -> i32 = "voco_mac_ping"

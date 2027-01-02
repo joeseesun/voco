@@ -1,5 +1,5 @@
 // [INPUT]: 使用最小设置窗口、FakeShell 和合成输入。
-// [OUTPUT]: 检查两平台的批量输入、历史选词、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
+// [OUTPUT]: 验证 Agent 开关与连接按钮。检查两平台的批量输入、历史选词、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
 // [POS]: 分发实际选择消息。截获导出消息，不打开系统面板。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -164,5 +164,36 @@ test "两平台从空词典批量粘贴和从最近输入选择中文错词" {
         assert(s.terms.wrong == "维可" && s.history.entries[0] == "打开维可设置")
         let .Some(commit) = scene.rect_of(tools.child("actions").child("commit")) else { assert(false); return }
         assert(commit.x + commit.w <= 680.0 && commit.y + commit.h <= 520.0)
+    }
+}
+
+test "最小窗口的本机授权与连接按钮不遮挡词对" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let s = voco.AppState { platform, tab: .Corrections }
+        s.dictionary.entries.push(voco.LearnedTerm { wrong: "维可", right: "Voco" })
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let pane = ui.key("root").child("pane")
+        let tools = pane.child("term_tools")
+        let buttons = tools.child("buttons")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(tools.child("agent")) is .Some(_))
+        assert(scene.rect_of(buttons.child("mcp")) is .None)
+        s.cfg.agent_access = true
+        for write in [false, true] {
+            s.cfg.agent_write = write
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, text, draw)
+            let end = 0.0
+            for key in ["cli","mcp","batch","add"] {
+                let .Some(r) = scene.rect_of(buttons.child(key)) else { assert(false); return }
+                assert(r.x >= end && r.x + r.w <= 680.0 && r.y + r.h <= 520.0)
+                end = r.x + r.w
+            }
+            let row = pane.child(tab_name(.Corrections)).child("body_inner").child("pairs").child("pair_0")
+            let .Some(r) = scene.rect_of(row.child("actions").child("edit")) else { assert(false); return }
+            assert(r.y + r.h <= 520.0)
+        }
     }
 }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: 显示来源、手动添加和批量导入。最近输入选词复用多行编辑器。
+// [OUTPUT]: 提供本机 Agent 读写开关。显示来源、手动添加和批量导入。最近输入选词复用多行编辑器。
 // [POS]: 纠错词对页只发送消息。learning.blood 校验并保存。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -12,6 +12,13 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.col("term_tools", ui.Box { w: .Fill, gap: 10.0, pad: inset }) { mut v =>
         let hint = if s.cfg.auto_learn { "在原输入框或标注里改词后自动学习。" } else { "已暂停自动学习和已学词替换。手动词对仍生效。" }
         toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+        if !draft.adding && draft.original.is_empty() {
+            toggle_row(p, mut v, "agent", "允许 CLI 和 MCP 访问", "本机程序和 AI 可读最近输入及词对。", s.cfg.agent_access, .ToggleAgentAccess)
+            if s.cfg.agent_access {
+                toggle_row(p, mut v, "agent_write", "允许添加和移除手动词对", "下次听写生效。请只授权可信工具。", s.cfg.agent_write, .ToggleAgentWrite)
+            }
+            if !s.agent_error.is_empty() { v.text("agent_error", s.agent_error, st_warn(p, mut v)) }
+        }
         if !s.dictionary_readable || s.dictionary_write_failed {
             let warn = st_warn(p, mut v)
             v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留。" } else { "无法保存修改，请检查文件夹权限后重试。" }, warn)
@@ -52,7 +59,10 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             return
         }
         v.row("buttons", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            if !draft.notice.is_empty() { v.text("notice", draft.notice, muted) }
+            if s.cfg.agent_access {
+                quiet_btn(p, mut v, "cli", "复制 CLI 路径", .CopyAgentPath)
+                quiet_btn(p, mut v, "mcp", if s.cfg.agent_write { "复制可写 MCP 配置" } else { "复制只读 MCP 配置" }, .CopyMcpConfig)
+            } else if !draft.notice.is_empty() { v.text("notice", draft.notice, muted) }
             v.spacer("fill", .Fill, .Fixed(1.0))
             ghost_btn(p, mut v, "batch", "批量添加", .Terms(.Batch))
             primary_btn(p, mut v, "add", "添加词对", .Terms(.Add))

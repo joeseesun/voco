@@ -153,6 +153,12 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 - 点「添加词对」，分别填入错词和正确写法。点「批量添加」可粘贴两列表格，或每行写一组，例如 `维可 → Voco`、`乔母=>乔木`。每列最多 48 个字符。发现格式错误或手动词冲突时整批不写入。
 - 在「最近输入」点一条记录旁的「纠错」，选中错词，填入正确写法后点「添加」。原记录保持不变。
 
+## CLI 和 MCP（开发版）
+
+在「纠错词对」允许本机访问，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再授权保存，下一次听写生效。
+
+默认关闭。本机程序和接入的 AI 能看到查询结果。修改词对需单独授权，MCP 还需加 `--write`。使用时保持 Voco 运行，无需开启历史保留。[查看 Codex、Claude Code 与 Windows 接入示例](docs/agent.md)。
+
 ## 首次使用本机听写
 
 首次打开 Voco，后台会下载 SenseVoice Small。设置窗口顶栏显示进度。默认先用 Apple 听写，请允许麦克风和语音识别权限。模型就绪后自动加入本机精校。手动选定的 Apple、云端或其他本机服务保持不变。
@@ -282,6 +288,8 @@ open build/Voco.app
 Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他第三方资源保留各自的许可。Apple Silicon 可运行 `VOCO_NEUTTS=1 bash build.sh build/local` 在本机加入 NeuTTS 2.0.1，受 [NeuTTS Open License 1.1](https://github.com/neuphonic/neutts/blob/main/LICENSE) 约束。Mac 的两个公开安装包使用 Pokka，Windows 版使用系统朗读。请勿将其他组件视为统一按 AGPL 授权。
 
 ## English
+
+Development builds include a [local CLI and stdio MCP server](docs/agent.md). Enable access under Correction Pairs to review raw and final dictations. Writes require separate app permission and MCP’s `--write` flag. Connected assistants receive the results of their queries.
 
 Voco runs on Windows 10/11 x64 and macOS 15 or later. On Windows, install the x64 EXE, enable microphone access and hold right Ctrl in an editor. The installer bundles SenseVoice for offline recognition. On Mac, use the menu bar icon to open settings. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
 

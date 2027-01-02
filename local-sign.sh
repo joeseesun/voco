@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 读取应用、输入面板、内嵌朗读运行库和可选更新框架。
-# [OUTPUT]: 每个签名进程单独创建授权文件。由内向外签名，最后验证整包。
+# [OUTPUT]: 独立签名命令行，不授予音频输入权限。每个签名进程单独创建授权文件。由内向外签名，最后验证整包。
 # [POS]: 复用本机 Developer ID，缺失时使用临时签名。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -23,6 +23,7 @@ PLIST
 if security find-identity -v -p codesigning 2>/dev/null | grep -F "$dev_id" >/dev/null 2>&1; then
   echo "Signing with $dev_id"
   codesign --force --options runtime --timestamp --sign "$dev_id" "$palette"
+  codesign --force --options runtime --timestamp --sign "$dev_id" "$app/Contents/MacOS/voco-cli"
   sparkle="$app/Contents/Frameworks/Sparkle.framework"
   if [[ -d "$sparkle" ]]; then
     base="$sparkle/Versions/B"
@@ -37,6 +38,7 @@ if security find-identity -v -p codesigning 2>/dev/null | grep -F "$dev_id" >/de
 else
   echo "Developer ID not found; ad-hoc signing $app"
   codesign --force --sign - "$palette"
+  codesign --force --sign - "$app/Contents/MacOS/voco-cli"
   for lib in "$app"/Contents/Frameworks/*.dylib; do codesign --force --sign - "$lib"; done
   codesign --force --entitlements "$ent" --sign - "$app"
 fi

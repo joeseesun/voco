@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
+// [OUTPUT]: 界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -237,7 +237,10 @@ fn collect_terms(draft: TermEditor, rules: Vec<voco.core.VocabReplacement>, mut 
 
 // 先验证整批。手动写入可接管同名自动词，不默默覆盖另一条手动规则。
 fn edit_dictionary(s: AppState, mut next: Dictionary) -> str {
-    let draft = s.terms
+    plan_terms(s, s.terms, mut next)
+}
+
+fn plan_terms(s: AppState, draft: TermEditor, mut next: Dictionary) -> str {
     let err = collect_terms(draft, voco.core.parse_vocab_replacements(s.cfg.asr_terms), mut next)
     if !err.is_empty() { return err }
     let n = next.entries.len()
