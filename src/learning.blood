@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
+// [OUTPUT]: 界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。忽略空白选区，保留已填词。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -297,8 +297,8 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
                 if !s.terms.batch && pad.doc.session(pad.owner) is .Some(session) {
                     let sel = session.selection
                     if !sel.is_empty() {
-                        let raw = pad.doc.text().to_owned()
-                        s.terms.wrong = raw[sel.start()..sel.end()].trim().clone()
+                        let word = pad.doc.text()[sel.start()..sel.end()].trim()
+                        if !word.is_empty() { s.terms.wrong = word.clone() }
                     }
                 }
             }

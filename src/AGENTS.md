@@ -35,7 +35,7 @@
 - ui_views.blood 共享调色板、字体和输入控件。区分示例和已填文字的颜色。侧栏和关于页共用字标。
 - writing_views.blood 分开绘制翻译改写、快捷短语、应用规则和场景词典。按应用预览同一句话。仅 Windows 显示选中改写组合键。
 - history_views.blood 从单条记录进入选词纠错。在记录行或多选栏确认删除。按请求类型显示翻译与润色进度。 绘制搜索、勾选、导出、原文复制与分平台重试入口。
-- history_views_tests.blood 核对最小窗口的 Agent 入口。模拟批量粘贴和选词。在两平台最小窗口验证多选、删除、导出和词对布局。
+- history_views_tests.blood 核对最小窗口的 Agent 入口。模拟批量粘贴、反向拖选和单行替换。在两平台最小窗口验证多选、删除、导出和词对布局。
 - term_views.blood 固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 - dictate.blood 两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 实时润色和终稿排版。
 - more_apps.blood 按序绘制四款应用。用同一产品标识生成官网和源码地址。
@@ -49,6 +49,11 @@
 - navigation_tests.blood 在两端最小窗口验证导航顺序、页签范围和恢复操作。
 - settings_previews.blood 核对原生设备数据格式。用合成数据离屏绘制两端设置页。
 - settings_tests.blood 核对各动作独立试听。核对两端改写和重贴入口。验证两种识别模式的词对入口。验证模型折叠、展开与下载下标。检查提示音布局和试听消息。用 FakeShell 和 Tape 核对模型进度和临时听写、模型深度按钮、侧栏字标、场景词典布局、安装提示、历史按钮、恢复目录按钮、朗读键、凭据、识别表单和 Tab 提示。
+
+ui_views.blood 的 field_spec 按输入值切换文字颜色。
+term_views.blood 常驻显示错词和正确写法标签。
+learning.blood 只将非空选词填入左栏。
+settings_previews.blood 离屏拖选并核对结果。
 
 ## 数据与服务
 
