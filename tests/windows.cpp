@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -44,7 +44,8 @@ static int asrFixture(int argc, wchar_t** argv) {
     return wstring(argv[8]) == L"Vulkan 0" ? 0 : 1;
 }
 static void checkExternalAsr(const fs::path& dir) {
-    auto work = dir / L"外部 识别";
+    // PowerShell 拼接测试目录时混用两种分隔符。扫描按 Windows 规范路径返回。
+    auto work = (dir / L"外部 识别").lexically_normal();
     error_code ec;
     check(fs::create_directory(work, ec), "new isolated model folder");
     auto model = work / L"Qwen3-ASR-1.7B-Q8_0.gguf";
@@ -55,13 +56,15 @@ static void checkExternalAsr(const fs::path& dir) {
     check(ggufFile(model) && !ggufFile(invalid), "GGUF signature");
     check(saveFile(work / L"crispasr.exe", "candidate") &&
           saveFile(work / L"tiny-encoder.int8.onnx", string(2048, 'x')), "isolated scan candidates");
-    auto recent = Json::array({utf(model),utf(invalid)}).dump();
+    auto recent = Json::array({utf(model.generic_wstring()), utf(model), utf(invalid)}).dump();
     char rows[65536]{};
     voco_scan_asr_files(recent.c_str(), rows, sizeof rows);
     string list = rows;
-    check(list.find(utf(model)) != string::npos && list.find(utf(model)) == list.rfind(utf(model)) &&
-          list.find(utf(invalid)) == string::npos && list.find(utf(work / L"crispasr.exe")) != string::npos &&
-          list.find("tiny\t" + utf(work)) == string::npos, "deduplicate models and ignore incomplete ONNX");
+    check(list.find(utf(model)) != string::npos, "discover Qwen GGUF with mixed separators");
+    check(list.find(utf(model)) == list.rfind(utf(model)), "deduplicate GGUF by Windows path");
+    check(list.find(utf(invalid)) == string::npos, "ignore damaged model");
+    check(list.find(utf(work / L"crispasr.exe")) != string::npos, "list CLI without launching it");
+    check(list.find("tiny\t" + utf(work)) == string::npos, "ignore incomplete ONNX");
     check(saveFile(work / L"tiny-decoder.int8.onnx", string(2048, 'y')) &&
           saveFile(work / L"tiny-tokens.txt", string(2048, 'z')), "complete ONNX fixture");
     voco_scan_asr_files(recent.c_str(), rows, sizeof rows);
