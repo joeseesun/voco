@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的 Ctrl 和写作组合键、托盘和计时器。
-// [OUTPUT]: 连接收纳篮、标注和播放控制。核验续改，预览选文翻译。
+// [OUTPUT]: 托盘提供重启更新。连接收纳篮、标注和播放控制。核验续改，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -223,6 +223,8 @@ static void trayMenu() {
     AppendMenuW(menu, MF_STRING, 3, L"收纳篮");
     AppendMenuW(menu, lastFinal.empty() ? MF_GRAYED : MF_STRING, 4, L"复制上一句");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (updates::state.phase == updates::Ready)
+        AppendMenuW(menu, MF_STRING, 6, L"重启并更新");
     AppendMenuW(menu, MF_STRING, 5, L"退出 Voco");
     switch (menuChoice(menu)) {
     case 1:
@@ -236,6 +238,9 @@ static void trayMenu() {
         break;
     case 4:
         voco_clipboard_set(lastFinal.c_str());
+        break;
+    case 6:
+        updates::command(5);
         break;
     case 5:
         voco_request_quit();
@@ -364,6 +369,7 @@ static bool trigger(int k) {
 static void tick() {
     audioTick();
     ULONGLONG now = GetTickCount64();
+    updates::tick(now);
     observeEdit(now);
     if (current.deadline && now >= current.deadline) {
         if (current.phase == Session::Ready) {
@@ -575,6 +581,7 @@ static void initDesktop() {
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     SetWindowSubclass(mainWindow, handleWindow, 1, 0);
     installTray();
+    updates::init();
     SetTimer(mainWindow, 8652, 16, nullptr);
     if (wcsstr(GetCommandLineW(), L" --tray"))
         voco_hide_main_window();

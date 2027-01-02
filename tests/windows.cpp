@@ -1,5 +1,6 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
+// [OUTPUT]:
+// 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../Native/windows/voco.cpp"
@@ -35,6 +36,11 @@ static string probeVoice(fs::path file, const string& language) {
     return text;
 }
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && wstring(argv[1]) == L"--check-installed" && _wgetenv(L"GITHUB_ACTIONS")) {
+        check(updates::installed(argv[2]) && !updates::installed(root() / L"Voco.exe"),
+              "managed install and portable exclusion");
+        return 0;
+    }
     if (argc == 3 && wstring(argv[1]) == L"--echo") {
         cout << utf(argv[2]);
         return 0;
@@ -52,6 +58,21 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     OleInitialize(nullptr);
     fs::path dir = argv[1];
+    auto envelope = readBytes(dir / L"updates.json", 12000);
+    auto fixture = parse(envelope);
+    auto pub = field(fixture, "pub");
+    auto plan = updates::verify(envelope, "9.9.9", pub);
+    check(plan.valid() && plan.patch.bytes == 30000000 && plan.full.bytes == 160000000,
+          "signed Windows update and patch");
+    check(!updates::verify(envelope, "9.9.9").valid() && !updates::verify(envelope, "9.9.8", pub).valid(),
+          "reject other signer and version");
+    fixture["payload"] = field(fixture, "payload").replace(5, 2, "CD");
+    check(!updates::verify(fixture.dump(), "9.9.9", pub).valid(), "reject altered payload");
+    check(!updates::number("1.1.4/") && !updates::number("1.1.04") &&
+              updates::number("1.1.10") > updates::number("1.1.9"),
+          "update version format");
+    check(updates::compatible(root()) && !updates::compatible(dir), "detect unchanged model base");
+    check(!plan.full.valid(root() / L"tokens.txt"), "reject wrong installer");
     check(voco_sensevoice_ready(), "model and tokens");
     auto zh = probeVoice(dir / L"zh.wav", "zh");
     auto en = probeVoice(dir / L"en.wav", "en");

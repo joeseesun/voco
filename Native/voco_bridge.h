@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 事件 34 回传 Windows 更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -45,6 +45,7 @@ extern "C" {
 #define VOCO_EV_CLI_REVIEW      31
 #define VOCO_EV_UI_HTTP         32
 #define VOCO_EV_CRISP_JSON      33
+#define VOCO_EV_UPDATER         34
 
 // 连续收纳单独传入，开启时优先于普通输出。
 enum { VOCO_OUTPUT_CLICK = 0, VOCO_OUTPUT_AUTO = 1 };
@@ -76,6 +77,7 @@ int32_t voco_apple_silicon(void);
 void voco_init_runtime(uint64_t ui_host);
 void voco_shutdown_runtime(void);
 void voco_request_quit(void);
+void voco_update_action(int32_t action);
 int32_t voco_should_quit(void);
 void voco_show_main_window(void);
 void voco_hide_main_window(void);

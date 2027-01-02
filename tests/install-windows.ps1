@@ -2,7 +2,7 @@
 # [OUTPUT]: 按进程和标题核验设置窗口。对比增量与完整安装。验证后台启动、截图和卸载。
 # [POS]: 仅在隔离的持续集成主机上运行。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
-param([string]$Installer, [string]$Build, [string]$Patch)
+param([string]$Installer, [string]$Build, [string]$Patch, [string]$Check)
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'Test runner required' }
 $dir = "$Build\安装测试"
@@ -33,6 +33,7 @@ $p = Start-Process $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORE
 if ($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
 if (Compare-Object $applied (Get-Payload $dir)) { throw 'Payload differs from complete installation' }
 Write-Host 'PASS full and patched installation identical'
+& $Check --check-installed "$dir\Voco.exe"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type @'

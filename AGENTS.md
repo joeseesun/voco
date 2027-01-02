@@ -65,6 +65,7 @@ AppKit 单按 Tab 收纳本句。标注不占用 Tab。
 每段录音独占音频转换器。
 外部识别在后台使用单次私有目录。
 Antigravity 按需读取可用模型和思考深度。
+Windows 校验更新清单签名。默认后台下载，退出安装。
 Windows 预装 SenseVoice Small。Mac 首次启动后台下载。
 下载期间默认使用 Apple 听写。
 模型与词表校验后存入应用支持目录。

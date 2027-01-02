@@ -74,6 +74,22 @@ if ($env:GITHUB_ACTIONS) {
     Copy-Item "$build/$lib/lib/*.dll" "$build/$archive" -Force
     Copy-Item "$build/silero_vad.onnx","$build/tinyasr.dll" "$build/$archive" -Force
     cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$build/$archive/check.exe" /link "/LIBPATH:$build" voco-win.lib tinyasr.lib sherpa-onnx-c-api.lib bcrypt.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
+    $testKey = [Security.Cryptography.RSA]::Create(3072)
+    try {
+        $body = @{
+            product='voco';platform='windows-x64';version='9.9.9'
+            full=@{bytes=160000000;sha256=('a'*64)}
+            patch=@{bytes=30000000;sha256=('b'*64);base='sensevoice-20240717'}
+        } | ConvertTo-Json -Compress
+        $raw = [Text.Encoding]::UTF8.GetBytes($body)
+        $signature = $testKey.SignData($raw,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $fixture = @{
+            pub=[Convert]::ToBase64String($testKey.ExportSubjectPublicKeyInfo())
+            payload=[Convert]::ToBase64String($raw)
+            signature=[Convert]::ToBase64String($signature)
+        } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText("$build/$archive/test_wavs/updates.json",$fixture)
+    } finally { $testKey.Dispose() }
     & "$build/$archive/check.exe" "$build/$archive/test_wavs"
     if (Test-Path "$pack/check.exe") { throw "Test executable in staging" }
 }
@@ -94,5 +110,5 @@ foreach ($file in @($installer,$patch)) {
 }
 if ($env:GITHUB_ACTIONS) {
     Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.1/Voco-1.1.1-windows-x64.exe' "$build/base.exe" 'e2329d6a649be55a923b46aeba7df4e1178429ece8bb46f8ae0fe95b550227aa'
-    & ./tests/install-windows.ps1 $installer.FullName $build $patch.FullName
+    & ./tests/install-windows.ps1 $installer.FullName $build $patch.FullName "$build/$archive/check.exe"
 }

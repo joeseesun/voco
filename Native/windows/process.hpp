@@ -1,5 +1,5 @@
 // [INPUT]: 接收绝对 EXE 路径和 Blood 的参数数组。
-// [OUTPUT]: 限时返回 UTF-8 标准输出。失败时销毁作业及子进程。
+// [OUTPUT]: 允许更新器取消下载。限时返回 UTF-8 标准输出。失败时销毁作业及子进程。
 // [POS]: 本机 AI 和模型解包共用。参数不经过命令解释器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Handle {
@@ -27,7 +27,8 @@ static wstring quotedArg(const wstring& a) {
 }
 static atomic<bool> exiting = false;
 static atomic<int> activeDownload = 0;
-static bool runExe(fs::path file, const vector<wstring>& args, string& out, int seconds, int download = 0, const atomic<bool>* cancelled = nullptr) {
+static bool runExe(fs::path file, const vector<wstring>& args, string& out, int seconds, int download = 0,
+                   const atomic<bool>* cancelled = nullptr) {
     if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".exe") != 0)
         return false;
     wstring line = quotedArg(file);
@@ -83,7 +84,8 @@ static bool runExe(fs::path file, const vector<wstring>& args, string& out, int 
     }
     auto deadline = GetTickCount64() + clamp(seconds, 1, 900) * 1000;
     bool done = false;
-    while (!exiting && (!cancelled||!cancelled->load())&&GetTickCount64() < deadline && (!download || activeDownload == download)) {
+    while (!exiting && (!cancelled || !cancelled->load()) && GetTickCount64() < deadline &&
+           (!download || activeDownload == download)) {
         DWORD count = 0;
         char buf[8192];
         if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &count, nullptr) && count) {

@@ -1,7 +1,7 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 用状态位 18 报告队列。实现 voco_bridge.h 的 Windows 入口和有序事件队列。
-// [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
-// [PROTOCOL]: Update this header on change, then check AGENTS.md
+// [OUTPUT]: 明确退出时安装已验证的更新。用状态位 18 报告队列。实现 voco_bridge.h 的 Windows
+// 入口和有序事件队列。 [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。 [PROTOCOL]: Update this
+// header on change, then check AGENTS.md
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX
@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 #include <wincred.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <wincrypt.h>
 #include <mmsystem.h>
 #include <wincodec.h>
@@ -164,6 +165,7 @@ static const int RECOGNIZED = 100, ANSWER = 101, CLOUD = 102;
 #include "services.hpp"
 #include "reading.hpp"
 #include "speech.hpp"
+#include "updater.hpp"
 #include "desktop.hpp"
 
 int voco_poll_event(char* a, int ca, char* b, int cb, int* value) {
@@ -251,6 +253,7 @@ int voco_should_quit() {
     return quit;
 }
 void voco_request_quit() {
+    updates::explicitQuit = true;
     quit = true;
 }
 void voco_hud_toast(const char* msg) {
@@ -294,6 +297,7 @@ void voco_shutdown_runtime() {
     voco_tts_stop();
     for (auto& task : pending)
         task.wait();
+    updates::shutdown();
     if (comActive)
         OleUninitialize();
 }

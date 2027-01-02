@@ -7,7 +7,8 @@
 - reading.hpp 注册朗读键。按段控制系统语音和九种云端服务。
 - tiny.hpp 校验 TinyASR 模型。Rust C 接口读取 VAD、常用词和音频。
 - models.hpp 校验 Whisper 归档。向用户目录安装两个档位。
-- process.hpp 仅直接启动绝对路径的 EXE。限制子进程、时间和输出。
+- updater.hpp 复核发布者签名。优先复用模型。退出前核验安装目录和文件。
+- process.hpp 支持取消更新下载。仅直接启动绝对路径的 EXE。限制子进程、时间和输出。
 - speech.hpp 用 WinMM 录制 PCM。由本机引擎或已选云服务转写。按录音开始时的模式阻止离线请求外发。核对会话后交付。
 - shelf.hpp 显示可移位的浮窗。只绘制可见行。OLE 拖出不动剪贴板。
 - revision.hpp 仅核验原编辑框的本句范围。稳定改词后回传词对。
