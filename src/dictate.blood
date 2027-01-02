@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和左 Option 清屏。
+// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和两侧 Option 的标注操作。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -152,6 +152,14 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
                     pill_btn(p, mut v, choice.id(), choice.label(s.platform), mark == choice, .SetAnnotationHotkey(choice))
                 }
             }
+        }
+    }
+    if s.platform is .Mac {
+        divider(p, mut v, "shot_line")
+        v.row("copy_annotation_shot", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.text("label", "复制标注截图", label)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.text("key", "有标注时连按两次右 Option", label)
         }
     }
     if s.platform is .Mac && !(key is .LeftOption) {

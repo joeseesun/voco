@@ -1,5 +1,5 @@
 #!/bin/bash
-# [INPUT]: 依赖 macOS SDK、PDFKit 和 AppKit 图形会话。
+# [INPUT]: 依赖 macOS SDK、ScreenCaptureKit、PDFKit 和 AppKit 图形会话。
 # [OUTPUT]: VOCO_RUNTIME_OFFSCREEN=1 时仅测离屏运行时。VOCO_SHELF_OFFSCREEN=1 时仅测离屏入口与列表。默认分别执行终稿导出、设置窗口、写作工具和收纳篮集成测试。
 # [POS]: 不调用语音引擎。未引用的识别符号延迟绑定。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
-xcrun clang -std=c23 -fobjc-arc -framework AppKit -framework UniformTypeIdentifiers -framework AVFoundation -framework Speech \
+xcrun clang -std=c23 -fobjc-arc -framework AppKit -framework ScreenCaptureKit -framework UniformTypeIdentifiers -framework AVFoundation -framework Speech \
   -framework ApplicationServices -framework CoreAudio -framework Security -framework QuartzCore \
   -framework PDFKit -framework CoreText -framework ImageIO -framework ServiceManagement -lz -Wl,-undefined,dynamic_lookup \
   tests/shelf.m -o "$dir/shelf"
@@ -19,6 +19,11 @@ fi
 unset VOCO_RUNTIME_OFFSCREEN
 if [[ "${VOCO_SHELF_OFFSCREEN:-0}" == 1 ]]; then
   "$dir/shelf"
+  exit 0
+fi
+if [[ "${VOCO_SHOT_OFFSCREEN:-0}" == 1 ]]; then
+  unset VOCO_SETTINGS_ONLY VOCO_SNAPSHOTS
+  CFFIXED_USER_HOME="$dir" "$dir/shelf"
   exit 0
 fi
 VOCO_SETTINGS_ONLY=1 "$dir/shelf"
