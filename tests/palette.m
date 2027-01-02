@@ -1,5 +1,5 @@
 // [INPUT]: 离屏 NSTextView、模拟 IMK 会话和安全输入状态。
-// [OUTPUT]: 验证文本插入、组字保留、失焦、时限和光标落点。
+// [OUTPUT]: 核对诊断原因和正文隔离。验证文本插入、组字保留、失焦、时限和光标落点。
 // [POS]: 不注册系统输入源，不向前台发送事件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -15,11 +15,13 @@ static BOOL secure;
 @property(nonatomic,copy) NSString *bundleIdentifier;
 @property(nonatomic) NSRange markedRange;
 @property(nonatomic) NSUInteger writes;
+@property(nonatomic) BOOL noClient;
+@property(nonatomic) BOOL noSelection;
 @end
 @implementation Fixture
-- (id)client { return self; }
+- (id)client { return self.noClient ? nil : self; }
 - (pid_t)processIdentifier { return 1412; }
-- (NSRange)selectedRange { return self.editor.selectedRange; }
+- (NSRange)selectedRange { return self.noSelection ? NSMakeRange(NSNotFound,0) : self.editor.selectedRange; }
 - (NSDictionary *)attributesForCharacterIndex:(NSUInteger)i lineHeightRectangle:(NSRect *)r {
     *r=NSMakeRect(77,150,1,20); return @{};
 }
@@ -42,10 +44,16 @@ int main(void) {
         f.editor=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,400,120)];
         f.editor.string=@"前后";
         f.editor.selectedRange=NSMakeRange(1,0);
-        NSMutableDictionary *r=[@{@"text":@"中文🎙️\nVoco",@"pid":@1412,@"until":@(paletteClock()+10)} mutableCopy];
+        NSMutableDictionary *r=[@{@"trace":@1234,@"text":@"中文🎙️\nVoco",@"pid":@1412,@"until":@(paletteClock()+10)} mutableCopy];
         assert(paletteDeliver(r)==VocoPaletteAbsent);
         activeController=(id)f;
         activated=paletteClock();
+        f.noClient=YES;
+        assert(paletteDeliver(r)==VocoPaletteAbsent);
+        f.noClient=NO;
+        f.noSelection=YES;
+        assert(paletteDeliver(r)==VocoPaletteAbsent);
+        f.noSelection=NO;
         f.markedRange=NSMakeRange(1,2);
         assert(paletteDeliver(r)==VocoPaletteBlocked);
         f.markedRange=NSMakeRange(NSNotFound,0);
@@ -71,6 +79,18 @@ int main(void) {
         assert(![VocoPaletteController.alloc recognizedEvents:nil]);
         assert(![VocoPaletteController.alloc handleEvent:nil client:nil]);
         assert(!NSApp.keyWindow);
+        dispatch_sync(paletteTraceQueue(),^{});
+        NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/voco-palette.log"];
+        NSString *trace=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        assert([trace containsString:@"id=00000000000004d2"]);
+        for (NSString *reason in @[@"session_never_activated",@"no_client",@"no_selection",@"composing",
+              @"secure_input",@"session_after_recording",@"focus_changed",@"client_mismatch",
+              @"click_missed_caret",@"insert_returned",@"expired"]) {
+            assert([trace containsString:[@"reason=" stringByAppendingString:reason]]);
+        }
+        assert(![trace containsString:@"中文"] && ![trace containsString:@"test.editor"]);
+        assert([NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].filePosixPermissions==0600);
+        puts("OK: correlated IMK diagnostics, 11 paths, private file, no payload");
         puts("OK: offscreen native insertion, composition, secure input, target change, caret, expiry, passthrough");
     }
 }

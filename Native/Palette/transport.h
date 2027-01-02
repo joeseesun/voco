@@ -1,8 +1,9 @@
 // [INPUT]: 使用本机私有临时目录、Unix 套接字和连接方审计令牌。
-// [OUTPUT]: 只在同用户、同团队的指定签名进程间传递有界请求。
+// [OUTPUT]: 在同用户同团队的签名进程间传递请求。按编号记录传输失败阶段。
 // [POS]: 主应用和面板共用。正文不写文件、日志或通知中心。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <Security/Security.h>
+#import "trace.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -64,21 +65,32 @@ static BOOL paletteBytes(int fd,void *bytes,size_t count,BOOL writing) {
 }
 #ifndef VOCO_PALETTE_SERVER
 static VocoPaletteResult paletteExchange(NSDictionary *request) {
+    uint64_t token=[request[@"trace"] unsignedLongLongValue];
     struct sockaddr_un address={0};
-    if (!paletteAddress(&address) || access(address.sun_path,F_OK)) return VocoPaletteAbsent;
+    if (!paletteAddress(&address) || access(address.sun_path,F_OK)) {
+        paletteTrace(token,@"transport=socket_missing"); return VocoPaletteAbsent;
+    }
     NSData *data=[NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
-    if (!data.length || data.length>paletteLimit) return VocoPaletteAbsent;
+    if (!data.length || data.length>paletteLimit) {
+        paletteTrace(token,@"transport=invalid_size"); return VocoPaletteAbsent;
+    }
     int fd=socket(AF_UNIX,SOCK_STREAM,0);
-    if (fd<0) return VocoPaletteAbsent;
+    if (fd<0) { paletteTrace(token,@"transport=socket_failed"); return VocoPaletteAbsent; }
     uint32_t length=(uint32_t)data.length;
     VocoPaletteResult result=VocoPaletteAbsent;
-    if (paletteLimits(fd) && !connect(fd,(struct sockaddr *)&address,sizeof(address)) &&
-        palettePeer(fd,@"ai.qiaomu.voco.palette") && paletteBytes(fd,&length,sizeof(length),YES) &&
-        paletteBytes(fd,(void *)data.bytes,length,YES)) {
+    NSString *stage=@"reply";
+    if (!paletteLimits(fd)) stage=@"limits_failed";
+    else if (connect(fd,(struct sockaddr *)&address,sizeof(address))) stage=@"connect_failed";
+    else if (!palettePeer(fd,@"ai.qiaomu.voco.palette")) stage=@"peer_rejected";
+    else if (!paletteBytes(fd,&length,sizeof(length),YES)) stage=@"header_failed";
+    else if (!paletteBytes(fd,(void *)data.bytes,length,YES)) stage=@"body_failed";
+    else if (!paletteBytes(fd,&result,sizeof(result),NO)) {
         // 已交给面板，回执超时不等于失败。禁止补发。
-        if (!paletteBytes(fd,&result,sizeof(result),NO)) result=VocoPaletteUncertain;
+        stage=@"missing_reply";
+        result=VocoPaletteUncertain;
     }
     close(fd);
+    paletteTrace(token,[NSString stringWithFormat:@"transport=%@ result=%u",stage,result]);
     return result;
 }
 #endif

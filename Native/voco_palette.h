@@ -1,5 +1,5 @@
 // [INPUT]: install.h 校验面板包。Carbon 提供面板状态。终稿附带前台进程、录音起点或点击落点。
-// [OUTPUT]: 核验面板类别，提交一次，区分缺失、拒绝和回执丢失。
+// [OUTPUT]: 用同一编号记录投递与回执。核验面板类别，提交一次，区分缺失、拒绝和回执丢失。
 // [POS]: 仅主应用选择面板。键盘和其他面板保持原状。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "Palette/transport.h"
@@ -38,7 +38,9 @@ static void vocoPaletteRefresh(void) {
     paletteSelected=[paletteProperty(vocoPaletteSource(),kTISPropertyInputSourceIsSelected) boolValue];
     if (!paletteSelected) { voco_diag(@"palette selection pending"); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        voco_diag(paletteExchange(@{@"ping":@YES})==VocoPaletteOnline ? @"palette connected" : @"palette not connected");
+        uint64_t token=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        paletteTrace(token,@"send=ping");
+        voco_diag(paletteExchange(@{@"ping":@YES,@"trace":@(token)})==VocoPaletteOnline ? @"palette connected" : @"palette not connected");
     });
 }
 
@@ -49,11 +51,13 @@ static void vocoPaletteWatch(void) {
     vocoPaletteRefresh();
 }
 
-static VocoPaletteResult vocoPaletteSubmit(NSString *text,pid_t pid,double since,const CGPoint *point) {
-    if (!paletteSelected) return VocoPaletteAbsent;
-    if (IsSecureEventInputEnabled() || pid<=0 || pid==getpid() ||
-        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) return VocoPaletteBlocked;
-    NSMutableDictionary *r=[@{@"text":text,@"pid":@(pid),@"since":@(since),
+static VocoPaletteResult vocoPaletteSubmit(uint64_t token,NSString *text,pid_t pid,double since,const CGPoint *point) {
+    if (!paletteSelected) { paletteTrace(token,@"skip=not_selected"); return VocoPaletteAbsent; }
+    if (IsSecureEventInputEnabled()) { paletteTrace(token,@"skip=secure_input"); return VocoPaletteBlocked; }
+    if (pid<=0 || pid==getpid() || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) {
+        paletteTrace(token,@"skip=focus_changed"); return VocoPaletteBlocked;
+    }
+    NSMutableDictionary *r=[@{@"trace":@(token),@"text":text,@"pid":@(pid),@"since":@(since),
         @"until":@(paletteClock()+paletteLifetime)} mutableCopy];
     if (point) {
         r[@"x"]=@(point->x);
