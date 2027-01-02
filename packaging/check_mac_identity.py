@@ -1,5 +1,5 @@
 # [INPUT]: 读取源 Info.plist 或组装后的 Voco.app 和本地化覆盖。
-# [OUTPUT]: 应用身份或权限用途说明不符时，报告文件和字段并退出。
+# [OUTPUT]: 应用身份、图标读取权限或权限用途说明不符时，报告文件和字段并退出。
 # [POS]: test.sh 检查源配置。build.sh 在签名前检查实际产物。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import os
@@ -43,6 +43,9 @@ def check_app(app):
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError(f"缺少可执行文件 {executable}")
     resources = contents / "Resources"
+    for icon in [resources / "Voco.icns", resources / "Assets.car"]:
+        if icon.exists() and (icon.stat().st_mode & 0o444) != 0o444:
+            raise ValueError(f"图标资源需允许所有账户读取 {icon}")
     for path in [resources / "InfoPlist.strings", *resources.glob("*.lproj/InfoPlist.strings")]:
         if path.is_file():
             data = subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", "--", path])

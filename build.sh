@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
-# [OUTPUT]: 日用构建校验已装提交，签名前写入来源。按架构内嵌可选输入面板。打包标准版更新器、Pokka、听写提示音和许可。校验应用身份和权限说明，再签名。
+# [OUTPUT]: 日用构建校验已装提交，签名前写入来源。按架构内嵌可选输入面板。打包标准版更新器、Pokka、听写提示音和许可。统一图标权限，校验应用身份和权限说明，再签名。
 # [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -58,6 +58,12 @@ else
     sips -z $((sz * 2)) $((sz * 2)) assets/voco-icon-default.png --out "$stage/Voco.iconset/icon_${sz}x${sz}@2x.png" >/dev/null
   done
   iconutil --convert icns "$stage/Voco.iconset" --output "$app/Contents/Resources/Voco.icns"
+fi
+
+# ==== actool 生成的图标需对其他本机账户可读 ====
+chmod 0644 "$app/Contents/Resources/Voco.icns"
+if [[ -f "$app/Contents/Resources/Assets.car" ]]; then
+  chmod 0644 "$app/Contents/Resources/Assets.car"
 fi
 
 # ==== 识别运行库与语音检测。首次启动另取 SenseVoice ====
