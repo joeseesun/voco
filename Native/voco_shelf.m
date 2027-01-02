@@ -1,6 +1,6 @@
 // [INPUT]: 读取 Blood 的收纳快照、显隐偏好和当前听写状态。使用本机私有文件写入接口。
 // [OUTPUT]: 按落盘结果显示到达提示。逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
-// [POS]: 主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
+// [POS]: 应用隐藏时独立显示入口和篮子。主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_shelf.h"
 #import "voco_shelf_handle.h"
@@ -48,11 +48,13 @@ static VocoFloatingPanel *surface(void) {
     p.opaque = NO;
     p.backgroundColor = NSColor.clearColor;
     p.hasShadow = YES;
+    // 后台登录或隐藏启动时，入口和展开面板都不能随设置窗口隐藏。
+    p.canHide = NO;
     p.hidesOnDeactivate = NO;
     p.releasedWhenClosed = NO;
     p.animationBehavior = NSWindowAnimationBehaviorNone;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
-                           NSWindowCollectionBehaviorIgnoresCycle;
+                           NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
     return p;
 }
 static const CGFloat shelfBorder = 0.6;
