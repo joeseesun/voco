@@ -1,5 +1,5 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。待复制结果优先于提示。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -73,6 +73,10 @@ static void createHud() {
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),GTK_STYLE_PROVIDER(css),GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
     hud=gtk_window_new(display?GTK_WINDOW_POPUP:GTK_WINDOW_TOPLEVEL);
+    if(!display) {
+        auto *rgba=gdk_screen_get_rgba_visual(gtk_widget_get_screen(hud));
+        if(rgba) gtk_widget_set_visual(hud,rgba);
+    }
     gtk_window_set_decorated(GTK_WINDOW(hud),false);
     gtk_window_set_resizable(GTK_WINDOW(hud),false);
     gtk_window_set_keep_above(GTK_WINDOW(hud),true);
@@ -152,6 +156,8 @@ static void showHud(const string &title,const string &text,bool ready=false) {
 }
 void toast(const string &message) {
     if (!hud || recording || finishing || message.empty()) return;
+    // 第三次听写会解锁图标。保留等待用户复制的正文和按钮。
+    if(gtk_widget_get_visible(hud) && gtk_widget_get_visible(copyButton)) return;
     showHud("Voco",message);
     g_timeout_add(2600,+[](gpointer p)->gboolean{
         if(epoch==GPOINTER_TO_INT(p)) gtk_widget_hide(hud);
@@ -267,12 +273,12 @@ static void acceptTranscript(const string &text) {
     else send(VOCO_EV_PREPARE,value,currentApp,session);
 }
 
-static void reset() {
+static void reset(bool closeHud=true) {
     audio.clear();
     target=None;
     finishing=recording=discard=pending=marking=false;
     level=0;
-    gtk_widget_hide(hud);
+    if(closeHud) gtk_widget_hide(hud);
 }
 void deliver(int id,const string &text) {
     if (!finishing || id!=session || discard) return;
@@ -288,7 +294,7 @@ void deliver(int id,const string &text) {
     }
     bool pin=marking;
     bool sent=!pin && !collect && paste(text);
-    reset();
+    reset(sent || collect || (pin && display));
     output=lastText=text;
     send(VOCO_EV_TRANSCRIPT,text,rawText,(backend==4?1:2)<<16);
     if(pin) mark(text);

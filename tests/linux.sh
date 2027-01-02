@@ -133,7 +133,8 @@ voco --toggle
 speak
 voco --toggle
 wait_for idle
-sleep .4
+# 等待第三次听写解锁图标的提示结束，核对待复制正文仍在。
+sleep 3
 DISPLAY="$host_display" import -window root wayland.png
 voco --quit
 wait "$pid"
