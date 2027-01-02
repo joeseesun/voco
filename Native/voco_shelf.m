@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 的收纳快照、显隐偏好和当前听写状态。使用本机私有文件写入接口。
-// [OUTPUT]: 逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
+// [OUTPUT]: 按落盘结果显示到达提示。逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
 // [POS]: 主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_shelf.h"
@@ -119,6 +119,8 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 @property(nonatomic) NSUInteger feedback;
 @property(nonatomic) NSUInteger arrival;
 @property(nonatomic) BOOL arrived;
+@property(nonatomic) CFTimeInterval nextEdgeCheck;
+@property(nonatomic,strong) NSValue *arrivalPoint;
 @property(nonatomic,copy) NSDictionary *position;
 @property(nonatomic,strong) NSValue *revealPoint;
 @property(nonatomic,strong) CADisplayLink *motion;
@@ -144,6 +146,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
         [self selectScreen];
         _panel = surface();
         _edge = surface();
+        _edge.level = NSStatusWindowLevel;
         _edge.shelf = _panel.shelf = self;
         _panel.title = @"Voco 收纳篮";
         _edge.title = @"Voco 收纳入口";
@@ -188,11 +191,13 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     self.screen = shelfScreenAt(NSEvent.mouseLocation);
 }
 - (NSScreen *)activeScreen {
-    return self.revealPoint ? shelfScreenAt(self.revealPoint.pointValue) : self.screen;
+    NSValue *anchor = self.revealPoint ?: self.arrivalPoint;
+    return anchor ? shelfScreenAt(anchor.pointValue) : self.screen;
 }
 - (NSRect)frameFor:(NSSize)size {
     NSRect area = self.activeScreen.visibleFrame;
-    NSPoint center = self.revealPoint ? NSMakePoint(NSMaxX(area),self.revealPoint.pointValue.y) : shelfCenter(self.position,area);
+    NSValue *anchor = self.revealPoint ?: self.arrivalPoint;
+    NSPoint center = anchor ? NSMakePoint(NSMaxX(area),anchor.pointValue.y) : shelfCenter(self.position,area);
     return shelfFit(center,size,area);
 }
 - (VocoShelfHandle *)handle:(NSRect)rect {
@@ -203,6 +208,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
             weak.screen = window.screen;
             weak.homeZone = NSZeroRect;
             weak.revealPoint = nil;
+            weak.arrivalPoint = nil;
             weak.position = shelfPosition(window.frame,window.screen);
             [NSUserDefaults.standardUserDefaults setObject:weak.position forKey:shelfPositionKey];
         }
@@ -212,6 +218,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 }
 - (void)screensChanged:(NSNotification *)note {
     _rightStrips = nil;
+    self.arrivalPoint = nil;
     [self finishMotion];
     [self selectScreen];
     self.revealPoint = nil;
@@ -269,6 +276,9 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 - (void)setAutoHide:(BOOL)value {
     if (_autoHide == value) return;
     _autoHide = value;
+    self.arrived = NO;
+    self.arrivalPoint = nil;
+    ++self.arrival;
     self.revealPoint = nil;
     if (value) {
         self.pinned = NO;
@@ -283,6 +293,18 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 }
 - (void)trackPointer:(NSPoint)point dragging:(BOOL)dragging now:(CFTimeInterval)now {
     if (self.expanded || self.motion || self.edge.showingMenu || self.panel.showingMenu) return;
+    // 系统切换空间或遮挡入口时，逻辑上的“已显示”不能代替窗口状态。
+    if (_edgeState.revealed && !dragging && ([self atRightEdge:point] || NSPointInRect(point,self.edge.frame))) {
+        if (!self.edge.isVisible) [self refreshEdge];
+        if (self.edge.alphaValue < 1 || now >= self.nextEdgeCheck) {
+            self.nextEdgeCheck = now + 0.4;
+            if (!self.edge.isOnActiveSpace || !(self.edge.occlusionState & NSWindowOcclusionStateVisible)
+                || self.edge.alphaValue < 1) {
+                self.edge.alphaValue = 1;
+                [self.edge orderFrontRegardless];
+            }
+        }
+    }
     // 常显和自动隐藏共用每块屏幕的右缘。
     VocoShelfHit hit = ShelfOutside;
     if (self.edge.isVisible && NSPointInRect(point,self.edge.frame)) {
@@ -300,6 +322,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     if (self.edge.isVisible && (_edgeState.revealed || (!self.autoHide && !self.emptyEntry))) {
         _homeZone = NSZeroRect;
         [self.edge setFrameOrigin:[self frameFor:self.edge.frame.size].origin];
+        if (_edgeState.revealed) [self.edge orderFrontRegardless];
     } else {
         [self refreshEdge];
     }
@@ -316,6 +339,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     _receiving = value;
     if (value) {
         self.arrived = NO;
+        self.arrivalPoint = nil;
         if (!self.autoHide) [self selectScreen];
         if (self.expanded) { [self collapse]; return; }
     }
@@ -337,7 +361,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     if (_pendingEntry) return;
     if (self.motion) [self finishMotion];
     self.edge.ignoresMouseEvents = NO;
-    if (self.expanded || (!_edgeState.revealed && (self.autoHide || self.emptyEntry))) {
+    if (self.expanded || (!self.arrived && !_edgeState.revealed && (self.autoHide || self.emptyEntry))) {
         [self.edge orderOut:nil];
         return;
     }
@@ -362,6 +386,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     b.imagePosition = wide ? NSImageLeading : NSImageAbove;
     b.image = symbol(icon,wide ? 16 : 18);
     styleButton(b,base,active || self.unsaved ? self.pressed : self.tint,active || self.unsaved ? self.contrast : self.primary);
+    self.edge.alphaValue = 1;
     [self.edge orderFrontRegardless];
 }
 - (void)edgeClick:(id)sender {
@@ -458,6 +483,8 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 - (void)open {
     if (self.receiving) return;
     if (self.expanded) { [self.panel orderFrontRegardless]; return; }
+    if (self.arrivalPoint && !self.revealPoint) self.revealPoint = self.arrivalPoint;
+    self.arrivalPoint = nil;
     self.arrived = NO;
     self.pendingEntry = NO;
     ++self.arrival;
@@ -517,7 +544,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 - (void)apply:(NSArray<NSString *> *)items change:(NSInteger)change saved:(BOOL)saved {
     self.items = items;
     if (!self.expanded && self.rows.items != self.items) self.rows = nil;
-    if (change != 1) { self.arrived = NO; ++self.arrival; }
+    if (change != 1) { self.arrived = NO; self.arrivalPoint = nil; ++self.arrival; }
     self.unsaved = !saved;
     self.confirming = NO;
     self.waiting = NO;
@@ -528,14 +555,27 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     }
     if (change == 1) {
         self.arrived = YES;
+        if (self.autoHide && !_edgeState.revealed) {
+            self.arrivalPoint = [NSValue valueWithPoint:NSEvent.mouseLocation];
+        }
         NSUInteger stamp = ++self.arrival;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if (self.arrival != stamp) return;
             self.arrived = NO;
+            self.arrivalPoint = nil;
             if (!self.expanded) [self refreshEdge];
         });
     }
     [self refreshEdge];
+    if (change == 1 && saved && self.edge.isVisible && !self.pendingEntry && !self.reduceMotion) {
+        // 收下后向右落入，轻回弹。只变换图层，不移动实际点击区域。
+        CAKeyframeAnimation *arrival = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+        arrival.values = @[@(-42), @4, @(-2), @0];
+        arrival.keyTimes = @[@0, @0.58, @0.82, @1];
+        arrival.duration = 0.38;
+        arrival.calculationMode = kCAAnimationCubic;
+        [self.edge.contentView.layer addAnimation:arrival forKey:@"shelfArrival"];
+    }
 }
 
 // ==== 内容与操作 ====
