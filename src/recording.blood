@@ -1,0 +1,71 @@
+// [INPUT]: 读取原生麦克风列表、录音条切换事件与字幕偏好。
+// [OUTPUT]: 核对设备标识。区分设置页选麦和录音条已完成的切换。计算平台预览模式。
+// [POS]: 由设置页和运行时调用。录音仍由原生层执行。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn preview_mode(s: AppState) -> i32 {
+    if !s.cfg.live_preview { return 0 }
+    if s.platform is .Mac && s.cfg.live_polish && !s.cfg.default_provider.is_empty() && !s.cfg.default_provider.starts_with("cli-") { return 2 }
+    1
+}
+
+test "AI 预览必须主动启用，关闭字幕和选择命令行工具时不发请求" {
+    let s = AppState { platform: .Mac }
+    s.cfg.default_provider = "deepseek"
+    assert(preview_mode(s) == 1)
+    s.cfg.live_polish = true
+    assert(preview_mode(s) == 2)
+    s.platform = .Windows
+    assert(preview_mode(s) == 1)
+    s.platform = .Mac
+    s.cfg.live_preview = false
+    assert(preview_mode(s) == 0)
+    s.cfg.live_preview = true
+    s.cfg.default_provider = "cli-agent"
+    assert(preview_mode(s) == 1)
+}
+
+@derive(std.Json)
+pub struct InputChoice {
+    pub uid: str
+    pub name: str
+    pub system: bool
+}
+
+fn refresh_inputs(mut s: AppState) needs { voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(65536,0)
+    let n = voco.bridge.VocoMac.input_list(buf.view_of(),buf.len().to_i32())
+    s.inputs = []
+    if n <= 0 { return }
+    let data = voco.bridge.buf_to_str(buf.view_of(),n)
+    s.inputs = std.json.decode<Vec<InputChoice>>(data) catch { std.json.Bad { .. } => [] }
+}
+
+fn choose_input(mut s: AppState,i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if i > s.inputs.len() { return }
+    let uid = if i == 0 { "" } else { s.inputs[i-1].uid.clone() }
+    refresh_inputs(mut s)
+    let name = for item in s.inputs { if item.uid == uid { break item.name.clone() } } else { "" }
+    if !uid.is_empty() && name.is_empty() { s.basic_status = "设备已断开，请重新选择"; return }
+    let old_uid = s.cfg.mic_uid.clone()
+    let old_name = s.cfg.mic_name.clone()
+    s.cfg.mic_uid = move uid
+    s.cfg.mic_name = move name
+    if !voco.config.save(s.cfg, s.config_source) {
+        s.cfg.mic_uid = move old_uid
+        s.cfg.mic_name = move old_name
+        s.basic_status = "无法保存设备偏好，请重试"
+        return
+    }
+    s.basic_status = ""
+    sync_native(s)
+}
+
+fn receive_input(mut s: AppState, move uid: str, move name: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.tab is .Recording { refresh_inputs(mut s); s.basic_status = "" }
+    s.cfg.mic_uid = move uid
+    s.cfg.mic_name = move name
+    save_preference(s)
+    sync_native(s)
+}

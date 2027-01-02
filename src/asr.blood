@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务预设、识别草稿、配置与凭据库。
-// [OUTPUT]: 保存常用词失败时保留原词表。同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
+// [OUTPUT]: 扫描并切换本机模型。按会话分发离线和云端请求。保存常用词失败时保留原词表。同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
 // [POS]: 浏览和编辑只改变草稿。保存后才切换听写引擎。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -276,4 +276,93 @@ test "SenseVoice 失败可重试，下载完成不改写用户选择" {
     s.browsing_cloud = true
     finish_sensevoice(mut s, 1, "")
     assert(s.cfg.asr_mode == "cloud" && s.browsing_cloud)
+}
+
+fn scan_local_asr(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    refresh_local_models(mut s)
+    if s.platform is .Windows { s.local_asr_expanded = true }
+    let ready_cnt = 0u64
+    for i in 0..s.local_asr_models.len() {
+        if s.local_asr_models[i].ready { ready_cnt += 1 }
+    }
+    s.local_asr_status = "✓ 本机有 ${ready_cnt} 个可用模型"
+}
+
+fn activate_local_model(mut s: AppState, i: u64, downloaded: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let m = s.local_asr_models[i]
+    s.cfg.asr_mode = "local"
+    s.cfg.local_asr_id = m.id.clone()
+    s.cfg.local_asr_path = m.path.clone()
+    s.cfg.local_asr_engine = m.engine.clone()
+    s.browsing_cloud = false
+    let saved = voco.config.save(s.cfg, s.config_source)
+    sync_native(s)
+    s.local_asr_status = if !saved { "设置保存失败，仅本次生效" }
+        else if downloaded { "✓ 已下载并启用 ${m.name}" }
+        else { "✓ 已切换为 ${m.name}" }
+}
+
+fn select_local_asr(mut s: AppState, i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if i < s.local_asr_models.len() {
+        let m = s.local_asr_models[i]
+        if m.engine == "qwen3" && s.platform is .Windows {
+            let path = m.path.clone()
+            update_external(mut s, .Model(move path))
+        } else if m.ready {
+            activate_local_model(mut s, i, false)
+        } else if m.downloadable && s.downloading_asr_id != m.id {
+            start_model_download(mut s, m.id)
+        }
+    }
+}
+
+fn finish_download(mut s: AppState, result: i32, mid: str, move detail: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.downloading_asr_id = ""
+    s.downloading_asr_pct = -1
+    s.downloading_asr_msg = ""
+    if mid == "sensevoice-builtin" {
+        finish_sensevoice(mut s, result, detail)
+    } else if result == 1 {
+        refresh_local_models(mut s)
+        let activated = for i in 0..s.local_asr_models.len() {
+            let m = s.local_asr_models[i]
+            if m.id == mid && m.ready {
+                activate_local_model(mut s, i, true)
+                break true
+            }
+        } else { false }
+        if !activated {
+            s.local_asr_status = "✓ 下载完成，请点「查找已安装的模型」"
+        }
+    } else if result == 2 {
+        s.local_asr_status = "已取消下载"
+    } else {
+        s.local_asr_status = if detail.is_empty() { "下载失败" } else { detail }
+    }
+}
+
+fn dispatch_recognition(s: AppState, session: i32, fallback_txt: str) needs { voco.bridge.VocoMac } {
+    if s.cfg.asr_mode != "cloud" && !s.cfg.local_asr_path.is_empty() {
+        let runner = ""
+        let eng = s.cfg.local_asr_engine.clone()
+        let mpath = s.cfg.local_asr_path.clone()
+        for i in 0..s.local_asr_models.len() {
+            if s.local_asr_models[i].id == s.cfg.local_asr_id {
+                runner = s.local_asr_models[i].runner_path.clone()
+                eng = s.local_asr_models[i].engine.clone()
+                if !s.local_asr_models[i].path.is_empty() {
+                    mpath = s.local_asr_models[i].path.clone()
+                }
+                break
+            }
+        }
+        let words = if eng == "qwen3" && s.platform is .Windows {
+            runner = external_profile(mpath, s.cfg.asr_exe, s.cfg.asr_extra)
+            external_terms(s.cfg.asr_terms)
+        } else { s.cfg.asr_terms.clone() }
+        let local = voco.bridge.LocalEngine { engine: eng, model_path: mpath, runtime_dir: runner }
+        voco.bridge.local_asr_transcribe_async(session, local, s.cfg.dictation_lang, words, fallback_txt)
+    } else {
+        start_cloud_asr(s, session)
+    }
 }

@@ -1,0 +1,67 @@
+// [INPUT]: 读取当前会话的配置来源和设置草稿。
+// [OUTPUT]: 区分临时偏好和持久设置。提交成功才切换代理、启动项和恢复策略。
+// [POS]: 供设置消息和原生事件共用。磁盘读写留给 config。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+// 即时偏好在当前会话继续生效。涉及系统操作和服务切换时先提交草稿。
+fn save_preference(s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if !voco.config.save(s.cfg, s.config_source) {
+        voco.bridge.VocoMac.hud_toast(c"无法保存设置，仅本次生效")
+    }
+}
+
+fn commit_config(mut s: AppState, move next: voco.config.AppConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !voco.config.save(next, s.config_source) { return false }
+    s.cfg = move next
+    true
+}
+
+fn save_proxy(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let next = s.cfg.clone()
+    next.proxy = s.edit_proxy.trim().clone()
+    let saved = commit_config(mut s, move next)
+    s.basic_status = if saved { "✓ 已保存" } else { "保存失败，仍使用原代理" }
+    saved
+}
+
+test "代理保存失败保留生效值和草稿，成功才切换" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = AppState { config_source: .Unreadable, edit_proxy: " 127.0.0.1 " }
+        s.cfg.proxy = "old"
+        assert(!save_proxy(mut s) && s.basic_status.contains("失败"))
+        assert(s.cfg.proxy == "old" && s.edit_proxy == " 127.0.0.1 ")
+        s.config_source = .Missing
+        assert(save_proxy(mut s) && s.cfg.proxy == "127.0.0.1")
+        assert(voco.config.load()?.proxy == s.cfg.proxy)
+    }
+}
+
+fn toggle_learning(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.cfg.auto_learn = !s.cfg.auto_learn
+    if voco.config.save(s.cfg, s.config_source) { sync_native(s) }
+    else {
+        s.cfg.auto_learn = !s.cfg.auto_learn
+        voco.bridge.VocoMac.hud_toast(c"未能保存「记住我改过的词」的设置")
+    }
+}
+
+fn toggle_recovery(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.cfg.keep_recent = !s.cfg.keep_recent
+    if voco.config.save(s.cfg, s.config_source) {
+        s.recovery_error = false
+        configure_recovery(s)
+        sync_history(s)
+    } else {
+        s.cfg.keep_recent = !s.cfg.keep_recent
+        voco.bridge.VocoMac.hud_toast(c"未能保存「本地保存输入记录」的设置")
+    }
+}
+
+fn toggle_login(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let next = s.cfg.clone()
+    next.launch_at_login = !next.launch_at_login
+    if commit_config(mut s, move next) {
+        voco.bridge.VocoMac.set_launch_at_login(if s.cfg.launch_at_login { 1 } else { 0 })
+    } else { voco.bridge.VocoMac.hud_toast(c"未能保存开机启动设置") }
+}

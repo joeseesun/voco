@@ -1,0 +1,147 @@
+// [INPUT]: 读取模型预设、用户草稿和凭据状态。
+// [OUTPUT]: 刷新服务商草稿。保存模型、选择默认服务或移除密钥。
+// [POS]: 由设置消息调用。连接测试不修改生效配置。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn refresh_configured_llm_ids(mut s: AppState) needs { voco.bridge.VocoMac } {
+    let list = voco.presets.llm_presets()
+    let out: Vec<str> = []
+    for i in 0..list.len() {
+        let pid = list[i].id
+        if voco.bridge.kc_has("llm.${pid}") || (pid == "deepseek" && voco.bridge.kc_has("asr.deepseek")) {
+            out.push(pid.clone())
+        }
+    }
+    s.configured_llm_ids = move out
+}
+
+fn is_llm_configured_cached(s: AppState, id: str) -> bool {
+    for i in 0..s.configured_llm_ids.len() {
+        if s.configured_llm_ids[i] == id { return true }
+    }
+    false
+}
+
+fn load_llm_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
+    let provs = voco.presets.llm_presets()
+    let safe_idx = if idx < provs.len() { idx } else { 0u64 }
+    invalidate_provider(mut s)
+    s.selected_llm_idx = safe_idx
+    let p = provs[safe_idx]
+    s.edit_llm_base = voco.config.effective_provider_base_url(s.cfg, p.id)
+    s.edit_llm_model = voco.config.effective_provider_model(s.cfg, p.id)
+    s.edit_llm_protocol = voco.config.effective_provider_protocol(s.cfg, p.id)
+    reset_llm_key(mut s)
+    s.llm_has_key = voco.bridge.kc_has("llm.${p.id}") || (p.id == "deepseek" && voco.bridge.kc_has("asr.deepseek"))
+    s.llm_status = ""
+}
+
+fn quick_deepseek(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let has_ds = voco.bridge.kc_has("llm.deepseek") || voco.bridge.kc_has("asr.deepseek")
+    let next = s.cfg.clone()
+    if has_ds { voco.config.apply_deepseek_everywhere(mut next) }
+    else {
+        next.default_provider = "deepseek"
+        next.default_model = "deepseek-flash"
+        next.asr_mode = "local"
+    }
+    if !commit_config(mut s, move next) {
+        s.llm_status = "设置保存失败，仍使用原服务"
+        return
+    }
+    sync_native(s)
+    load_llm_draft(mut s, 0)
+    if has_ds {
+        load_asr_draft(mut s, 2)
+        refresh_configured_llm_ids(mut s)
+        s.llm_status = "✓ 语音识别和 AI 模型已切换到 DeepSeek"
+    } else {
+        s.llm_status = "请填写 DeepSeek 密钥并保存，或选择本机 AI 工具"
+    }
+}
+
+fn select_default_provider(mut s: AppState, i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let provs = voco.presets.llm_presets()
+    if i < provs.len() {
+        let p = provs[i]
+        let ready = !p.needs_key || is_llm_configured_cached(s, p.id)
+        if ready {
+            let mdl = voco.config.effective_provider_model(s.cfg, p.id)
+            let next = s.cfg.clone()
+            next.default_provider = p.id.clone()
+            next.default_model = mdl
+            if !commit_config(mut s, move next) {
+                s.llm_status = "设置保存失败，仍使用原服务"
+                return
+            }
+            load_llm_draft(mut s, i)
+            s.llm_status = "✓ 已切换为 ${p.name}"
+        } else {
+            load_llm_draft(mut s, i)
+            s.provider_view_mode = 2
+            s.fetch_models_status = ""
+            s.edit_model_search = ""
+        }
+    }
+}
+
+fn save_llm(mut s: AppState, set_def: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.config_source is .Unreadable {
+        s.llm_status = "配置无法读取，请先在通用设置中修复"
+        return
+    }
+    invalidate_provider(mut s, true)
+    let provs = voco.presets.llm_presets()
+    let cur = provs[s.selected_llm_idx]
+    match voco.services.validate_base_url(s.edit_llm_base) {
+        .Err(e) => s.llm_status = e
+        .Ok(clean_url) => {
+            let k = s.llm_key_input.value.trim().clone()
+            if k.is_empty() && s.llm_has_key && draft_address_changed(s, cur.id) {
+                s.llm_status = "地址已更改，请重新填写密钥或移除旧密钥"
+                return
+            }
+            if !k.is_empty() {
+                if !valid_asr_key(k) { s.llm_status = "请检查密钥中的空格和换行"; return }
+                if !voco.bridge.kc_set("llm.${cur.id}", k) {
+                    s.llm_status = "密钥保存失败"
+                    return
+                }
+                s.llm_has_key = true
+                reset_llm_key(mut s)
+            }
+            let mdl = s.edit_llm_model.trim().clone()
+            voco.config.upsert_provider(mut s.cfg, voco.config.SavedProvider {
+                id: cur.id.clone()
+                protocol: s.edit_llm_protocol.clone()
+                base_url: clean_url
+                model: mdl.clone()
+                cli_path: ""
+                effort: ""
+            })
+            if set_def {
+                s.cfg.default_provider = cur.id.clone()
+                s.cfg.default_model = mdl
+            }
+            let saved = voco.config.save(s.cfg, s.config_source)
+            refresh_configured_llm_ids(mut s)
+            s.llm_status = if !saved { "设置保存失败，仅本次生效" } else if set_def { "✓ 已保存并设为默认" } else { "✓ 已保存" }
+        }
+    }
+}
+
+fn clear_llm_key(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    invalidate_provider(mut s)
+    reset_llm_key(mut s)
+    let provs = voco.presets.llm_presets()
+    let cur = provs[s.selected_llm_idx]
+    if voco.bridge.kc_del("llm.${cur.id}") {
+        s.llm_has_key = cur.id == "deepseek" && voco.bridge.kc_has("asr.deepseek")
+        refresh_configured_llm_ids(mut s)
+        if cur.id == "deepseek" && s.cfg.asr_provider == cur.id && !s.llm_has_key {
+            select_asr_mode(mut s, false)
+        }
+        s.llm_status = if s.llm_has_key { "已改用「识别与输出」的密钥" } else { "已清除密钥" }
+    } else { s.llm_status = "密钥移除失败" }
+}

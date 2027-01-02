@@ -1,0 +1,87 @@
+// [INPUT]: 读取已保存的模型、凭据、应用上下文和会话号。
+// [OUTPUT]: 为润色、翻译和改写组装 HTTP 或命令行参数。仅自动精校允许本地稿回退。
+// [POS]: 听写会话和设置请求共用协议。历史操作由 ui_requests 核验票据。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+fn resolve_llm_key(id: str) -> str needs { voco.bridge.VocoMac } {
+    let k = voco.bridge.kc_get("llm.${id}")
+    if !k.is_empty() { return k }
+    if id == "deepseek" {
+        return voco.bridge.kc_get("asr.deepseek")
+    }
+    ""
+}
+
+fn read_frontmost_app_ctx() -> str needs { voco.bridge.VocoMac } {
+    let b: Vec<u8> = Vec.filled(512, 0)
+    let n = voco.bridge.VocoMac.frontmost_bundle_id(b.view_of(), 512)
+    let bid = if n > 0 { voco.bridge.buf_to_str(b.view_of(), n) } else { "" }
+    voco.core.app_context_category(bid)
+}
+
+fn prepare_ai_http(cfg: voco.config.AppConfig, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) -> Result<voco.bridge.AiHttpRequest, str> needs { voco.bridge.VocoMac } {
+    let pid = cfg.default_provider
+    let proto = voco.config.effective_provider_protocol(cfg, pid)
+    let base = voco.config.effective_provider_base_url(cfg, pid)
+    let model = voco.config.effective_provider_model(cfg, pid)
+    let url = voco.services.chat_endpoint(base, proto)?
+    let key = resolve_llm_key(pid)
+    let preset = voco.presets.find_llm_preset(pid)
+    let needs_k = if preset is .Some(p) { p.needs_key } else { true }
+    if needs_k && key.is_empty() {
+        return .Err("请先到「模型与连接」填写服务商提供的密钥")
+    }
+    let body = voco.services.build_llm_body_ctx(proto, model, action, transcript, selection, app_ctx)
+    if !key.is_empty() && !valid_asr_key(key) { return .Err("请检查密钥中的空格和换行") }
+    let headers = request_headers(key, proto, false)
+    .Ok(voco.bridge.AiHttpRequest { url, headers, body, proto })
+}
+
+fn active_agent_path(mut s: AppState) -> str needs { std.sys.Env, std.sys.Fs } {
+    let pid = s.cfg.default_provider
+    for ag in s.agents { if ag.id == pid { return ag.path.clone() } }
+    s.agents = voco.agents.scan_agents(s.cfg)
+    for ag in s.agents { if ag.id == pid { return ag.path.clone() } }
+    ""
+}
+
+fn prompt_args(cfg: voco.config.AppConfig, action: voco.services.AiAction, text: str, selection: str, ctx: str) -> str {
+    let sys = voco.services.system_prompt_with_context(action, ctx)
+    let usr = voco.services.user_prompt_for(action, text, selection)
+    let args = voco.agents.build_prompt_args(agent_options(cfg, cfg.default_provider), "${sys}\n\n${usr}")
+    voco.services.encode_json_str_array(move args)
+}
+
+fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    // 只有自动精校失败时交付本地稿。翻译和改写保留原输入框。
+    let fallback_text = if action is .Proofread { transcript.clone() } else { "" }
+    let pid = s.cfg.default_provider
+    if pid.starts_with("cli-") {
+        let ag_path = active_agent_path(mut s)
+        if ag_path.is_empty() {
+            voco.bridge.complete_ai_for_session(session_id, fallback_text, "找不到这个 AI 工具，请检查安装位置")
+            return
+        }
+        let args_json = prompt_args(s.cfg, action, transcript, selection, app_ctx)
+        voco.bridge.ai_cli_async(session_id, ag_path, args_json, fallback_text, 25)
+        return
+    }
+    match prepare_ai_http(s.cfg, action, transcript, selection, app_ctx) {
+        .Ok(req) => voco.bridge.ai_http_async(session_id, req, fallback_text, 20)
+        .Err(err) => voco.bridge.complete_ai_for_session(session_id, fallback_text, err)
+    }
+}
+
+fn dispatch_writing(mut s: AppState, kind: i32, session: i32, tr: str, sel: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if kind == voco.bridge.EV_RENDER {
+        if s.cfg.default_provider.starts_with("cli-") {
+            voco.bridge.complete_ai_for_session(session, "", "请到「模型与连接」选择「AI 服务」中的模型")
+        } else {
+            dispatch_llm_async(mut s, session, .Translate, tr, "", sel)
+        }
+        return
+    }
+    let app_ctx = if s.cfg.app_aware { read_frontmost_app_ctx() } else { "" }
+    dispatch_llm_async(mut s, session, .Rewrite, tr, sel, app_ctx)
+}
