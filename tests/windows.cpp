@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -55,6 +55,59 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
+    vector<InputDevice> inputs{{1,"mic-b","USB"}, {3,"mic-a","USB"}};
+    check(resolveInput(inputs,"mic-a") == 3 && resolveInput(inputs,"missing") == WAVE_MAPPER,
+          "match microphone by endpoint despite duplicate names");
+    selectInput(inputs, inputBase+1);
+    char uid[32]{}, name[32]{};
+    int deviceValue = 0;
+    check(voco_poll_event(uid,32,name,32,&deviceValue) == VOCO_EV_INPUT && string(uid) == "mic-b" &&
+          string(name) == "USB", "picker emits endpoint and label");
+    followCaption(15);
+    check(current.firstLine==12 && !current.expanded, "compact shows tail");
+    current.expanded = true;
+    followCaption(15);
+    recordingWheel(WHEEL_DELTA);
+    followCaption(20);
+    check(current.reviewing && current.firstLine==5, "reading position survives new audio");
+    recordingWheel(-10*WHEEL_DELTA);
+    check(!current.reviewing && current.firstLine==12, "resume on bottom");
+    current.expanded = false;
+    followCaption(20);
+    RECT client{12,8,448,115};
+    check(hudHit(client,{400,20}) && hudHit(client,{225,20}) && !hudHit(client,{40,65}),
+          "only microphone and expand intercept clicks");
+    current.id = 12;
+    current.phase = Session::Recording;
+    onResult({CAPTION,"旧的字幕","",11});
+    check(current.caption.empty(), "late caption ignored");
+    onResult({CAPTION,"仅供预览","",12});
+    check(current.caption == "仅供预览" && current.raw.empty() && current.phase == Session::Recording,
+          "preview does not finalize");
+    onResult({CAPTION,"前段","commit",12});
+    onResult({CAPTION,"后段","",12});
+    check(current.caption=="前段 后段" && current.captionOffset==96000 && current.raw.empty(),
+          "local previews append across six second windows");
+    mic = make_unique<MicStream>();
+    mic->device = {1,"mic-b","USB"};
+    audio = {1,2,3};
+    switchRecordingInput(inputs[0],11);
+    check(!warming && events.empty(), "stale microphone picker ignored");
+    switchRecordingInput(inputs[0],12);
+    check(voco_poll_event(uid,32,name,32,&deviceValue)==VOCO_EV_INPUT && string(uid)=="mic-b" &&
+          audio.size()==3 && current.id==12,"same device preserves audio");
+    switchInputFailed();
+    check(mic && audio.size()==3 && current.phase==Session::Recording,"failed switch retains recording");
+    endMic();
+    audio.clear();
+    voco_sync_input("", "", 0);
+    onResult({CAPTION,"隐藏","",12});
+    check(current.caption.empty(), "hidden preview ignored");
+    voco_sync_input("", "", 1);
+    current.phase = Session::Decoding;
+    onResult({CAPTION,"停录","",12});
+    check(current.caption.empty() && current.raw.empty(), "stopped caption ignored");
+    current = Session{};
     RAWKEYBOARD stroke{};
     stroke.VKey = VK_CONTROL;
     check(physicalKey(stroke) == 9, "left Ctrl");

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -90,7 +90,23 @@ static bool paste(const string& text) {
     return SendInput(UINT(actions.size()), actions.data(), sizeof(INPUT)) == actions.size();
 }
 #include "annotations.hpp"
+#include "recording_hud.hpp"
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (w == hud && current.phase == Session::Recording) {
+        RECT box{};
+        GetClientRect(w,&box);
+        InflateRect(&box,-12,-8);
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if (msg == WM_NCHITTEST) {
+            ScreenToClient(w,&p);
+            return hudHit(box,p) ? HTCLIENT : HTTRANSPARENT;
+        }
+        if (msg == WM_LBUTTONUP) { recordingClick(w,box,p); return 0; }
+        if (msg == WM_MOUSEWHEEL && current.expanded) {
+            recordingWheel(GET_WHEEL_DELTA_WPARAM(wp));
+            return 0;
+        }
+    }
     if (w == hud && speaking) {
         if (msg == WM_LBUTTONUP) {
             paused = !paused.load();
@@ -150,7 +166,10 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         wstring s(GetWindowTextLengthW(w) + 1, 0);
         GetWindowTextW(w, s.data(), int(s.size()));
         InflateRect(&r, -12, -8);
-        DrawTextW(dc, s.c_str(), -1, &r,
+        if (w == hud && current.phase == Session::Recording)
+            recordingText(dc, r, true);
+        else
+            DrawTextW(dc, s.c_str(), -1, &r,
                   DT_NOPREFIX | (w == hud ? DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS
                                           : DT_WORDBREAK | DT_EDITCONTROL));
         SelectObject(dc, old);
@@ -176,12 +195,25 @@ static void displayPanel(HWND w, const string& text, POINT at) {
     auto old = SelectObject(dc, uiFont);
     DrawTextW(dc, value.c_str(), -1, &rect,
               DT_CALCRECT | DT_NOPREFIX | (w == hud ? DT_SINGLELINE : DT_WORDBREAK));
+    bool recording = w == hud && current.phase == Session::Recording;
+    LONG recordingWidth = min(460L, a.right - a.left);
+    int extra = recording ? recordingText(dc, {12,8,recordingWidth-12,36}, false) : 0;
     SelectObject(dc, old);
     ReleaseDC(w, dc);
-    auto width = clamp(rect.right + 38, 132L, min(580L, a.right - a.left));
-    auto height = w == hud ? 44L : clamp(rect.bottom + 20, 42L, min(500L, a.bottom - a.top));
+    auto width = recording ? recordingWidth : clamp(rect.right + 38, 132L, min(580L, a.right - a.left));
+    auto height = w == hud ? 44L+extra : clamp(rect.bottom + 20, 42L, min(500L, a.bottom - a.top));
     int x = w == hud ? (a.left + a.right - width) / 2 : clamp(at.x, a.left, a.right - width);
     int y = w == hud ? a.bottom - height - 68 : clamp(at.y, a.top, a.bottom - height);
+    if (recording) {
+        static int anchoredSession = -1;
+        static POINT anchor{};
+        if (anchoredSession != current.id) {
+            anchoredSession = current.id;
+            anchor = {x, max(a.top, a.bottom-390)};
+        }
+        x = anchor.x;
+        y = anchor.y;
+    }
     SetWindowRgn(w, CreateRoundRectRgn(0, 0, width + 1, height + 1, 18, 18), FALSE);
     SetWindowPos(w, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     InvalidateRect(w, nullptr, FALSE);
@@ -218,13 +250,17 @@ static void trayMenu() {
     auto menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"打开 Voco 设置");
     AppendMenuW(menu, MF_STRING, 2, cfg.enabled ? L"暂停听写" : L"启用听写");
+    auto inputs = inputDevices();
+    AppendMenuW(menu, MF_POPUP, UINT_PTR(inputMenu(inputs)), L"麦克风");
     AppendMenuW(menu, MF_STRING, 3, L"收纳篮");
     AppendMenuW(menu, lastFinal.empty() ? MF_GRAYED : MF_STRING, 4, L"复制上一句");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (updates::state.phase == updates::Ready)
         AppendMenuW(menu, MF_STRING, 6, L"重启并更新");
     AppendMenuW(menu, MF_STRING, 5, L"退出 Voco");
-    switch (menuChoice(menu)) {
+    auto command = menuChoice(menu);
+    selectInput(inputs, command);
+    switch (command) {
     case 1:
         voco_show_main_window();
         break;
@@ -278,20 +314,25 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.offlineModel = cfg.offlineModel;
     voco_tts_stop();
     retryPath.clear();
-    micError = !startMic();
-    if (micError) {
+    if (!startMic()) {
+        if (!micUID.empty()) {
+            toast("所选麦克风不可用，请在托盘菜单重新选择");
+            return;
+        }
+        micError = true;
         toast("无法录音，请检查麦克风和系统隐私设置");
         return;
     }
+    micError = false;
     start.phase = Session::Recording;
     start.began = GetTickCount64();
     current = move(start);
     voco_preview_sound(0);
-    toast(mark          ? "正在标注 · 再按一次定位"
+    current.recordingTitle = mark ? "正在标注 · 再按一次定位"
           : rewrite     ? "说出改写要求 · 再按一次结束"
           : translation ? "翻译输入 · 再按一次结束"
-                        : "正在听写 · Esc 取消",
-          0);
+                        : "正在听写 · Esc 取消";
+    toast(current.recordingTitle, 0);
 }
 static void translateSelection() {
     if (current.phase != Session::Idle)
@@ -355,7 +396,9 @@ static void writingHotkeys() {
     }
 }
 static void tick() {
+    refreshRecordingHit();
     audioTick();
+    previewAudio();
     ULONGLONG now = GetTickCount64();
     updates::tick(now);
     observeEdit(now);
@@ -365,6 +408,10 @@ static void tick() {
             ShowWindow(hud, SW_HIDE);
         } else
             fail("请求超时，请重试");
+    }
+    if (choosingInput) {
+        gesture.esc = down(VK_ESCAPE);
+        return;
     }
     if (capturingKey || editor) {
         modifiers.interrupt();
@@ -442,6 +489,11 @@ static void tick() {
     g.esc = esc;
 }
 static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == pickInputMessage) {
+        auto inputs = inputDevices();
+        selectInput(inputs, menuChoice(inputMenu(inputs)));
+        return 0;
+    }
     if (msg == WM_INPUT)
         modifierInput(lp);
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && captureKey(wp, lp))

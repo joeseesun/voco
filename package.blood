@@ -29,6 +29,7 @@ Package {
                 "AVFoundation",
                 "Speech",
                 "CoreAudio",
+                "AudioToolbox",
                 "ApplicationServices",
                 "Security",
                 "QuartzCore",

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [OUTPUT]: 本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -154,6 +154,11 @@ struct Session {
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
     string raw, draft, selection, bundle;
+    string recordingTitle, caption, captionPrefix;
+    size_t nextCaption = 16000, lastVoice = 0, captionOffset = 0;
+    bool expanded = false, reviewing = false;
+    int firstLine = 0, wheel = 0;
+    ULONGLONG inputErrorUntil = 0;
 };
 static Session current;
 static int generation = 0;
@@ -164,6 +169,7 @@ static const int RECOGNIZED = 100, ANSWER = 101, CLOUD = 102;
 #include "models.hpp"
 #include "services.hpp"
 #include "reading.hpp"
+#include "microphone.hpp"
 #include "speech.hpp"
 #include "updater.hpp"
 #include "desktop.hpp"

@@ -1,6 +1,6 @@
 // [INPUT]: 录音引擎提供输入格式和每批音频。系统听写请求可为空。
-// [OUTPUT]: 录音中按需复制最近六秒供本地字幕使用。复用本句的转换缓冲，返回电平和单声道 16 kHz PCM。
-// [POS]: 每次录音单独持有。关闭时隔离晚到的音频，后续录音不共享转换器。
+// [OUTPUT]: 每个输入源独立转换至 16 kHz。切麦时转交整句录音和识别请求。按偏移取最多六秒预览。返回电平与单声道 PCM。
+// [POS]: 每个输入节点单独持有。关闭时隔离晚到的音频，后续录音不共享转换器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 #import <AVFoundation/AVFoundation.h>
@@ -15,7 +15,9 @@
 }
 - (instancetype)initWithInput:(AVAudioFormat *)input speech:(SFSpeechAudioBufferRecognitionRequest *)speech;
 - (double)consume:(AVAudioPCMBuffer *)buffer;
-- (NSData *)previewPCM;
+- (BOOL)takeOver:(VocoCaptureBuffer *)previous;
+- (NSData *)previewFrom:(NSUInteger)offset;
+- (NSUInteger)byteCount;
 - (NSData *)close;
 @end
 
@@ -36,7 +38,6 @@
     [_lock lock];
     @try {
         if (!_pcm || !buffer.frameLength || ![buffer.format isEqual:_converter.inputFormat]) return -1;
-        [_speech appendAudioPCMBuffer:buffer];
         AVAudioFrameCount cap = (AVAudioFrameCount)ceil(buffer.frameLength * (16000.0 / buffer.format.sampleRate)) + 64;
         if (_scratch.frameCapacity < cap)
             _scratch = [[AVAudioPCMBuffer alloc] initWithPCMFormat:_converter.outputFormat frameCapacity:cap];
@@ -51,6 +52,8 @@
                 return buffer;
             }];
         if (status == AVAudioConverterOutputStatus_Error || !_scratch.frameLength || !_scratch.int16ChannelData) return -1;
+        // 两支麦克风的原始采样率可以不同。整句只向 Apple 提交同一种格式。
+        [_speech appendAudioPCMBuffer:_scratch];
         const int16_t *samples = _scratch.int16ChannelData[0];
         AVAudioFrameCount count = _scratch.frameLength;
         [_pcm appendBytes:samples length:count*sizeof(*samples)];
@@ -62,12 +65,33 @@
         return sqrt(sum/count);
     } @finally { [_lock unlock]; }
 }
-- (NSData *)previewPCM {
+// ==== 新设备已送达有效音频才移交。预热样本和旧设备重叠，丢弃 ====
+- (BOOL)takeOver:(VocoCaptureBuffer *)previous {
+    if (!previous || previous == self) return NO;
+    [previous->_lock lock];
+    [_lock lock];
+    BOOL ready = previous->_pcm && _pcm.length && !_speech;
+    if (ready) {
+        _pcm = previous->_pcm;
+        _speech = previous->_speech;
+        previous->_pcm = nil;
+        previous->_speech = nil;
+    }
+    [_lock unlock];
+    [previous->_lock unlock];
+    return ready;
+}
+- (NSUInteger)byteCount {
+    [_lock lock];
+    NSUInteger bytes = _pcm.length;
+    [_lock unlock];
+    return bytes;
+}
+- (NSData *)previewFrom:(NSUInteger)offset {
     if (![_lock tryLock]) return nil;
     @try {
-        NSUInteger length = MIN(_pcm.length, 6 * 16000 * sizeof(int16_t));
-        if (length < 16000 * sizeof(int16_t)) return nil;
-        return [_pcm subdataWithRange:NSMakeRange(_pcm.length-length,length)];
+        if (offset >= _pcm.length || _pcm.length-offset < 32000) return nil;
+        return [_pcm subdataWithRange:NSMakeRange(offset,MIN(_pcm.length-offset,6*32000))];
     } @finally { [_lock unlock]; }
 }
 - (NSData *)close {

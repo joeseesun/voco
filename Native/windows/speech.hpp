@@ -1,14 +1,52 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-static HWAVEIN mic;
 struct Block {
     WAVEHDR h{};
     short samples[800];
 };
-static Block blocks[16];
-static size_t nextBlock;
+// ==== WinMM 持有缓冲地址。交换句柄所有者，不移动已提交的音频块 ====
+struct MicStream {
+    HWAVEIN handle{};
+    Block blocks[16]{};
+    size_t nextBlock = 0;
+    InputDevice device{};
+    bool start(const string& uid) {
+        WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
+        if (!openInput(handle,fmt,uid,device)) {
+            handle = nullptr;
+            return false;
+        }
+        for (auto& b : blocks) {
+            b.h.lpData = (char*)b.samples;
+            b.h.dwBufferLength = sizeof b.samples;
+            if (waveInPrepareHeader(handle,&b.h,sizeof b.h) || waveInAddBuffer(handle,&b.h,sizeof b.h))
+                return false;
+        }
+        return waveInStart(handle) == MMSYSERR_NOERROR;
+    }
+    void close(bool keep) {
+        if (!handle) return;
+        waveInReset(handle);
+        for (size_t i=0; i<16; i++) {
+            auto& b = blocks[(nextBlock+i)%16];
+            if (keep && (b.h.dwFlags & WHDR_DONE))
+                audio.insert(audio.end(), b.samples, b.samples+b.h.dwBytesRecorded/2);
+            if (b.h.dwFlags & WHDR_PREPARED)
+                waveInUnprepareHeader(handle,&b.h,sizeof b.h);
+        }
+        waveInClose(handle);
+        handle = nullptr;
+    }
+    ~MicStream() { close(false); }
+};
+static unique_ptr<MicStream> mic, warming;
+static InputDevice requestedInput;
+static ULONGLONG warmingUntil;
+static void showActiveInput() {
+    activeMic = mic->device.name.empty() ? "系统麦克风" : mic->device.name;
+}
 
 static ComPtr<IAudioEndpointVolume> mutedOutput;
 static void muteOutput() {
@@ -30,48 +68,71 @@ static void endMic() {
         mutedOutput->SetMute(FALSE, nullptr);
         mutedOutput.Reset();
     }
-    if (!mic)
-        return;
-    waveInReset(mic);
-    for (int i = 0; i < 16; i++) {
-        auto& b = blocks[(nextBlock + i) % 16];
-        if (b.h.dwFlags & WHDR_DONE)
-            audio.insert(audio.end(), b.samples, b.samples + b.h.dwBytesRecorded / 2);
-        if (b.h.dwFlags & WHDR_PREPARED)
-            waveInUnprepareHeader(mic, &b.h, sizeof b.h);
-    }
-    waveInClose(mic);
-    mic = nullptr;
+    warming.reset();
+    if (mic) mic->close(true);
+    mic.reset();
     level = 0;
 }
 static bool startMic() {
-    WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
-    if (waveInOpen(&mic, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-        mic = nullptr;
-        return false;
-    }
+    auto stream = make_unique<MicStream>();
+    if (!stream->start(micUID)) return false;
+    mic = std::move(stream);
     audio.clear();
-    nextBlock = 0;
-    for (auto& b : blocks)
-        b.h = {};
-    for (auto& b : blocks) {
-        b.h.lpData = (char*)b.samples;
-        b.h.dwBufferLength = sizeof b.samples;
-        if (waveInPrepareHeader(mic, &b.h, sizeof b.h) || waveInAddBuffer(mic, &b.h, sizeof b.h)) {
-            endMic();
-            return false;
-        }
-    }
-    if (waveInStart(mic)) {
-        endMic();
-        return false;
-    }
+    showActiveInput();
     muteOutput();
     return true;
 }
+
+static void switchInputFailed() {
+    warming.reset();
+    current.inputErrorUntil = GetTickCount64()+2000;
+    toast(current.recordingTitle,0);
+}
+static void switchRecordingInput(const InputDevice& item, int id) {
+    if (current.phase != Session::Recording || current.id != id || !mic || warming) return;
+    if (!item.uid.empty() && item.uid == mic->device.uid) {
+        emit(VOCO_EV_INPUT,item.uid,item.name);
+        return;
+    }
+    requestedInput = item;
+    warming = make_unique<MicStream>();
+    if (!warming->start(item.uid)) {
+        switchInputFailed();
+        return;
+    }
+    warmingUntil = GetTickCount64()+3000;
+    current.inputErrorUntil = 0;
+    toast(current.recordingTitle,0);
+}
+static void checkNewInput() {
+    if (!warming || !mic) return;
+    if (GetTickCount64() >= warmingUntil) { switchInputFailed(); return; }
+    if (!(warming->blocks[0].h.dwFlags & WHDR_DONE)) return;
+    // 新设备预热期间，旧设备仍在录音。丢弃重叠部分。
+    bool valid = false;
+    for (int i=0; i<16; i++) {
+        auto& header = warming->blocks[warming->nextBlock].h;
+        if (!(header.dwFlags & WHDR_DONE)) break;
+        valid |= header.dwBytesRecorded > 0;
+        header.dwBytesRecorded = 0;
+        if (waveInAddBuffer(warming->handle,&header,sizeof header)) { switchInputFailed(); return; }
+        warming->nextBlock = (warming->nextBlock+1)%16;
+    }
+    if (!valid) { switchInputFailed(); return; }
+    mic->close(true);
+    mic = std::move(warming);
+    showActiveInput();
+    emit(VOCO_EV_INPUT,requestedInput.uid,requestedInput.name);
+    toast(current.recordingTitle,0);
+}
 static void audioTick() {
+    checkNewInput();
+    if (current.inputErrorUntil && GetTickCount64() >= current.inputErrorUntil) {
+        current.inputErrorUntil = 0;
+        if (hud) InvalidateRect(hud,nullptr,FALSE);
+    }
     while (mic) {
-        auto& b = blocks[nextBlock];
+        auto& b = mic->blocks[mic->nextBlock];
         if (!(b.h.dwFlags & WHDR_DONE))
             break;
         auto n = b.h.dwBytesRecorded / 2;
@@ -80,13 +141,15 @@ static void audioTick() {
             peak = max(peak, abs(int(b.samples[i])));
         level = min(100, peak / 150);
         audio.insert(audio.end(), b.samples, b.samples + n);
+        if (peak >= 250)
+            current.lastVoice = audio.size();
         b.h.dwBytesRecorded = 0;
-        if (waveInAddBuffer(mic, &b.h, sizeof b.h)) {
+        if (waveInAddBuffer(mic->handle, &b.h, sizeof b.h)) {
             endMic();
             fail("麦克风已断开");
             return;
         }
-        nextBlock = (nextBlock + 1) % 16;
+        mic->nextBlock = (mic->nextBlock + 1) % 16;
         if (audio.size() >= 16000 * 300) {
             submit();
             break;
@@ -265,6 +328,29 @@ static string decode(const vector<short>& input, string lang, string size = "") 
         start = end;
     }
     return output;
+}
+// ==== 同时只排一个本地预览。音频和识别结果都不进入终稿队列 ====
+static constexpr int CAPTION = 104;
+static bool captionPending = false;
+static void previewAudio() {
+    if (!livePreview || captionPending || current.phase != Session::Recording ||
+        audio.size() < current.nextCaption || !current.lastVoice || audio.size()-current.lastVoice > 19200)
+        return;
+    current.nextCaption = audio.size() + 14400;
+    if (current.captionOffset+16000 > audio.size()) return;
+    if (current.captionOffset+192000 < audio.size()) {
+        current.captionOffset = audio.size()-96000;
+        if (!current.caption.empty()) current.captionPrefix = current.caption+" ";
+    }
+    if (!voco_sensevoice_ready() || (cfg.lang != "zh" && cfg.lang != "en" && cfg.lang != "ja" &&
+        cfg.lang != "ko" && cfg.lang != "yue" && cfg.lang != "auto"))
+        return;
+    size_t end = min(audio.size(), current.captionOffset+96000);
+    vector<short> part(audio.begin()+current.captionOffset, audio.begin()+end);
+    captionPending = true;
+    background([part = std::move(part), id = current.id, lang = cfg.lang] {
+        emit(CAPTION, decode(part, lang), part.size()==96000 ? "commit" : "", id);
+    });
 }
 static void recognize() {
     current.phase = Session::Decoding;
@@ -477,6 +563,18 @@ static string renderInstruction() {
            ". Style: " + (style.empty() ? "natural" : style) + ".";
 }
 static void onResult(Event e) {
+    if (e.kind == CAPTION) {
+        captionPending = false;
+        if (current.id == e.id && current.phase == Session::Recording && livePreview) {
+            if (!e.a.empty()) current.caption = current.captionPrefix + e.a;
+            if (e.b=="commit") {
+                if (!current.caption.empty()) current.captionPrefix = current.caption + " ";
+                current.captionOffset += 96000;
+            }
+            toast(current.recordingTitle, 0);
+        }
+        return;
+    }
     if (current.id != e.id)
         return;
     if (e.kind == ANSWER) {
