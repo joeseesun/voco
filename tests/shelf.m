@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: 离屏验证收纳篮开合、连发、改键和关闭。离屏截图替换系统采集接口。VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: 验证空闲时仅 Agent 请求也能唤醒隐藏窗口的事件循环。离屏验证收纳篮开合、连发、改键和关闭。离屏截图替换系统采集接口。VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: VOCO_SHOT_OFFSCREEN 隔离截图测试。用模拟授权替代系统请求。只供本地测试。与签名应用分开编译。
 // 离屏检查设置窗口的标题栏与内容拖动范围。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -35,7 +35,29 @@ static NSUInteger shotRequests;
 #include <assert.h>
 
 uint64_t blood_ui_set_visible(uint64_t host,uint64_t visible) { return 0; }
-uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) { return 0; }
+static int32_t agentPending;
+static unsigned agentTicks;
+int32_t voco_agent_pending(void) { return agentPending; }
+uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) {
+    if (host == 42 && kind == 1) agentTicks++;
+    return 0;
+}
+
+static void testAgentWake(void) {
+    assert(!voco_events_pending() && !g_ui_host && !g_quitting);
+    g_ui_host = 42;
+    g_first_tick_seen = YES;
+    voco_wake_if_needed();
+    assert(agentTicks == 0);
+    agentPending = 1;
+    voco_wake_if_needed();
+    assert(agentTicks == 1);
+    agentPending = 0;
+    voco_wake_if_needed();
+    assert(agentTicks == 1);
+    g_ui_host = 0;
+    g_first_tick_seen = NO;
+}
 
 static NSPasteboard *testBoard;
 static NSPasteboard *privateBoard(id obj, SEL op) { return testBoard; }
@@ -414,7 +436,7 @@ int main(void) {
         g_haptics_enabled = NO;
         g_sound_enabled = NO;
         if (getenv("VOCO_RECOVERY_OFFSCREEN")) { testRecovery(); [testBoard releaseGlobally]; return 0; }
-        if (getenv("VOCO_RUNTIME_OFFSCREEN")) { testRuntime(); [testBoard releaseGlobally]; return 0; }
+        if (getenv("VOCO_RUNTIME_OFFSCREEN")) { testAgentWake(); testRuntime(); [testBoard releaseGlobally]; return 0; }
         if (offscreen) { testShelfOffscreen(); testShelfList(); testSettingsShortcut(); testSettingsDrag(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
         // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。

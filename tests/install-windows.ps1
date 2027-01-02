@@ -1,5 +1,5 @@
 # [INPUT]: 已封装的 Inno Setup 安装程序和隔离的 Windows 桌面。
-# [OUTPUT]: 按进程和标题核验设置窗口。对比 1.1.5 增量升级与完整安装。验证后台启动、截图和卸载。
+# [OUTPUT]: 在设置窗口隐藏时检查本机读写状态。按进程和标题核验设置窗口。对比 1.1.5 增量升级与完整安装。验证后台启动、截图和卸载。
 # [POS]: 仅在隔离的持续集成主机上运行。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 param([string]$Installer, [string]$Build, [string]$Patch, [string]$Check)
@@ -83,6 +83,10 @@ $app = Start-Process "$dir\Voco.exe" -ArgumentList '--background' -PassThru
 try {
     Start-Sleep -Seconds 4
     if (![VocoWindow]::Matches($app.Id,$false)) { throw 'Settings not hidden' }
+    $access = & "$dir\voco-cli.exe" status --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$access.writable) { throw 'No agent response in background' }
+    if (![VocoWindow]::Matches($app.Id,$false)) { throw 'Agent opened settings' }
+    Write-Host 'PASS agent access in background'
     $again = Start-Process "$dir\Voco.exe" -PassThru
     if (!$again.WaitForExit(16000)) { throw 'Duplicate process still running' }
     Start-Sleep -Seconds 2

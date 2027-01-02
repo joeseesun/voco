@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 后台启动后使用已安装的 CLI 查询读写状态。模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -22,7 +22,7 @@ grep -E '[a-zA-Z]{3}' en.txt
 if voco --transcribe missing.wav; then exit 1; fi
 mkdir -p "$XDG_CONFIG_HOME/Voco"
 echo '{"auto":false}' > "$XDG_CONFIG_HOME/Voco/updates.json"
-echo '{"asr_terms":"开饭→开放","sound_enabled":false}' > "$XDG_CONFIG_HOME/Voco/config.json"
+echo '{"asr_terms":"开饭→开放","sound_enabled":false,"agent_access":true,"agent_write":true}' > "$XDG_CONFIG_HOME/Voco/config.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 voco --transcribe "$zh" | grep -F 开放
 pulseaudio --start --exit-idle-time=-1
@@ -141,6 +141,15 @@ for tab in history corrections writing models about annotation tts voice basic a
   voco --quit
   wait "$pid"
 done
+voco --background &
+pid=$!
+sleep 1
+wait_for idle
+sleep 1
+voco-cli status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["writable"]'
+echo 'PASS agent access in background'
+voco --quit
+wait "$pid"
 echo 'X11 passed'
 weston --backend=x11-backend.so --width=1024 --height=720 --use-pixman --socket=voco-test --idle-time=0 --log=weston.log &
 server=$!
