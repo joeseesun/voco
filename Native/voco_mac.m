@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -3071,12 +3071,22 @@ void voco_sync_history_json(const char *json_lines) {
     }
 }
 
-void voco_clear_audio(void) {
-    if (g_native.finishing || g_native.capturing) return;
-    for (NSString *key in voco_recording_keys()) voco_drop_recording(key);
+int32_t voco_valid_term(const char *word) {
+    return word && voco_plausible_term(@(word));
+}
+
+void voco_discard_latest(const char *next) {
+    g_probe_id++;
+    g_recent_span = nil;
     [g_wav_lock lock];
     g_last_wav = nil;
     [g_wav_lock unlock];
+}
+
+void voco_clear_audio(void) {
+    if (g_native.finishing || g_native.capturing) return;
+    for (NSString *key in voco_recording_keys()) voco_drop_recording(key);
+    voco_discard_latest(NULL);
 }
 
 void voco_retry_failed(int32_t index) {

@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 独立保存已学词，生成不覆盖手动规则的快照。
+// [OUTPUT]: 按原词对定位编辑目标。搜索两列。独立保存已学词，生成不覆盖手动规则的快照。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -79,6 +79,10 @@ fn change_dictionary(mut s: AppState, wrong: str, right: str) needs { voco.bridg
         if !s.cfg.auto_learn || manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms),wrong,right) { return }
     }
     let next = revise_dictionary(s.dictionary,wrong,right)
+    save_terms(mut s, move next)
+}
+
+fn save_terms(mut s: AppState, move next: Dictionary) needs { voco.bridge.VocoMac, std.sys.Env } {
     let json = std.json.encode_pretty(next)
     let ok = false
     voco.bridge.with_cstr(dictionary_path()) { pc =>
@@ -89,7 +93,7 @@ fn change_dictionary(mut s: AppState, wrong: str, right: str) needs { voco.bridg
     s.dictionary_write_failed = !ok
     if ok {
         s.dictionary = move next
-        if s.dictionary.entries.is_empty() { s.show_dictionary = false }
+        if s.dictionary.entries.is_empty() { s.terms = TermEditor {} }
         sync_native(s)
     }
 }
@@ -111,4 +115,136 @@ test "纠正只保存词对，去重、改回、忘记和手动词库优先" {
     assert(s.dictionary.entries.len()==1 && s.dictionary.entries[0].right=="Voco")
     s.cfg.auto_learn = false
     assert(active_dictionary(s).is_empty())
+}
+
+pub struct TermEditor {
+    pub search: str = ""
+    pub original: str = ""
+    pub previous: str = ""
+    pub wrong: str = ""
+    pub right: str = ""
+    pub removing: bool = false
+    pub error: str = ""
+}
+
+pub enum TermAction {
+    Search(str)
+    Open(u64, bool)
+    Wrong(str)
+    Right(str)
+    Cancel
+    Commit
+}
+
+pub fn term_hits(book: Dictionary, search: str) -> Vec<u64> {
+    let q = voco.core.to_ascii_lower(search.trim())
+    let hits: Vec<u64> = []
+    for i in 0..book.entries.len() {
+        let pair = book.entries[i]
+        if q.is_empty() || voco.core.to_ascii_lower(pair.wrong).contains(q) || voco.core.to_ascii_lower(pair.right).contains(q) {
+            hits.push(i)
+        }
+    }
+    move hits
+}
+
+fn valid_word(word: str) -> bool needs { voco.bridge.VocoMac } {
+    let ok = false
+    voco.bridge.with_cstr(word) { cs => ok = voco.bridge.VocoMac.valid_term(cs) != 0 }
+    ok
+}
+
+// ==== 手改只影响所选词对。自动学习另走合并与反向撤销。 ====
+fn edit_dictionary(s: AppState, mut next: Dictionary) -> str needs { voco.bridge.VocoMac } {
+    let draft = s.terms
+    let wrong = draft.wrong.trim()
+    let right = draft.right.trim()
+    if !draft.removing {
+        if wrong == right { return "错词和正确写法不能相同。" }
+        if !valid_word(wrong) || !valid_word(right) {
+            return "请用 2–6 个汉字或 2–20 个英文字母，避开常用虚词和数字。"
+        }
+        if manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms), wrong, right) {
+            return "与手动替换规则冲突，请先检查语音识别里的常用词。"
+        }
+    }
+    let found = false
+    for i in 0..s.dictionary.entries.len() {
+        let old = s.dictionary.entries[i]
+        if old.wrong == draft.original && old.right == draft.previous {
+            found = true
+            if !draft.removing {
+                next.entries.push(LearnedTerm { wrong: wrong.clone(), right: right.clone() })
+            }
+        } else {
+            if !draft.removing && (old.wrong == wrong || old.wrong == right || old.right == wrong) {
+                return "与已有词对重复或形成连续替换，请检查两列。"
+            }
+            next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone() })
+        }
+    }
+    if !found { return "这组词对已变化，请取消后重新选择。" }
+    ""
+}
+
+fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.VocoMac, std.sys.Env } {
+    if !s.dictionary_readable { return }
+    s.terms.error = ""
+    match move action {
+        .Search(q) => s.terms = TermEditor { search: move q }
+        .Open(i, removing) => {
+            if i >= s.dictionary.entries.len() { return }
+            let pair = s.dictionary.entries[i]
+            s.terms = TermEditor {
+                search: s.terms.search.clone(), removing,
+                original: pair.wrong.clone(), previous: pair.right.clone(),
+                wrong: pair.wrong.clone(), right: pair.right.clone()
+            }
+        }
+        .Wrong(value) => s.terms.wrong = move value
+        .Right(value) => s.terms.right = move value
+        .Cancel => s.terms = TermEditor { search: s.terms.search.clone() }
+        .Commit => {
+            if s.terms.original.is_empty() { return }
+            let next = Dictionary {}
+            let error = edit_dictionary(s, mut next)
+            if !error.is_empty() { s.terms.error = move error; return }
+            save_terms(mut s, move next)
+            if !s.dictionary_write_failed { s.terms = TermEditor { search: s.terms.search.clone() } }
+        }
+    }
+}
+
+test "暂停学习时能按两列搜索并编辑或移除指定词对，拒绝冲突和过期草稿" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let s = AppState {}
+        s.cfg.auto_learn = false
+        s.dictionary = revise_dictionary(s.dictionary, "乔母", "乔木")
+        s.dictionary = revise_dictionary(s.dictionary, "维可", "Voco")
+        update_terms(mut s, .Search(" vocO "))
+        assert(term_hits(s.dictionary, s.terms.search)[0] == 0)
+        assert(term_hits(s.dictionary, "母")[0] == 1)
+        update_terms(mut s, .Open(0, false))
+        update_terms(mut s, .Wrong("唯可"))
+        update_terms(mut s, .Right("VOCO"))
+        let edited = Dictionary {}
+        assert(edit_dictionary(s, mut edited).is_empty())
+        assert(edited.entries.len() == 2 && edited.entries[0].wrong == "唯可")
+        assert(edited.entries[0].right == "VOCO" && edited.entries[1].right == "乔木")
+        update_terms(mut s, .Wrong("乔母"))
+        let conflict = Dictionary {}
+        assert(!edit_dictionary(s, mut conflict).is_empty())
+        update_terms(mut s, .Right("42"))
+        let invalid = Dictionary {}
+        assert(!edit_dictionary(s, mut invalid).is_empty())
+        update_terms(mut s, .Open(0, true))
+        let removed = Dictionary {}
+        assert(edit_dictionary(s, mut removed).is_empty())
+        assert(removed.entries.len() == 1 && removed.entries[0].wrong == "乔母")
+        s.dictionary = move edited
+        let stale = Dictionary {}
+        assert(!edit_dictionary(s, mut stale).is_empty())
+        update_terms(mut s, .Cancel)
+        assert(s.terms.original.is_empty() && s.terms.search == " vocO ")
+    }
 }
