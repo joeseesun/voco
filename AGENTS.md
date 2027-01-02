@@ -53,7 +53,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - [Native/linux](Native/linux/AGENTS.md) 提供 Ubuntu x86_64 离线听写。DEB 和便携版按用户更新。X11 核对焦点，Wayland 手动复制。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
 - [Native/agent](Native/agent/AGENTS.md) 提供独立命令行、stdio MCP 和本机请求通道。
-- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。用户从菜单安装。它与原键盘共存。诊断版将投递阶段和结果写入 ~/Library/Logs/voco-palette.log，不保存正文。
+- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。默认安装并申请启用。用户停用后不再自动连接。它与原键盘共存。诊断版将投递阶段和结果写入 ~/Library/Logs/voco-palette.log，不保存正文。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
 - [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。

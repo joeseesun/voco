@@ -1,6 +1,6 @@
 // [INPUT]: 主包内的面板、用户输入源目录和系统注册回调。
 // [OUTPUT]: 校验签名后安装或升级。注册失败时还原原目录。
-// [POS]: 只由菜单操作触发。启用与选择交给 voco_palette.h。
+// [POS]: 启动和菜单共用。启用与选择交给 voco_palette.h。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>

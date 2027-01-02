@@ -1,4 +1,4 @@
-// [INPUT]: voco_caption.h 接续同次录音的预览。voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。所有 Mac 包接入更新器。先保留本机朗读插件。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [INPUT]: voco_caption.h 接续同次录音的预览。voco_hud.h 绘制字幕浮窗。默认安装并连接签名面板，尊重手动停用。所有 Mac 包接入更新器。先保留本机朗读插件。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
 // [OUTPUT]: 界面请求按票据传入超时秒数。复用起录时的受保护输入框检查。语境判断只在录音期间异步请求，停录只读已有结论。普通听写预览应用已启用的纠错词对，保留识别原文。支持翻译输入选择 Option 侧键。打开配置目录。拒绝输出超限的 AI 回复。按真实音频帧更新录音状态并拒绝全零样本。菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // 设置窗口仅从标题栏移动。内容拖动交给 Blood。
@@ -1288,11 +1288,6 @@ static void voco_restore_output_mute(VocoNative *s) {
     if ((self = [super init])) {
         _hud = [[VocoHUD alloc] init];
         vocoPaletteWatch();
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"--enable-palette"]) {
-            dispatch_async(dispatch_get_main_queue(),^{
-                if (!paletteSelected && vocoPaletteSource()) [self togglePalette];
-            });
-        }
         _axQueue = dispatch_queue_create("ai.qiaomu.voco.ax", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
         _liveText = @"";
         _committedLiveText = @"";
@@ -1619,41 +1614,24 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)toggleCollection { voco_push_event(VOCO_EV_SHELF_TOGGLE, NULL, NULL, 0); }
 
 - (void)installPalette {
-    BOOL existing=vocoPaletteSource()!=nil;
-    BOOL ok=paletteInstall(paletteEmbedded(),paletteFolder(),^BOOL(NSURL *url){
-        return TISRegisterInputSource((__bridge CFURLRef)url)==noErr;
-    });
-    if (!ok) { [self.hud toast:@"面板安装失败，请检查输入法目录和应用签名"]; return; }
-    if (existing) { [self.hud toast:@"面板已更新，重新登录后生效"]; return; }
-    if (!vocoPaletteSource()) { [self.hud toast:@"请重新登录后从菜单启用 Voco Palette"]; return; }
-    if (!paletteSelected) [self togglePalette];
+    if (!vocoPalettePrepare(paletteEmbedded(),paletteFolder(),YES)) {
+        [self.hud toast:@"面板安装失败，请检查输入法目录和应用签名"];
+    } else if (!vocoPaletteSource()) {
+        [self.hud toast:@"面板已安装，请重新登录"];
+    } else if (!paletteSelected) {
+        [self.hud toast:@"请按系统提示确认启用 Voco Palette"];
+    }
 }
 
 - (void)togglePalette {
+    if (!paletteSelected) { [self installPalette]; return; }
     id source=vocoPaletteSource();
-    if (!source) return;
-    TISInputSourceRef ref=(__bridge TISInputSourceRef)source;
-    [NSUserDefaults.standardUserDefaults setBool:paletteSelected forKey:paletteOff];
-    if (paletteSelected) {
-        if (TISDeselectInputSource(ref)!=noErr) {
-            [NSUserDefaults.standardUserDefaults setBool:NO forKey:paletteOff];
-            [self.hud toast:@"面板未能停用，请重试"];
-            return;
-        }
-        paletteSelected=NO;
+    if (source && TISDeselectInputSource((__bridge TISInputSourceRef)source)!=noErr) {
+        [self.hud toast:@"面板未能停用，请重试"];
         return;
     }
-    if (![paletteProperty(source,kTISPropertyInputSourceIsEnabled) boolValue]) {
-        if (TISEnableInputSource(ref)) { [self.hud toast:@"请在系统设置中启用 Voco Palette"]; return; }
-        for (int seconds=2;seconds<=60;seconds+=2) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-                if (!paletteSelected && [paletteProperty(vocoPaletteSource(),kTISPropertyInputSourceIsEnabled) boolValue])
-                    vocoPaletteRefresh();
-            });
-        }
-        return;
-    }
-    vocoPaletteRefresh();
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:paletteOff];
+    paletteSelected=NO;
 }
 - (void)onTogglePaste { voco_push_event(VOCO_EV_TOGGLE_PASTE, NULL, NULL, 0); }
 - (void)onToggleEnabled { voco_push_event(VOCO_EV_TOGGLE_ENABLED, NULL, NULL, 0); }
