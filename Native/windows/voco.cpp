@@ -1,7 +1,7 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 明确退出时安装已验证的更新。用状态位 18 报告队列。实现 voco_bridge.h 的 Windows
-// 入口和有序事件队列。 [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。 [PROTOCOL]: Update this
-// header on change, then check AGENTS.md
+// [OUTPUT]: 退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX
@@ -149,7 +149,7 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
-    bool continuation = false, preview = false, offlineModel = false;
+    bool preview = false, offlineModel = false;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
@@ -230,7 +230,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.volume = clamp(volume, 0, 2);
     cfg.cloud = backend == 2;
     cfg.offlineModel = backend == 3;
-    if (!enabled || (!learn && !(cfg.writing.contains("edit") && cfg.writing["edit"] == true)))
+    if (!enabled || !learn)
         recent = {};
     cfg.dictionary = parse(learned);
     cfg.proxy = proxy;

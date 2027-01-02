@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的 Ctrl 和写作组合键、托盘和计时器。
-// [OUTPUT]: 托盘提供重启更新。连接收纳篮、标注和播放控制。核验续改，预览选文翻译。
+// [OUTPUT]: 托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -52,7 +52,7 @@ static bool paste(const string& text) {
     if (!validTarget(current.target, current.focus) || down(VK_MENU) || down(VK_CONTROL) || down(VK_LWIN) ||
         down(VK_RWIN))
         return false;
-    if (!current.continuation && !current.selection.empty() && selected() != current.selection)
+    if (!current.selection.empty() && selected() != current.selection)
         return false;
     // 原生编辑框直接替换当前选区，避免输入法重解释 Unicode 按键。
     wchar_t name[128]{};
@@ -72,8 +72,6 @@ static bool paste(const string& text) {
             return false;
         return replaceEdit(input);
     }
-    if (current.continuation)
-        return false;
     recent = {};
     vector<INPUT> actions;
     for (auto ch : wide(text)) {
@@ -267,12 +265,8 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.bundle = utf(executable(start.target).filename());
     if (rewrite) {
         start.selection = selected();
-        if (start.selection.empty() && previousSentence(start.target, start.focus)) {
-            start.continuation = true;
-            start.selection = utf(recent.text);
-        }
         if (start.selection.empty()) {
-            toast("请选中文字，或在输入后 30 秒内将光标留在原句末尾");
+            toast("请先选中要改写的文字");
             return;
         }
     }
@@ -417,7 +411,6 @@ static void tick() {
             } else {
                 current.collect = true;
                 current.selection.clear();
-                current.continuation = false;
                 if (current.phase == Session::Recording)
                     submit();
                 else

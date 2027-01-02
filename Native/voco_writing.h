@@ -1,5 +1,5 @@
 // [INPUT]: 使用 Blood 的写作规则、前台应用标识和 AX 局部文字。
-// [OUTPUT]: 生成单句输出方案。校验原输入框、光标与上次交付的范围。
+// [OUTPUT]: 生成单句输出方案。替换译文前核验原输入框和选区。
 // [POS]: 原生层只保存运行快照。持久化、模型调用由 Blood 负责。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -48,7 +48,7 @@ static NSString *voco_phrase(NSString *text) {
 
 @interface VocoOutputPlan : NSObject
 @property(nonatomic,copy) NSString *target,*style,*input,*instruction;
-@property(nonatomic) BOOL preview, translating, editing, literal;
+@property(nonatomic) BOOL preview, translating, literal;
 @end
 @implementation VocoOutputPlan
 @end
@@ -77,33 +77,30 @@ static NSString *voco_output_instruction(VocoOutputPlan *plan) {
     return [NSString stringWithFormat:@"output:%@. Style: %@.",direction,plan.style ?: @"natural, preserving the speaker's tone"];
 }
 
-// ==== 仅保存最近一句的局部范围。改写前后都要求焦点、原文与光标一致 ====
+// ==== 仅在选中翻译时记录选区。替换前核对焦点、原文和范围 ====
 @interface VocoSpan : NSObject
 @property(nonatomic,strong) id field;
 @property(nonatomic) pid_t pid;
 @property(nonatomic,copy) NSString *text;
 @property(nonatomic) CFIndex start, count;
 @property(nonatomic) double deadline;
-@property(nonatomic) BOOL selected;
 @end
-static VocoSpan *g_recent_span;
 @implementation VocoSpan
-+ (instancetype)span:(NSString *)text field:(AXUIElementRef)field pid:(pid_t)pid selected:(BOOL)selected {
++ (instancetype)span:(NSString *)text field:(AXUIElementRef)field pid:(pid_t)pid {
     if (!field || !text.length || text.length>16000 || voco_ax_is_blocked(field) ||
         voco_ax_pid(field)!=pid || !voco_ax_is_input_role(voco_ax_string_attr(field,kAXRoleAttribute))) return nil;
     CFRange caret; CFIndex count;
     if (!voco_read_caret(field,&caret,&count)) return nil;
-    if (selected && (caret.length!=text.length || ![voco_read_span(field,caret.location,caret.length) isEqual:text])) return nil;
+    if (caret.length!=text.length || ![voco_read_span(field,caret.location,caret.length) isEqual:text]) return nil;
     VocoSpan *span=[self new];
-    span.pid=pid; span.field=(__bridge id)field; span.text=text; span.selected=selected;
-    span.start=caret.location; span.count=count-caret.length+text.length;
+    span.pid=pid; span.field=(__bridge id)field; span.text=text;
+    span.start=caret.location; span.count=count;
     span.deadline=CACurrentMediaTime()+30;
     return span;
 }
 - (BOOL)matches:(NSString *)text count:(CFIndex)count caret:(CFRange)caret {
     return count==self.count && [text isEqual:self.text] &&
-        caret.location==self.start+(self.selected ? 0 : self.text.length) &&
-        caret.length==(self.selected ? self.text.length : 0);
+        caret.location==self.start && caret.length==self.text.length;
 }
 - (BOOL)valid {
     if (CACurrentMediaTime()>self.deadline || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=self.pid) return NO;
@@ -119,17 +116,7 @@ static VocoSpan *g_recent_span;
     AXUIElementRef field=(__bridge AXUIElementRef)self.field;
     Boolean writable=false;
     if (AXUIElementIsAttributeSettable(field,kAXSelectedTextAttribute,&writable)!=kAXErrorSuccess || !writable) return NO;
-    if (!self.selected) {
-        CFRange range=CFRangeMake(self.start,self.text.length);
-        AXValueRef v=AXValueCreate(kAXValueCFRangeType,&range);
-        AXError err=AXUIElementSetAttributeValue(field,kAXSelectedTextRangeAttribute,v);
-        CFRelease(v);
-        if (err!=kAXErrorSuccess) return NO;
-        self.selected=YES;
-    }
     if (![self valid] || AXUIElementSetAttributeValue(field,kAXSelectedTextAttribute,(__bridge CFStringRef)value)!=kAXErrorSuccess) return NO;
-    self.count=self.count-(CFIndex)self.text.length+(CFIndex)value.length;
-    self.text=value; self.selected=NO; self.deadline=CACurrentMediaTime()+30;
     return YES;
 }
 @end

@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: Windows 写作快捷键需主动开启。保存翻译偏好、短语、应用规则与项目词典。
+// [OUTPUT]: Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与项目词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -20,7 +20,7 @@ pub struct Writing {
     pub voice: bool = true
     pub selection: bool = false
     pub paste: bool = true
-    pub edit: bool = true
+    pub edit: bool = false
     pub project: str = ""
     pub rules: Vec<WritingRule> = []
 }
@@ -65,7 +65,6 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
     if !exists && s.platform is .Windows {
         s.writing.voice = false
         s.writing.paste = false
-        s.writing.edit = false
     }
     if exists {
         let raw = std.sys.Fs.read_text(path) catch {
@@ -74,6 +73,7 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
         }
         s.writing = std.json.decode<Writing>(raw) catch { std.json.Bad { .. } => return }
     }
+    if s.platform is .Mac { s.writing.edit = false }
     s.tools.unavailable = false
     voco.bridge.with_cstr(std.json.encode_pretty(s.writing)) { cs => voco.bridge.VocoMac.writing_sync(cs) }
 }
@@ -215,9 +215,10 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
         .Target(v) => next.target = move v
         .Project(v) => next.project = move v
         .Toggle(i) => {
+            if i == 3 && !(s.platform is .Windows) { return }
             if i == 0 { next.voice = !next.voice }
             let win = ["Ctrl + Alt + T", "Ctrl + Alt + Y", "Ctrl + Alt + V", "Ctrl + Alt + E"]
-            if (s.platform is .Windows && i < 4 && s.cfg.read_hotkey == win[i]) || (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") || (i == 3 && s.cfg.read_hotkey == "⌃ ⌥ E") {
+            if (s.platform is .Windows && i < 4 && s.cfg.read_hotkey == win[i]) || (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") {
                 s.tools.status = "这个快捷键已用于朗读，请先到「朗读」更换快捷键"
                 return
             }
@@ -301,7 +302,7 @@ fn project_terms(w: Writing, bid: str) -> str {
 
 test "写作默认与应用项目覆盖不改变全局词典" {
     let w = Writing {}
-    assert(w.voice && !w.selection && w.edit && w.paste && w.target == "英语")
+    assert(w.voice && !w.selection && !w.edit && w.paste && w.target == "英语")
     w.project = "日常"
     w.rules.push(WritingRule { kind: 2, name: "日常", value: "维可=>维克" })
     w.rules.push(WritingRule { kind: 2, name: "开发", value: "维可=>Voco, Blood" })

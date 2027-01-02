@@ -1,6 +1,6 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
 // [OUTPUT]: 验证删除最新记录保留失败录音。
-// 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
+// 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../Native/windows/voco.cpp"
@@ -252,6 +252,8 @@ int wmain(int argc, wchar_t** argv) {
     current.focus = nullptr;
     check(!paste("wrong"), "changed focus blocks delivery");
     current.focus = edit;
+    cfg.learn = false;
+    cfg.writing["edit"] = true;
     check(paste(zh), "send Unicode to independent process");
     pump(500);
     wchar_t actual[5000]{};
@@ -259,15 +261,15 @@ int wmain(int argc, wchar_t** argv) {
     if (utf(actual) != zh)
         cout << "expected=" << zh << " actual=" << utf(actual) << endl;
     check(utf(actual) == zh, "exact text in external control");
-    check(previousSentence(edit, edit), "validate original caret and inserted text");
-    current.continuation = true;
+    check(!recent.focus, "rewrite shortcut alone never tracks delivered text");
     current.selection = zh;
-    check(paste("Voko"), "continue last sentence");
-    current.continuation = false;
+    check(!paste("Voko"), "caret alone cannot replace a previous sentence");
     current.selection.clear();
+    cfg.learn = true;
+    SendMessageW(edit, EM_SETSEL, 0, -1);
+    check(paste("Voko") && recent.focus == edit, "learn from explicit replacement");
     SendMessageW(edit, EM_SETSEL, 0, -1);
     SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"Voco");
-    check(!previousSentence(edit, edit), "never rewrite changed text");
     auto now = GetTickCount64();
     observeEdit(now);
     observeEdit(now + 1700);

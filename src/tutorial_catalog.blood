@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前键位、写作开关、听写去向和平台。
-// [OUTPUT]: Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对管理、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
+// [OUTPUT]: 改写只演示选文。Windows 教程按实际组合键筛选。首启只放三项。完整教程从选中改写开始，包含词对管理、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
 // [POS]: 示例只使用固定文案。真实录音、历史和密钥不进入教程。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -21,7 +21,7 @@ fn lesson(name: str, title: str, demo: Demo, a: str, b: str, c: str) -> Lesson {
 }
 
 fn guide_groups() -> Vec<str> {
-    ["选中改写", "常用操作", "听写与鼠标", "语音标注", "收纳篮", "翻译与续改", "写作工具", "朗读", "语音识别", "AI 模型", "最近输入", "通用设置"]
+    ["选中改写", "常用操作", "听写与鼠标", "语音标注", "收纳篮", "翻译与重贴", "写作工具", "朗读", "语音识别", "AI 模型", "最近输入", "通用设置"]
 }
 
 fn keyboard_lesson(s: voco.AppState, tap: bool) -> Lesson {
@@ -116,7 +116,6 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
                 lesson("开启快捷键","先选择 AI 服务",.Menu,"输入方式","写作快捷键","启用翻译或改写会发送文字给所选服务"),
                 lesson("翻译输入","按一次开始，再按一次翻译",.Change,"Ctrl + Alt + T","明天见。","See you tomorrow."),
                 lesson("选中翻译","先看译文再决定是否替换",.Menu,"Ctrl + Alt + Y","预览译文","复制或替换选文"),
-                lesson("续改","光标留在刚输入的句尾",.Menu,"Ctrl + Alt + E","说出修改要求","再按一次应用修改"),
                 lesson("重贴","按键后点击输入框",.Change,"Ctrl + Alt + V","上一句","明天见。")
             ]
             7 => return [
@@ -175,8 +174,7 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
             lesson("开启翻译", "主动翻译会发送文字给 AI 服务", .Switch, "输入方式 · 翻译输入", "翻译选中的文字，先预览译文", if mac && s.cfg.read_hotkey == "⌥ T" { "先在「朗读」更换冲突的快捷键" } else if mac { "选中后按 ⌥ T 预览译文" } else { "当前平台暂不支持" }),
             lesson("换语言", "录音时只换这一次", .Choices, "输入方式 · 翻译输入", "选择默认目标语言", "录音中点浮窗语言临时切换"),
             lesson("选中翻译", "选中文字，先看译文", .Change, writing_key(s, "⌥ T", s.writing.selection), "See you tomorrow.", "明天见。"),
-            lesson("重贴", "点进新的输入框，再贴一次", .Change, writing_key(s, "⌃ ⌥ V", s.writing.paste), "上一句  ·  明天见。", "明天见。"),
-            lesson("修改上一句", "输入后 30 秒内，说完再按一次", .Change, writing_key(s, "⌃ ⌥ E", s.writing.edit), "明天三点见。", "明天四点见。")
+            lesson("重贴", "点进新的输入框，再贴一次", .Change, writing_key(s, "⌃ ⌥ V", s.writing.paste), "上一句  ·  明天见。", "明天见。")
         ]
         6 => [
             lesson("快捷短语", "整句说出短语，自动展开", .Pair, "写作工具 · 快捷短语", "我的地址  →  中山路 18 号", "点「添加」，再说「我的地址」"),
