@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 验证安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 禁用联网检查并核对两种包的程序与启动器。验证安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -11,6 +11,7 @@ mkdir -p portable
 tar xzf release/*.tar.gz -C portable
 voco --version
 cmp /usr/lib/voco/voco portable/voco/voco
+cmp /usr/lib/voco/voco-bin portable/voco/voco-bin
 zh="$PWD/model/test_wavs/zh.wav"
 voco --transcribe "$zh" | tee zh.txt
 grep -P '\p{Han}' zh.txt
@@ -18,7 +19,7 @@ portable/voco/voco --transcribe model/test_wavs/en.wav | tee en.txt
 grep -E '[a-zA-Z]{3}' en.txt
 if voco --transcribe missing.wav; then exit 1; fi
 mkdir -p "$XDG_CONFIG_HOME/voco"
-printf '%s\n' '[voco]' 'terms=开饭 → 开放' 'paste=true' > "$XDG_CONFIG_HOME/voco/linux.ini"
+printf '%s\n' '[voco]' 'terms=开饭 → 开放' 'paste=true' 'updates=false' > "$XDG_CONFIG_HOME/voco/linux.ini"
 voco --transcribe "$zh" | grep -F 开放
 pulseaudio --start --exit-idle-time=-1
 pactl load-module module-null-sink sink_name=voco rate=16000 channels=1
