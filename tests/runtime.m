@@ -1,8 +1,70 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
+
+// ==== 模拟系统仍将被遮挡的窗口标记为已显示 ====
+@interface OccludedHUDPanel : NSPanel
+@property(nonatomic) NSUInteger orders;
+@property(nonatomic) BOOL pretendVisible;
+@end
+@implementation OccludedHUDPanel
+- (BOOL)isVisible { return self.pretendVisible || [super isVisible]; }
+- (BOOL)isOnActiveSpace { return YES; }
+- (NSWindowOcclusionState)occlusionState { return 0; }
+- (void)orderFrontRegardless { self.orders++; }
+@end
+
+static void testRecordingHUD(void) {
+    int32_t key = g_hotkey_mode, annotation = g_annotation_hotkey;
+    BOOL single = g_hotkey_single_tap, enabled = g_enabled;
+    g_hotkey_mode=0; g_annotation_hotkey=1; g_hotkey_single_tap=YES; g_enabled=YES;
+    AnnotationDictation *s=[AnnotationDictation alloc];
+    s.hud=[VocoHUD new];
+    assert(!s.hud.panel.canHide && !s.hud.panel.canBecomeKeyWindow);
+    assert(!s.hud.panel.hidesOnDeactivate && s.hud.panel.ignoresMouseEvents);
+    modifier(s,61,kCGEventFlagMaskAlternate,NSZeroPoint);
+    modifier(s,61,0,NSZeroPoint);
+    assert(s.capturing && s.locked && s.activeTrigger==2);
+    assert(s.hud.active && s.hud.bubble.mode==VocoBubbleRecord && s.hud.bubble.titleText.length);
+    assert(s.hud.panel.frame.size.height==36 && s.hud.panel.frame.size.width>100);
+    assert(!s.hud.panel.isVisible);
+    s.liveText=@"";
+    [s acceptCaption:@"过期" session:s.sessionId-1];
+    assert(!s.hud.bubble.bodyText.length);
+    [s acceptCaption:@"本地临时字幕" session:s.sessionId];
+    assert(!s.liveText.length && [s.hud.bubble.bodyText isEqual:@"本地临时字幕"]);
+    s.liveText=@"系统实时字幕";
+    [s showRecordingStatus];
+    [s acceptCaption:@"迟到" session:s.sessionId];
+    assert([s.hud.bubble.bodyText isEqual:s.liveText]);
+    s.finishing=YES; s.liveText=@"";
+    [s acceptCaption:@"停录" session:s.sessionId];
+    assert([s.hud.bubble.bodyText isEqual:@"系统实时字幕"]);
+    NSRect screens[]={NSMakeRect(-1920,80,1920,980),NSMakeRect(1512,-98,1920,1080)};
+    for (int i=0;i<2;i++) {
+        NSRect box=screens[i];
+        NSPoint p=NSMakePoint(NSMaxX(box)-1,NSMinY(box)+1);
+        NSRect frame=voco_bubble_rect(p,box,NSMakeSize(440,36),NSZeroRect);
+        assert(NSContainsRect(box,frame));
+        assert(NSContainsRect(box,voco_bubble_rect(p,box,NSMakeSize(440,36),screens[1-i])));
+    }
+    OccludedHUDPanel *occluded=[[OccludedHUDPanel alloc] initWithContentRect:s.hud.panel.frame
+        styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:YES];
+    occluded.pretendVisible=YES;
+    s.hud.panel=occluded;
+    s.hud.nextVisibilityCheck=0;
+    [s.hud moveNearCursor];
+    assert(occluded.orders==1);
+    [s.hud moveNearCursor];
+    assert(occluded.orders==1);
+    occluded.pretendVisible=NO;
+    assert(!occluded.visible);
+    s.hud.panel=nil;
+    g_hotkey_mode=key; g_annotation_hotkey=annotation; g_hotkey_single_tap=single; g_enabled=enabled;
+    puts("OK: right Option HUD before audio, visibility recovery, dual displays, fallback isolation");
+}
 
 static void testCapture(void) {
     for (NSNumber *rate in @[@16000,@44100,@48000]) {
@@ -17,7 +79,10 @@ static void testCapture(void) {
             double level = [capture consume:chunk];
             assert(level>0.12 && level<0.22);
         }
+        NSData *preview = [capture previewPCM];
         NSData *pcm = [capture close];
+        assert(preview.length && preview.length <= 6*32000 && ![capture previewPCM]);
+        assert([preview isEqual:[pcm subdataWithRange:NSMakeRange(pcm.length-preview.length,preview.length)]]);
         assert(fabs(pcm.length/2.0 - frames*16000.0/rate.doubleValue)<100);
         assert([capture consume:chunk]<0 && ![capture close]);
     }
@@ -140,7 +205,7 @@ static void testRuntimeQueue(void) {
 
 static void testRuntime(void) {
     method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)skipFront);
-    testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
+    testRecordingHUD(); testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
     testAsrProtocols(); testCleanup(); testDraftBridge(); testRecovery(); testQueueAndClipboard();
     testHistoryExport(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
     for (NSWindow *w in NSApp.windows) assert(!w.visible);
