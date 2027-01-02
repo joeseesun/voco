@@ -70,7 +70,7 @@ Version: $version-1
 Architecture: amd64
 Section: sound
 Priority: optional
-Maintainer: Voco <joe@qiaomu.ai>
+Maintainer: Voco <3236682+joeseesun@users.noreply.github.com>
 Homepage: https://voco.qiaomu.ai/
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libxtst6, libx11-6, pulseaudio-utils
