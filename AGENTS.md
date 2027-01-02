@@ -39,7 +39,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 
 - [src](src/AGENTS.md) 定义设置、状态、配置和服务。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
-- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。用户从菜单安装。它与原键盘共存。
+- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。用户从菜单安装。它与原键盘共存。诊断版将投递阶段和结果写入 ~/Library/Logs/voco-palette.log，不保存正文。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
 - [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。
