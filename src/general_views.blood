@@ -192,7 +192,7 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.row("ab_trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 draw_wordmark(p, s, mut v, "ab_name", 25.0)
                 v.row("ab_ver_b", ui.Box { w: .Hug, h: .Hug, style: ver_pill }) { mut v =>
-                    v.text("ab_ver", "v1.1.4", mut_st)
+                    v.text("ab_ver", "v1.1.5", mut_st)
                 }
             }
             v.text("ab_desc", "语音输入、翻译与朗读", sec_st)
