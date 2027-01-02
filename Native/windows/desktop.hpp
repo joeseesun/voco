@@ -276,6 +276,7 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.collect = cfg.collect && !mark && !rewrite;
     start.translation = translation;
     start.cloud = cfg.cloud;
+    start.offlineModel = cfg.offlineModel;
     voco_tts_stop();
     retryPath.clear();
     micError = !startMic();

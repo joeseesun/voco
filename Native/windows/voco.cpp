@@ -96,7 +96,7 @@ static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
     int key = 4, mark = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
-    bool learn = false, mute = false, hide = true;
+    bool learn = false, mute = false, hide = true, offlineModel = false;
     string lang, proxy;
     Json writing, dictionary;
 };
@@ -148,7 +148,7 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
-    bool continuation = false, preview = false;
+    bool continuation = false, preview = false, offlineModel = false;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
@@ -227,6 +227,9 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.soundStyle = clamp(style, 0, 4);
     cfg.volume = clamp(volume, 0, 2);
     cfg.cloud = backend == 2;
+    cfg.offlineModel = backend == 3;
+    if (!enabled || (!learn && !(cfg.writing.contains("edit") && cfg.writing["edit"] == true)))
+        recent = {};
     cfg.dictionary = parse(learned);
     cfg.proxy = proxy;
     if (!enabled && current.phase != Session::Idle)

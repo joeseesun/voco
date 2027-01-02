@@ -134,8 +134,12 @@ static string asBase64(const string& data) {
 }
 static string wav();
 void voco_cloud_asr_async(int id, const char* url, const char* proto, const char* secret, const char* model) {
-    if (current.id != id || !current.cloud || current.phase != Session::Decoding)
+    if (current.id != id || current.phase != Session::Decoding)
         return;
+    if (!current.cloud || current.offlineModel) {
+        fail("识别方式已更改，录音未上传");
+        return;
+    }
     background([id, u = string(url), p = string(proto), key = string(secret), m = string(model), data = wav(),
                 proxy = cfg.proxy] {
         string h = key.empty() ? "" : "Authorization: Bearer " + key + "\n";

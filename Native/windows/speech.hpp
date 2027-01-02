@@ -275,7 +275,7 @@ static void recognize() {
         fail("录音时间太短");
         return;
     }
-    if (current.cloud) {
+    if (current.cloud || current.offlineModel) {
         emit(VOCO_EV_CLOUD_ASR_REQ, "", "", current.id);
         return;
     }
@@ -290,6 +290,10 @@ void voco_local_asr_transcribe_async(int id, const char* engine, const char* pat
                                      const char* language, const char* words, const char*) {
     if (current.id != id || current.phase != Session::Decoding)
         return;
+    if (!current.offlineModel) {
+        fail("识别方式已更改，请重新听写");
+        return;
+    }
     auto file = fs::path(wide(path));
     if (string(engine) == "tinyasr") {
         auto lang = file.stem() == L"tinyasr-zh" ? "zh" : "en";
@@ -313,6 +317,7 @@ void voco_retry_last_audio() {
     current = Session{};
     current.id = ++generation;
     current.cloud = cfg.cloud;
+    current.offlineModel = cfg.offlineModel;
     current.began = GetTickCount64();
     recognize();
 }

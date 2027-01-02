@@ -145,6 +145,13 @@ int wmain(int argc, wchar_t** argv) {
           "negative monitor edge");
     mainWindow = CreateWindowExW(0, L"STATIC", L"Voco 测试", WS_POPUP, 0, 0, 20, 20, nullptr, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
+    voco_tts_hotkey("Alt + R");
+    check(voco_record_read_key(1) && captureKey(VK_F19, 0), "custom reading key");
+    check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_READ_KEY && value == 1 &&
+              string(a) == "F19",
+          "reading shortcut event");
+    voco_record_read_key(0);
+    voco_tts_hotkey("off");
     check(setClip("first"), "clipboard owner");
     int revision = voco_clipboard_revision();
     check(setClip("newer") && !voco_copy_result("old", revision), "preserve newer clipboard");
@@ -245,6 +252,14 @@ int wmain(int argc, wchar_t** argv) {
     check(paste("第一行\nSecond"), "replace selection");
     SendMessageW(edit, WM_GETTEXT, 5000, (LPARAM)actual);
     check(utf(actual) == "第一行\r\nSecond", "preserve multiline text");
+    current = {};
+    current.phase = Session::Decoding;
+    current.offlineModel = true;
+    current.id = 99;
+    auto tasks = pending.size();
+    voco_cloud_asr_async(99, "http://localhost", "openai", "", "");
+    check(pending.size() == tasks && current.phase == Session::Idle,
+          "offline session cannot switch to upload");
     PostMessageW(edit, WM_CLOSE, 0, 0);
     check(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "independent editor exited");
     CloseHandle(pi.hThread);
