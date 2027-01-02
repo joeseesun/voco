@@ -1,6 +1,7 @@
 # packaging/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- windows.iss 将 x64 应用、动态库与模型封装为当前用户的安装包。
 - windows.ps1 校验 Blood 和 Sherpa ONNX。编译 Windows 应用。
 - background.swift 用 AppKit 绘制灰阶纸雕、文字和声波。
 - layout.py 指定 ULMO 压缩。将图标与快捷方式对齐到背景。

@@ -1,11 +1,11 @@
-Voco 1.1.0 · Copyright (C) 2027 向阳乔木
+Voco 1.1.1 · Copyright (C) 2027 向阳乔木
 SPDX-License-Identifier: AGPL-3.0-only
-Source code: https://github.com/joeseesun/voco/tree/v1.1.0
+Source code: https://github.com/joeseesun/voco/tree/v1.1.1
 Voco is distributed without warranty. See LICENSE for terms.
 Includes portions of talpo (Talpo.txt) and Blood (Blood.txt,
 Blood-Third-Party.md, Unicode.txt). These retain their original licenses.
 
-SenseVoiceSmall (downloaded after launch), Alibaba Group (FunAudioLLM / FunASR).
+SenseVoiceSmall (bundled on Windows, downloaded on macOS), Alibaba Group (FunAudioLLM / FunASR).
 https://github.com/FunAudioLLM/SenseVoice
 Int8 ONNX conversion by the sherpa-onnx project, 2024-07-17.
 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
@@ -16,7 +16,7 @@ https://github.com/k2-fsa/sherpa-onnx
 ONNX Runtime, Microsoft Corporation, MIT (ONNXRuntime.txt).
 https://github.com/microsoft/onnxruntime
 
-Pokka Mini Web, pokka-core 1.0.8, Apache 2.0 (Pokka.txt).
+Mac only: Pokka Mini Web, pokka-core 1.0.8, Apache 2.0 (Pokka.txt).
 https://github.com/bgub/pokka/tree/8d1840109ff64c155fb13db591c2fbba710257be
 https://huggingface.co/bgub/pokka/tree/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-web
 The model includes assets/LICENSES.md, READINGS-LICENSES.txt and voices/ATTRIBUTION.md.
@@ -24,3 +24,6 @@ The model includes assets/LICENSES.md, READINGS-LICENSES.txt and voices/ATTRIBUT
 Optional local Apple Silicon builds only (not bundled in public installers): NeuTTS Mini 1, Neuphonic, SDK 2.0.1 (NeuTTS/LICENSE and NeuTTS/THIRD_PARTY_NOTICES.md).
 https://github.com/neuphonic/neutts
 See neutts/voices/VOICES.md in Resources for the stock voices.
+
+Windows: JSON for Modern C++ v3.12.0, Niels Lohmann, MIT (JSON.txt).
+https://github.com/nlohmann/json

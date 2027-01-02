@@ -1,6 +1,7 @@
 # assets/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- Voco.ico 和 comic.ico 提供两种 Windows 多分辨率图标。
 - icon.json 描述 Xcode 图标图层。构建时将图标源转换为灰阶 mark.png。
 - voco-icon-default.png 是金属 V 图标源。
 - voco-icon-default-256.png 供旧版工具链使用。

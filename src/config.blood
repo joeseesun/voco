@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -14,8 +14,7 @@ pub struct SavedProvider {
     pub effort: str = ""
 }
 
-/// Persisted to ~/Library/Application Support/Voco/config.json.
-/// API keys are NEVER stored in this struct or JSON file; they live strictly in macOS Keychain.
+/// 只持久化普通配置。密钥保存在系统凭据库。
 @derive(std.Json)
 pub struct AppConfig {
     // Basic
@@ -80,6 +79,8 @@ pub fn default_config() -> AppConfig {
 }
 
 pub fn config_dir() -> str needs { std.sys.Env } {
+    let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
+    if !local.is_empty() { return "${local}/Voco" }
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     if home.is_empty() {
         ".voco"
