@@ -6,19 +6,18 @@ namespace voco.ui_views
 
 fn external_asr_panel(p: Palette, d: voco.ExternalSettings, mut v: ui.View<voco.Msg>) {
     let card = st_card(p, mut v)
-    let field = st_field(p, mut v)
     let label = st_secondary(p, mut v)
     let muted = st_muted(p, mut v)
     v.col("external_asr", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
         v.text("title", "本机 Qwen3-ASR", label)
         v.row("model", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.field("path", "Qwen3-ASR 1.7B 或 0.6B 模型路径", d.model, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+            v.field("path", "Qwen3-ASR 1.7B 或 0.6B 模型路径", d.model, field_spec(p, mut v, d.model, 32.0)) { move val =>
                 .ExternalAsr(.EditModel(move val))
             }
             ghost_btn(p, mut v, "pick", "选择 GGUF", .ExternalAsr(.PickModel))
         }
         v.row("runner", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.field("path", "crispasr.exe 或兼容程序的完整路径", d.exe, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+            v.field("path", "crispasr.exe 或兼容程序的完整路径", d.exe, field_spec(p, mut v, d.exe, 32.0)) { move val =>
                 .ExternalAsr(.Exe(move val))
             }
             ghost_btn(p, mut v, "pick", "选择 EXE", .ExternalAsr(.PickExe))
@@ -31,7 +30,7 @@ fn external_asr_panel(p: Palette, d: voco.ExternalSettings, mut v: ui.View<voco.
                 quiet_btn(p, mut v, "use", "填入路径", .ExternalAsr(.Exe(path.clone())))
             }
         }
-        v.field("extra", "附加参数（可选），例如 --gpu-backend vulkan", d.extra, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+        v.field("extra", "附加参数（可选），例如 --gpu-backend vulkan", d.extra, field_spec(p, mut v, d.extra, 32.0)) { move val =>
             .ExternalAsr(.Extra(move val))
         }
         v.text("privacy", "仅选择可信程序。它会读取音频和已保存的常用词。", muted)

@@ -156,10 +156,9 @@ fn tts_credential(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, cur: v
     let label = st_label(p, mut v)
     if source is .Missing || replace {
         let hint = if replace { "输入新的密钥" } else if cur.id == "custom" { "不需要密钥时可留空" } else { "粘贴服务商提供的密钥（API Key）" }
-        let fld = st_field(p, mut v)
         v.row("key_edit", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
             v.text("label", if replace { "新密钥" } else { "API 密钥" }, label)
-            v.text_field("tts_key", hint, voco.masked_asr_key(s.tts_key_input), ui.FieldSpec { style: fld, h: .Fixed(32.0) }) { move change =>
+            v.text_field("tts_key", hint, voco.masked_asr_key(s.tts_key_input), field_spec(p, mut v, s.tts_key_input.value, 32.0)) { move change =>
                 .EditTtsKey(move change)
             }
             if replace { quiet_btn(p, mut v, "cancel", "取消", .TtsKeyMode(.View)) }

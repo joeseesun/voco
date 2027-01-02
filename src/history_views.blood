@@ -100,12 +100,11 @@ fn history_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let count = s.selection.rows.len()
     let hits = voco.core.filter_history(s.history.entries, s.edit_history_search).len()
     let muted = st_muted(p, mut v)
-    let field = st_field(p, mut v, s.edit_history_search.is_empty())
     let pad = ui.Insets { left: 26.0, right: 26.0, top: 2.0, bottom: 10.0 }
     v.col("history_tools", ui.Box { w: .Fill, gap: 10.0, pad }) { mut v =>
         v.row("search", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
             if s.history.entries.len() >= 4 || !s.edit_history_search.is_empty() {
-                v.field("hist_search", "搜索输入记录…", s.edit_history_search, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+                v.field("hist_search", "搜索输入记录…", s.edit_history_search, field_spec(p, mut v, s.edit_history_search, 32.0)) { move val =>
                     .EditField { field: .HistorySearch, value: move val }
                 }
             } else {

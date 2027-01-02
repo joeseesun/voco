@@ -66,7 +66,6 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let ok_st = st_ok(p, mut v)
     let card_st = st_card(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
-    let fld_st = st_field(p, mut v)
     let is_dark = s.cfg.theme == "dark"
     v.col("voice", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         if s.tab is .Voice {
@@ -200,7 +199,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     v.col("voc_card", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
                         v.col("voc_fc", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
                             v.text("voc_t", "常用词用逗号分隔。写「维可=>Voco」可自动替换错词。", sec_st)
-                            v.field("asr_terms", "Voco, DeepSeek, 维可=>Voco", s.edit_asr_terms, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                            v.field("asr_terms", "Voco, DeepSeek, 维可=>Voco", s.edit_asr_terms, field_spec(p, mut v, s.edit_asr_terms, 32.0)) { move val =>
                                 .EditField { field: .AsrTerms, value: move val }
                             }
                         }
@@ -254,7 +253,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     tts_speed(p, mut v, s.cfg.tts_rate)
                     if !local { divider(p, mut v, "key_div") }
                     if cur.id == "custom" {
-                        v.field("tts_base", "接口地址", s.edit_tts_base, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                        v.field("tts_base", "接口地址", s.edit_tts_base, field_spec(p, mut v, s.edit_tts_base, 32.0)) { move val =>
                             .EditField { field: .TtsBaseUrl, value: move val }
                         }
                     }
@@ -342,10 +341,9 @@ fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
         }
         if editing {
-            let fld = st_field(p, mut v)
             let masked = voco.masked_asr_key(s.asr_key_input)
             v.row("asr_krow", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                v.text_field("asr_key", "粘贴服务商提供的密钥（API Key）", masked, ui.FieldSpec { style: fld, h: .Fixed(36.0) }) { move change =>
+                v.text_field("asr_key", "粘贴服务商提供的密钥（API Key）", masked, field_spec(p, mut v, masked.value, 36.0)) { move change =>
                     .EditAsrKey(move change)
                 }
                 icon_ghost_lbl_btn(p, mut v, "btn_paste_ak", s.icons.paste.pick(s.cfg.theme == "dark"), "粘贴", .PasteAsrKey)

@@ -1,6 +1,7 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
 // [OUTPUT]: 可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
+// 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
@@ -65,6 +66,31 @@ test "设置导航离屏画面仅使用合成数据" {
                         engine:"tinyasr",path:"",runner_path:"builtin",size_mb:if j == 0 { 240 } else { 36 }
                         source:"Voco",note:"本地识别",installed:j < 2,downloadable:j == 2,ready:j < 2
                     })
+                }
+                if tab is .Corrections {
+                    let scene = ui.Scene.new<Msg>(w,h)
+                    s.history.save("帮我打开 codeex，再检查一下设置。")
+                    update_term_draft(mut s, .FromHistory(0))
+                    let frame = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                    let _ = sh.present_offscreen(mut scene,frame,false)
+                    assert(sh.screenshot("${dir}/${os}-correction.png"))
+                    let key = ui.key("root").child("pane").child("term_tools").child("pad")
+                    let .Some(r) = scene.rect_of(key) else { assert(false); return }
+                    // 合成文本的前四个汉字后是 codeex。使用离屏宿主的字形命中测试。
+                    let x = r.x + 63.0
+                    let y = r.y + 14.0
+                    for event in [ui.Input.Move { x, y }, ui.Input.Down { x, y },
+                        ui.Input.Move { x: x + 42.0, y }, ui.Input.Up { x: x + 42.0, y }] {
+                        scene.input_with(mut s, event, voco.ui_views.draw, |mut state, move msg, move cmds| {
+                            if msg is .Terms(action) { update_term_draft(mut state, action.clone()) }
+                            move cmds
+                        })
+                        let selected = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                        let _ = sh.present_offscreen(mut scene,selected,false)
+                    }
+                    assert(sh.screenshot("${dir}/${os}-selected.png"))
+                    assert(s.terms.wrong == "codeex" && s.terms.right.is_empty())
+                    update_term_draft(mut s, .Cancel)
                 }
                 let scene = ui.Scene.new<Msg>(w,h)
                 let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
