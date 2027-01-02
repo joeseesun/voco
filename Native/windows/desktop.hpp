@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 超过八行时转发滚轮和滑块拖动事件。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 录音时分开处理浮窗移动与字幕滚动。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -92,17 +92,22 @@ static bool paste(const string& text) {
 #include "annotations.hpp"
 #include "recording_hud.hpp"
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (w == hud && msg==WM_CAPTURECHANGED) current.draggingScroll=false;
+    if (w == hud && msg==WM_CAPTURECHANGED)
+        barPosition.tracking=barPosition.moved=current.draggingScroll=false;
     if (w == hud && current.phase == Session::Recording) {
         RECT box{};
         GetClientRect(w,&box);
         InflateRect(&box,-12,-8);
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-        if (msg == WM_NCHITTEST) {
+        if (msg==WM_SETCURSOR && LOWORD(lp)==HTCLIENT) {
+            GetCursorPos(&p);
             ScreenToClient(w,&p);
-            return hudHit(box,p) ? HTCLIENT : HTTRANSPARENT;
+            SetCursor(LoadCursorW(nullptr,canDragBar(box,p) ? IDC_SIZEALL : IDC_HAND));
+            return TRUE;
         }
+        static bool devicePressed;
         if (msg==WM_LBUTTONDOWN) {
+            devicePressed=false;
             auto track=captionTrack(box);
             if (PtInRect(&track,p)) {
                 auto thumb=captionThumb(box);
@@ -111,8 +116,20 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 current.thumbOffset=p.y>=thumb.top && p.y<thumb.bottom ? p.y-thumb.top : (thumb.bottom-thumb.top)/2;
                 SetCapture(w);
                 dragCaption(box,p.y);
-                return 0;
-            }
+            } else if (canDragBar(box,p)) {
+                barPosition.offset=p;
+                ClientToScreen(w,&p);
+                barPosition.press=p;
+                barPosition.tracking=true;
+                barPosition.moved=false;
+                SetCapture(w);
+            } else devicePressed=true;
+            return 0;
+        }
+        if (msg==WM_MOUSEMOVE && barPosition.tracking) {
+            ClientToScreen(w,&p);
+            moveRecordingBar(p);
+            return 0;
         }
         if (msg==WM_MOUSEMOVE && current.draggingScroll) {
             dragCaption(box,p.y);
@@ -120,10 +137,9 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg==WM_LBUTTONUP) {
             auto device=deviceRect(box);
-            if (current.draggingScroll) {
-                current.draggingScroll=false;
-                if (GetCapture()==w) ReleaseCapture();
-            } else if (PtInRect(&device,p)) inputPopup(w,device);
+            if (current.draggingScroll || barPosition.tracking) endBarDrag(true);
+            else if (devicePressed && PtInRect(&device,p)) inputPopup(w,device);
+            devicePressed=false;
             return 0;
         }
         if (msg==WM_MOUSEWHEEL && captionLines>8) {
@@ -211,6 +227,8 @@ static void displayPanel(HWND w, const string& text, POINT at) {
         return;
     auto value = wide(text);
     SetWindowTextW(w, value.c_str());
+    bool recording = w == hud && current.phase == Session::Recording;
+    if (recording) at=recordingOrigin(at);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mi);
     auto a = mi.rcWork;
@@ -219,7 +237,6 @@ static void displayPanel(HWND w, const string& text, POINT at) {
     auto old = SelectObject(dc, uiFont);
     DrawTextW(dc, value.c_str(), -1, &rect,
               DT_CALCRECT | DT_NOPREFIX | (w == hud ? DT_SINGLELINE : DT_WORDBREAK));
-    bool recording = w == hud && current.phase == Session::Recording;
     LONG recordingWidth = min(460L, a.right - a.left);
     int extra = recording ? recordingText(dc, {12,8,recordingWidth-12,36}, false) : 0;
     SelectObject(dc, old);
@@ -229,14 +246,9 @@ static void displayPanel(HWND w, const string& text, POINT at) {
     int x = w == hud ? (a.left + a.right - width) / 2 : clamp(at.x, a.left, a.right - width);
     int y = w == hud ? a.bottom - height - 68 : clamp(at.y, a.top, a.bottom - height);
     if (recording) {
-        static int anchoredSession = -1;
-        static POINT anchor{};
-        if (anchoredSession != current.id) {
-            anchoredSession = current.id;
-            anchor = {x, max(a.top, a.bottom-390)};
-        }
-        x = anchor.x;
-        y = anchor.y;
+        POINT top=fitRecording(at,a,width,height);
+        x=top.x;
+        y=top.y;
     }
     SetWindowRgn(w, CreateRoundRectRgn(0, 0, width + 1, height + 1, 18, 18), FALSE);
     SetWindowPos(w, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -420,7 +432,15 @@ static void writingHotkeys() {
     }
 }
 static void tick() {
-    refreshRecordingHit();
+    // 非激活浮窗在指针越界时收不到部分鼠标消息。
+    if (barPosition.tracking || current.draggingScroll) {
+        if (current.phase!=Session::Recording || !down(VK_LBUTTON))
+            endBarDrag(current.phase==Session::Recording);
+        else if (barPosition.tracking) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor)) moveRecordingBar(cursor);
+        }
+    }
     audioTick();
     previewAudio();
     ULONGLONG now = GetTickCount64();
@@ -451,7 +471,7 @@ static void tick() {
     POINT pos{};
     GetCursorPos(&pos);
     shelfTick(pos, now, left, shelf.open && down(VK_ESCAPE));
-    if (shelf.hit >= 0 || shelf.busy || WindowFromPoint(pos) == shelf.window ||
+    if (barPosition.tracking || current.draggingScroll || shelf.hit >= 0 || shelf.busy || WindowFromPoint(pos) == shelf.window ||
         notes.count(WindowFromPoint(pos)) || WindowFromPoint(pos) == hud) {
         left = false;
         g.leftAt = now;

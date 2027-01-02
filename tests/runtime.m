@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -58,19 +58,21 @@ static void testCaptionReview(VocoNative *s) {
     __block int picks=0;
     view.pickMicrophone=^{ picks++; };
     NSPoint body=NSMakePoint(50,47);
-    assert(![view interactiveAt:body]);
+    assert([view canDragBarAt:body]);
     [view clickRecordingAt:body];
     assert(!view.canScroll && !picks);
+    assert(![view canDragBarAt:captionCenter(view.microphoneRect)]);
     [view clickRecordingAt:captionCenter(view.microphoneRect)];
     assert(picks==1 && !view.canScroll);
     s.liveText=@"下周六我们早点出门，九点前到湖边。先沿着东岸慢慢走，路过木桥时停一停，看看水里的倒影。上次去的时候，岸边的樱花还没开，这次应该刚好。记得带上相机和那本新书。中午去南门外的面馆吃饭，下午如果下雨，就去街角的咖啡店坐一会儿。我已经订好了靠窗的位置，那里正对着一排梧桐树。傍晚如果天晴，再绕到西边的小山上看日落。回来时我们坐地铁，出站后走十分钟就能到家。周日早上我们可以把拍到的照片都整理一下，挑几张好看的洗出来，给朋友们寄明信片。要是天气好，下午再一起去打球。";
     [s showRecordingStatus];
-    assert([view interactiveAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
+    assert([view canDragBarAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
     assert(NSHeight(view.bounds)==42+8*21 && !NSIsEmptyRect(view.scrollThumb));
     assert(!NSIntersectsRect(view.microphoneRect,view.scrollTrack));
-    assert(![view interactiveAt:NSMakePoint(20,NSHeight(view.bounds)-18)]);
-    assert(![view interactiveAt:NSMakePoint(184,NSHeight(view.bounds)-18)]);
+    assert([view canDragBarAt:NSMakePoint(20,NSHeight(view.bounds)-18)]);
+    assert([view canDragBarAt:NSMakePoint(184,NSHeight(view.bounds)-18)]);
     assert(NSMinY(view.scrollThumb)==NSMinY(view.scrollTrack));
+    assert(![view canDragBarAt:captionCenter(view.scrollThumb)]);
     [view clickRecordingAt:captionCenter(view.scrollThumb)];
     assert(view.draggingScroll);
     [view dragScrollTo:NSMaxY(view.scrollTrack)];
@@ -88,7 +90,7 @@ static void testCaptionReview(VocoNative *s) {
     saveCaption(view,@"follow.png");
     [view scrollLines:3]; [view scrollLines:-20];
     assert(!view.reviewing);
-    assert(view.captionLines.count==8 && [view interactiveAt:body]);
+    assert(view.captionLines.count==8 && [view canDragBarAt:body]);
     view.pickMicrophone=nil;
     VocoMicMenu *menu=voco_input_menu(@[],0);
     s.recordingMenu=menu;
@@ -101,7 +103,7 @@ static void testCaptionReview(VocoNative *s) {
     [s inputUnavailable];
     assert(view.inputNotice.length && s.capturing && !s.finishing && !s.warmingEngine);
     view.inputNotice=nil;
-    puts("OK: microphone hit area, click through, scroll lock, drag, resume");
+    puts("OK: microphone hit area, bar drag area, scroll lock, drag, resume");
 }
 
 static void testCaptionLayout(VocoNative *s) {
@@ -132,7 +134,7 @@ static void testCaptionLayout(VocoNative *s) {
             s.liveText=@"这是一个什么样的天气情况下发生的事情啊？我不知道未来会发生什么，但是我现在觉得我有点想用 Claude 做一个新的好玩的工具。今天早晨我们去散步，然后去看书。";
             [s showRecordingStatus];
             assert(view.captionLines.count==4 && NSHeight(view.bounds)==126 && NSIsEmptyRect(view.scrollTrack));
-            assert(![view interactiveAt:NSMakePoint(20,30)]);
+            assert([view canDragBarAt:NSMakePoint(20,30)]);
             saveCaption(view,@"four.png");
         }
     }
@@ -140,6 +142,41 @@ static void testCaptionLayout(VocoNative *s) {
     assert(!view.draggingScroll && !view.reviewing);
     voco_sync_input("","",1);
     g_dark_theme = dark;
+}
+
+// ==== 只向离屏窗口传递本地事件，偏好写入测试进程的私有目录 ====
+static NSEvent *barMouse(VocoHUD *hud,NSEventType type,NSPoint point) {
+    return [NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:0
+        windowNumber:hud.panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+}
+static void testRecordingDrag(VocoHUD *hud) {
+    VocoBubbleView *view=hud.bubble;
+    assert(!hud.panel.ignoresMouseEvents && !hud.panel.canBecomeKeyWindow);
+    NSPoint local=NSMakePoint(42,18);
+    NSRect original=hud.panel.frame;
+    [view mouseDown:barMouse(hud,NSEventTypeLeftMouseDown,local)];
+    assert(view.trackingBar);
+    [view mouseDragged:barMouse(hud,NSEventTypeLeftMouseDragged,NSMakePoint(43,18))];
+    [view mouseUp:barMouse(hud,NSEventTypeLeftMouseUp,local)];
+    assert(!view.trackingBar && !view.barPosition && NSEqualRects(original,hud.panel.frame));
+    NSRect area=NSInsetRect(NSScreen.mainScreen.visibleFrame,6,6);
+    NSPoint top=NSMakePoint(NSMinX(area)+25,NSMaxY(area)-30);
+    if (fabs(NSMinX(original)-top.x)<10) top.x+=20;
+    NSPoint at=NSMakePoint(top.x+42,top.y-18);
+    [view mouseDown:barMouse(hud,NSEventTypeLeftMouseDown,local)];
+    [view mouseDragged:barMouse(hud,NSEventTypeLeftMouseDragged,[hud.panel convertPointFromScreen:at])];
+    assert(view.movingBar && NSMinX(hud.panel.frame)==top.x && NSMaxY(hud.panel.frame)==top.y);
+    [view mouseUp:barMouse(hud,NSEventTypeLeftMouseUp,local)];
+    assert(!view.movingBar && !view.trackingBar);
+    VocoHUD *next=[VocoHUD new];
+    [next showMode:VocoBubbleRecord title:@"听写中" body:@"一段文字。\n第二段。" accent:nil];
+    assert(NSMinX(next.panel.frame)==top.x && NSMaxY(next.panel.frame)==top.y);
+    assert(NSHeight(next.panel.frame)>NSHeight(original));
+    [next hide];
+    assert(next.panel.ignoresMouseEvents);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:vocoRecordingPositionKey];
+    view.barPosition=nil;
+    puts("OK: move recording bar, ignore jitter, restore top edge after resize and restart");
 }
 
 static void testRecordingHUD(void) {
@@ -156,6 +193,7 @@ static void testRecordingHUD(void) {
     assert(s.hud.active && s.hud.bubble.mode==VocoBubbleRecord && s.hud.bubble.titleText.length);
     assert(s.hud.panel.frame.size.height==36 && s.hud.panel.frame.size.width>100);
     assert(!s.hud.panel.isVisible);
+    testRecordingDrag(s.hud);
     s.liveText=@"";
     [s acceptCaption:@"过期" session:s.sessionId-1];
     assert(!s.hud.bubble.bodyText.length);
@@ -178,6 +216,7 @@ static void testRecordingHUD(void) {
         NSPoint p=NSMakePoint(NSMaxX(box)-1,NSMinY(box)+1);
         NSRect frame=voco_bubble_rect(p,box,NSMakeSize(440,36),NSZeroRect);
         assert(NSContainsRect(box,frame));
+        assert(NSContainsRect(box,voco_recording_frame(p,box,NSMakeSize(368,210))));
         assert(NSContainsRect(box,voco_bubble_rect(p,box,NSMakeSize(440,36),screens[1-i])));
     }
     OccludedHUDPanel *occluded=[[OccludedHUDPanel alloc] initWithContentRect:s.hud.panel.frame

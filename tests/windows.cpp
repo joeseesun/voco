@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -73,15 +73,18 @@ int wmain(int argc, wchar_t** argv) {
     recordingWheel(-10*WHEEL_DELTA);
     check(!current.reviewing && current.firstLine==12, "resume on bottom");
     RECT client{12,8,448,235};
-    check(hudHit(client,{400,20}) && !hudHit(client,{30,20}) && hudHit(client,{40,65}),
-          "long caption allows review only inside text and keeps header clear");
+    check(!canDragBar(client,{400,20}) && canDragBar(client,{30,20}) && canDragBar(client,{40,65}),
+          "drag on status and body, keep microphone separate");
+    auto corner=fitRecording({-2100,880},{-1920,40,0,900},460,226);
+    check(corner.x==-1920 && corner.y==674, "recording fits secondary monitor after growth");
     auto track = captionTrack(client);
+    check(!canDragBar(client,{track.left,track.top}), "slider excludes bar drag");
     dragCaption(client,track.top);
     check(current.reviewing && current.firstLine==0, "drag to start");
     dragCaption(client,track.bottom);
     check(!current.reviewing && current.firstLine==12, "drag to bottom resumes");
     followCaption(4);
-    check(!current.reviewing && !hudHit(client,{40,65}), "short preview passes clicks through");
+    check(!current.reviewing && canDragBar(client,{40,65}), "drag short preview");
     current.id = 12;
     current.phase = Session::Recording;
     onResult({CAPTION,"旧的字幕","",11});
