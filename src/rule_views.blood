@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
-// [OUTPUT]: 显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [OUTPUT]: 点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
 // [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -43,10 +43,10 @@ fn rule_header(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let panel = s.tools.panel
     let title = rule_font(mut v,p.text,17.0)
     let editing = !r.value.is_empty()
-    if !editing && !has_rules(s) { return }
+    if !editing && !has_rules(s) && s.tools.suggested.is_empty() { return }
     v.row("rule_header",ui.Box { w:.Fill,align:.Center,gap:9.0,pad:ui.Insets { left:26.0,right:26.0,top:8.0,bottom:10.0 } }) { mut v =>
         if !editing {
-            v.text("title","我的应用",title)
+            v.text("title",if s.tools.suggested.is_empty() { "我的应用" } else { "快速添加" },title)
             v.spacer("fill",.Fill,.Fixed(1.0))
             primary_btn(p,mut v,"add","＋ 添加应用",.Write(.PickApp))
         } else if !panel.is_empty() {
@@ -160,13 +160,39 @@ fn model_label(s: voco.AppState, m: voco.RuleModel) -> str {
     m.model.clone()
 }
 
+fn suggested_apps(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let tile = v.style(ui.Style { bg:.Some(p.surface),hover_bg:.Some(p.surface_hover),pressed_bg:.Some(p.surface_press),radius:12.0 })
+    let title = rule_font(mut v,p.text,12.0)
+    v.row("suggestions",ui.Box { w:.Fill,gap:8.0 }) { mut v =>
+        for i in 0..5u64 {
+            if i >= s.tools.suggested.len() { v.spacer("gap_${i}",.Fill,.Fixed(1.0)); continue }
+            let item = s.tools.suggested[i]
+            let name = rule_fit(mut v,item.name,80.0,12.0)
+            v.col("app_${i}",ui.Box { w:.Fill,h:.Fixed(86.0),align:.Center,justify:.Center,gap:7.0,style:tile }) { mut v =>
+                draw_icon(mut v,"icon",voco.rule_icon(s,item.app),38.0)
+                v.text("name",name,title)
+            }
+            v.on_click(.Write(.ChooseApp(item.name.clone(),item.app.clone())))
+            v.describe_label("为${item.name}设置应用规则")
+        }
+    }
+    if has_rules(s) {
+        group_label(p,mut v,"mine","我的应用")
+    } else {
+        caption(p,mut v,"tip","选一个应用，设置听写场景和模型。也可以在录音条直接切换场景。")
+    }
+}
+
 fn rule_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let list = st_card_grouped(p,mut v)
     let line = v.style(ui.Style { hover_bg:.Some(p.surface),pressed_bg:.Some(p.surface_press),radius:9.0 })
     let title = rule_font(mut v,p.text,14.0)
     let note = st_muted(p,mut v)
     let label = st_body(p,mut v)
-    if !has_rules(s) {
+    if !s.tools.suggested.is_empty() {
+        suggested_apps(p,s,mut v)
+        if !has_rules(s) { return }
+    } else if !has_rules(s) {
         v.col("empty",ui.Box { w:.Fill,gap:14.0,align:.Center,pad:ui.Insets.xy(0.0,63.0) }) { mut v =>
             v.row("demo",ui.Box { w:.Fill,justify:.Center,gap:16.0 }) { mut v =>
                 for id in ["chat","writing","code"] {
@@ -358,5 +384,26 @@ test "两平台小窗口点选场景和翻译模型，保持转写选择" {
         }
         assert(s.tools.draft.scene == "chat" && s.tools.draft.asr.model == "apple")
         assert(s.tools.draft.translation.model == "deepseek-v4-pro")
+    }
+}
+
+test "快速添加在小窗口直接点选第五个图标，保留添加应用入口" {
+    let pane = ui.key("root").child("pane")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let s = voco.AppState { tab:.Rules,platform:platform,has_mic:true,has_ax:true }
+        for i in 0..5u64 { s.tools.suggested.push(voco.AppChoice { app:"demo${i}",name:"Antigravity" }) }
+        let _ = scene.step_with(s,mut shell,text,draw)
+        assert(scene.rect_of(pane.child("rule_header").child("add")) is .Some(_))
+        let row = pane.child(tab_name(.Rules)).child("body_inner").child("suggestions")
+        let .Some(r) = scene.rect_of(row.child("app_4")) else { assert(false); return }
+        let click = shelf_click(r)
+        let _ = click.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+            if msg is .Write(.ChooseApp(name,app)) { state.basic_status = "${name}/${app}" }
+            move cmds
+        })
+        assert(s.basic_status=="Antigravity/demo4" && s.writing.rules.is_empty())
     }
 }

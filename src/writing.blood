@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -39,6 +39,8 @@ pub struct WritingEditor {
     pub asr_ids: Vec<str> = []
     pub revision: u64 = 0
     pub icons: Vec<RuleIcon> = []
+    pub candidates: Vec<AppChoice> = []
+    pub suggested: Vec<AppChoice> = []
 }
 
 pub enum WritingAction {
@@ -53,6 +55,7 @@ pub enum WritingAction {
     AddCorrection
     RemoveCorrection(u64)
     PickApp
+    ChooseApp(str,str)
     Panel(str)
     Model(str,str,str)
     Scene(str)
@@ -191,6 +194,18 @@ pub fn writing_key_owner(s: AppState, key: str) -> str {
     ""
 }
 
+fn choose_rule_app(mut s: AppState, name: str, app: str) {
+    if name.trim().is_empty() || app.is_empty() { return }
+    for i in 0..s.writing.rules.len() {
+        let r = s.writing.rules[i]
+        if r.kind == 1 && same_app(r.value,app) {
+            edit_rule(mut s.tools,r,i)
+            return
+        }
+    }
+    edit_rule(mut s.tools,WritingRule { kind:1,name:name.clone(),value:app.clone() },99999)
+}
+
 fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.Env, voco.bridge.VocoMac } {
     let t = s.tools.draft.kind
     let removing = s.tools.removing
@@ -218,20 +233,14 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             }
             return
         }
+        .ChooseApp(name,app) => { choose_rule_app(mut s,name,app); return }
         .PickApp => {
             let buf: Vec<u8> = Vec.filled(2048, 0)
             let n = voco.bridge.VocoMac.pick_application(buf.view_of(), 2048)
             if n > 0 {
                 let data = voco.bridge.buf_to_str(buf.view_of(), n)
                 let parts = data.split("\n")
-                if parts.len() == 2 {
-                    s.tools.panel = ""
-                    s.tools.editing = 99999
-                    s.tools.draft = WritingRule { kind: 1, name: parts[0].clone(), value: parts[1].clone() }
-                    for i in 0..s.writing.rules.len() {
-                        if same_rule(s.tools.draft,s.writing.rules[i]) { edit_rule(mut s.tools, s.writing.rules[i], i) }
-                    }
-                }
+                if parts.len() == 2 { choose_rule_app(mut s,parts[0],parts[1]) }
             }
             return
         }

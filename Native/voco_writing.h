@@ -1,5 +1,5 @@
 // [INPUT]: 使用 Blood 的写作规则、前台应用标识和 AX 局部文字。
-// [OUTPUT]: 锁定本句场景、转写模型和翻译模型。按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
+// [OUTPUT]: 列出正在运行的桌面应用和已安装常用工具。锁定本句场景、转写模型和翻译模型。按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
 // [POS]: 原生层只保存运行快照。持久化、模型调用由 Blood 负责。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -15,6 +15,45 @@ void voco_writing_sync(const char *json) {
     id data=[NSJSONSerialization JSONObjectWithData:[@(json ?: "") dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if ([data isKindOfClass:NSDictionary.class]) g_writing=data;
 }
+// ==== 仅查询本机应用注册信息。排除后台进程，不启动应用 ====
+int32_t voco_rule_apps(char *out, int32_t cap) {
+    if (!out || cap<2) return 0;
+    NSWorkspace *ws=NSWorkspace.sharedWorkspace;
+    NSArray *common=@[@"com.tencent.xinWeChat",@"com.openai.codex",@"com.electron.lark",
+        @"com.google.Chrome",@"com.google.antigravity",@"com.microsoft.VSCode",@"com.anthropic.claudefordesktop",
+        @"com.tencent.WeWorkMac",@"com.tinyspeck.slackmacgap",@"com.microsoft.teams2",@"com.apple.Safari",
+        @"com.microsoft.edgemac",@"org.mozilla.firefox",@"md.obsidian",@"notion.id",@"com.openai.chat",
+        @"com.todesktop.230313mzl4w4u92",@"com.apple.Notes",@"com.microsoft.Word",@"com.apple.mail"];
+    NSDictionary *labels=@{@"com.tencent.xinWeChat":@"微信",@"com.openai.codex":@"Codex",
+        @"com.electron.lark":@"飞书",@"com.google.Chrome":@"Chrome",@"com.microsoft.VSCode":@"VS Code"};
+    NSMutableOrderedSet *running=[NSMutableOrderedSet orderedSet];
+    for (NSRunningApplication *app in ws.runningApplications) {
+        NSString *bid=app.bundleIdentifier;
+        if (!bid.length || app.activationPolicy!=NSApplicationActivationPolicyRegular || app.processIdentifier==getpid() ||
+            [bid isEqual:@"ai.qiaomu.voco"] || [bid isEqual:@"com.apple.finder"] ||
+            [bid isEqual:@"com.apple.systempreferences"] || app.terminated) continue;
+        [running addObject:bid];
+    }
+    NSMutableOrderedSet *ordered=[NSMutableOrderedSet orderedSet];
+    for (NSString *bid in common) if ([running containsObject:bid]) [ordered addObject:bid];
+    [ordered unionOrderedSet:running];
+    [ordered addObjectsFromArray:common];
+    NSMutableArray *apps=[NSMutableArray array];
+    for (NSString *bid in ordered) {
+        NSURL *url=[ws URLForApplicationWithBundleIdentifier:bid];
+        if (!url.isFileURL || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) continue;
+        NSString *name=labels[bid] ?: [NSFileManager.defaultManager displayNameAtPath:url.path];
+        if ([name hasSuffix:@".app"]) name=name.stringByDeletingPathExtension;
+        if (name.length) [apps addObject:@{@"app":bid,@"name":name}];
+        if (apps.count>=48) break;
+    }
+    NSData *data=[NSJSONSerialization dataWithJSONObject:apps options:0 error:nil];
+    if (!data || data.length>=(NSUInteger)cap) return 0;
+    memcpy(out,data.bytes,data.length);
+    out[data.length]=0;
+    return (int32_t)data.length;
+}
+
 // ==== 只读取系统图标，不启动应用 ====
 int32_t voco_application_icon(const char *app, uint8_t *rgba, int32_t cap) {
     const int side=48, bytes=side*side*4;

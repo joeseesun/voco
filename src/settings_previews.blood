@@ -1,5 +1,5 @@
-// [INPUT]: 使用原生设备列表和两端合成配置。
-// [OUTPUT]: 检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
+// [OUTPUT]: 可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -39,6 +39,14 @@ test "设置导航离屏画面仅使用合成数据" {
                     s.dictionary_sample = "我想了解苹果的新品。"
                 }
                 if tab is .Rules {
+                    s.tools.candidates = [
+                        AppChoice { app:if win { "Weixin.exe" } else { "com.tencent.xinWeChat" },name:"微信" },
+                        AppChoice { app:if win { "Codex.exe" } else { "com.openai.codex" },name:"Codex" },
+                        AppChoice { app:if win { "Feishu.exe" } else { "com.electron.lark" },name:"飞书" },
+                        AppChoice { app:if win { "chrome.exe" } else { "com.google.Chrome" },name:"Chrome" },
+                        AppChoice { app:if win { "Antigravity.exe" } else { "com.google.antigravity" },name:"Antigravity" },
+                        AppChoice { app:if win { "Code.exe" } else { "com.microsoft.VSCode" },name:"VS Code" }
+                    ]
                     s.tools.draft = WritingRule { kind:1,name:if win { "Weixin" } else { "WeChat" },value:if win { "Weixin.exe" } else { "com.tencent.xinWeChat" } }
                 }
                 if tab is .Annotate { s.input_panel = .Annotation }
@@ -74,7 +82,7 @@ test "设置导航离屏画面仅使用合成数据" {
                     sync_rule_icons(mut s,sh.core.host_handle())
                     for panel in ["edit","asr","translation","list","empty"] {
                         if panel == "list" { s.tools.draft=WritingRule { kind:1 } }
-                        if panel == "empty" { s.writing.rules=[] }
+                        if panel == "empty" { s.writing.rules=[]; sync_rule_icons(mut s,sh.core.host_handle()) }
                         s.tools.panel=if panel=="asr" || panel=="translation" { panel.clone() } else { "" }
                         scene.invalidate()
                         let frame=scene.step_host_with(s,mut sh,voco.ui_views.draw)
@@ -84,5 +92,22 @@ test "设置导航离屏画面仅使用合成数据" {
                 }
             }
         }
+    }
+}
+
+test "本机应用快速添加离屏预览" {
+    provide { ui.WindowHost,voco.bridge.VocoMac,std.sys.Host } {
+        let dir = std.sys.Env.var_non_empty("VOCO_LOCAL_APPS_SHOT") ?? ""
+        if dir.is_empty() { return }
+        let sh = ui.Window.open(760.0,660.0,"Voco",.Light,.Headless { scale:.Scale1x })
+        defer sh.close()
+        let s = AppState { tab:.Rules,icons:load_voco_icons(mut sh,"."),has_mic:true,has_ax:true }
+        s.tools.candidates = discover_rule_apps()
+        sync_rule_icons(mut s,sh.core.host_handle())
+        assert(!s.tools.suggested.is_empty() && s.tools.suggested.len()<=5)
+        let scene = ui.Scene.new<Msg>(760.0,660.0)
+        let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+        let _ = sh.present_offscreen(mut scene,k,false)
+        assert(sh.screenshot("${dir}/local-apps.png"))
     }
 }

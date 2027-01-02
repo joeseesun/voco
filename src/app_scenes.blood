@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用标识、规则、全局开关和系统图标。
-// [OUTPUT]: 录音条仅改起录应用的场景。跨进程验证场景存取。保留模型和其他规则。解析单个应用的整理场景。按窗口缓存原色图标。
+// [OUTPUT]: 按应用标识去重，排除已有规则，保留五个候选。录音条仅改起录应用的场景。跨进程验证场景存取。保留模型和其他规则。解析单个应用的整理场景。按窗口缓存原色图标。
 // [POS]: 设置与听写共用解析器。图标只在规则页按需读取。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -59,6 +59,33 @@ fn draft_flags(ai: bool, scene: str) -> i32 {
     if scene == "chat" { flags + 2 } else { flags }
 }
 
+@derive(std.Json)
+pub struct AppChoice {
+    pub app: str
+    pub name: str
+}
+
+fn discover_rule_apps() -> Vec<AppChoice> needs { voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(65536,0)
+    let n = voco.bridge.VocoMac.rule_apps(buf.view_of(),65536)
+    if n <= 0 || n >= 65536 { return [] }
+    let raw = voco.bridge.buf_to_str(buf.view_of(),n)
+    std.json.decode<Vec<AppChoice>>(raw) catch { std.json.Bad { .. } => [] }
+}
+
+fn quick_apps(w: Writing, candidates: Vec<AppChoice>) -> Vec<AppChoice> {
+    let result: Vec<AppChoice> = []
+    for item in candidates {
+        if item.name.trim().is_empty() || item.name.len()>90 || item.app.is_empty() { continue }
+        let saved = for r in w.rules { if r.kind==1 && same_app(r.value,item.app) { break true } } else { false }
+        let duplicate = for r in result { if same_app(r.app,item.app) { break true } } else { false }
+        if saved || duplicate { continue }
+        result.push(AppChoice { name:item.name.clone(),app:item.app.clone() })
+        if result.len()==5 { break }
+    }
+    move result
+}
+
 pub struct RuleIcon {
     pub app: str
     pub image: ui.ImageId
@@ -74,24 +101,28 @@ pub fn rule_icon(s: AppState, app: str) -> ui.ImageId {
 fn sync_rule_icons(mut s: AppState, host: u64) needs { ui.WindowHost, voco.bridge.VocoMac } {
     if !(s.tab is .Rules) || host == 0 { return }
     let keep: Vec<RuleIcon> = []
-    for i in 0..(s.writing.rules.len()+1) {
-        let r = if i < s.writing.rules.len() { s.writing.rules[i] } else { s.tools.draft }
-        if r.kind != 1 || r.value.is_empty() { continue }
-        let duplicate = for icon in keep { if same_app(r.value,icon.app) { break true } } else { false }
+    s.tools.suggested = quick_apps(s.writing,s.tools.candidates)
+    let ids: Vec<str> = []
+    for r in s.writing.rules { if r.kind==1 { ids.push(r.value.clone()) } }
+    if s.tools.draft.kind==1 { ids.push(s.tools.draft.value.clone()) }
+    for a in s.tools.suggested { ids.push(a.app.clone()) }
+    for app in ids {
+        if app.is_empty() { continue }
+        let duplicate = for icon in keep { if same_app(app,icon.app) { break true } } else { false }
         if duplicate { continue }
         let img = for icon in s.tools.icons {
-            if same_app(r.value,icon.app) && !icon.image.is_none() { break icon.image }
+            if same_app(app,icon.app) && !icon.image.is_none() { break icon.image }
         } else {
             let pixels: Vec<u8> = Vec.filled(48*48*4,0)
             let n = 0i32
-            voco.bridge.with_cstr(r.value) { cs =>
+            voco.bridge.with_cstr(app) { cs =>
                 n = voco.bridge.VocoMac.application_icon(cs,pixels.view_of(),pixels.len().to_i32())
             }
             if n == pixels.len().to_i32() {
                 ui.ImageId { raw:ui.WindowHost.image(host,0,pixels.view_of(),48,48).to_u32() }
             } else { ui.ImageId.none() }
         }
-        keep.push(RuleIcon { app:r.value.clone(),image:img })
+        keep.push(RuleIcon { app:app.clone(),image:img })
     }
     for old in s.tools.icons {
         if old.image.is_none() { continue }
@@ -175,6 +206,11 @@ test "应用场景跨进程持久化，编辑中的模型与其他应用互不�
         let s = AppState {}
         load_writing(mut s)
         if (std.sys.Env.var_non_empty("VOCO_RULE_TEST_PHASE") ?? "") == "save" {
+            s.tab = .Shelf
+            save_shortcut(mut s,"⌃ ⇧ K")
+            assert(s.cfg.shelf_hotkey=="⌃ ⇧ K")
+            save_shortcut(mut s,s.cfg.read_hotkey.clone())
+            assert(!s.shortcut_status.is_empty() && s.cfg.shelf_hotkey=="⌃ ⇧ K")
             remember_scene(mut s,"demo.talk","对话",1)
             update_writing(mut s,.Edit(0))
             update_writing(mut s,.Model("asr","local","tinyasr-zh"))
@@ -185,6 +221,7 @@ test "应用场景跨进程持久化，编辑中的模型与其他应用互不�
             assert(s.tools.draft.scene == "code")
             update_writing(mut s,.Save)
         }
+        assert(voco.config.load().shelf_hotkey=="⌃ ⇧ K")
         assert(!s.tools.unavailable && s.writing.rules.len() == 2)
         assert(app_scene(s.writing,"demo.talk",true) == "code")
         assert(app_scene(s.writing,"demo.mail",true) == "writing")
@@ -192,4 +229,21 @@ test "应用场景跨进程持久化，编辑中的模型与其他应用互不�
         assert(s.writing.rules[0].translation.model == "deepseek-flash")
         assert(s.writing.rules[1].asr.model.is_empty())
     }
+}
+
+test "快速添加跟随本机候选，跳过重复及已有规则，点选只修改草稿" {
+    let s = AppState {}
+    s.writing.rules.push(WritingRule { kind:1,name:"聊天",value:"talk.exe",style:"正式",scene:"writing" })
+    let apps: Vec<AppChoice> = [AppChoice { app:"TALK.EXE",name:"聊天" },AppChoice { app:"Codex.exe",name:"Codex" },
+        AppChoice { app:"codex.EXE",name:"重复" },AppChoice { app:"mail",name:"邮件" },
+        AppChoice { app:"browser",name:"浏览器" },AppChoice { app:"notes",name:"笔记" },
+        AppChoice { app:"editor",name:"编辑器" },AppChoice { app:"other",name:"其他" }]
+    let choices = quick_apps(s.writing,apps)
+    assert(choices.len()==5 && choices[0].app=="Codex.exe" && choices[4].app=="editor")
+    choose_rule_app(mut s,choices[0].name,choices[0].app)
+    assert(s.tools.draft.value=="Codex.exe" && s.tools.draft.scene.is_empty())
+    assert(s.writing.rules.len()==1 && s.tools.editing==99999)
+    choose_rule_app(mut s,"聊天","TALK.EXE")
+    assert(s.tools.editing==0 && s.tools.draft.style=="正式" && s.tools.draft.scene=="writing")
+    assert(quick_apps(s.writing,[]).is_empty())
 }

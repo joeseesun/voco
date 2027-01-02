@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 依据可见窗口和 App Paths 核对本机程序。从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -126,6 +126,62 @@ static bool rulePixels(const fs::path& file, uint8_t* out) {
     DestroyIcon(info.hIcon);
     return ok;
 }
+// ==== 只在打开规则页时查看可见应用。路径仅留在本进程 ====
+static vector<fs::path> visibleRuleApps;
+static BOOL CALLBACK collectRuleWindow(HWND window, LPARAM) {
+    if (!IsWindowVisible(window) || GetWindow(window,GW_OWNER) ||
+        (GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD pid=0;
+    GetWindowThreadProcessId(window,&pid);
+    if (!pid || pid==GetCurrentProcessId()) return TRUE;
+    auto path=executable(window);
+    auto name=path.filename().wstring();
+    if (ruleCache(name).empty() || !_wcsicmp(name.c_str(),L"explorer.exe") ||
+        !_wcsicmp(name.c_str(),L"ApplicationFrameHost.exe") || !_wcsicmp(name.c_str(),L"SystemSettings.exe")) return TRUE;
+    for (const auto& seen : visibleRuleApps)
+        if (!_wcsicmp(name.c_str(),seen.filename().c_str())) return TRUE;
+    visibleRuleApps.push_back(path);
+    return visibleRuleApps.size()<48;
+}
+static fs::path registeredApp(const wstring& name) {
+    for (const auto& file : visibleRuleApps)
+        if (!_wcsicmp(file.filename().c_str(),name.c_str())) return file;
+    wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name;
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t path[32768]{};
+        DWORD bytes = sizeof path;
+        if (RegGetValueW(hive,key.c_str(),nullptr,RRF_RT_REG_SZ,nullptr,path,&bytes)==ERROR_SUCCESS &&
+            !_wcsicmp(fs::path(path).filename().c_str(),name.c_str())) return path;
+    }
+    return {};
+}
+int voco_rule_apps(char* out, int cap) {
+    visibleRuleApps.clear();
+    EnumWindows(collectRuleWindow,0);
+    const vector<pair<wstring,string>> common={
+        {L"Weixin.exe","微信"},{L"WeChat.exe","微信"},{L"Codex.exe","Codex"},{L"Feishu.exe","飞书"},
+        {L"Lark.exe","Lark"},{L"chrome.exe","Chrome"},{L"Antigravity.exe","Antigravity"},
+        {L"Code.exe","VS Code"},{L"msedge.exe","Edge"},{L"WeCom.exe","企业微信"},{L"WXWork.exe","企业微信"},
+        {L"Slack.exe","Slack"},{L"ms-teams.exe","Teams"},{L"Cursor.exe","Cursor"},{L"Notion.exe","Notion"},
+        {L"Obsidian.exe","Obsidian"},{L"WINWORD.EXE","Word"},{L"OUTLOOK.EXE","Outlook"},
+        {L"firefox.exe","Firefox"},{L"ChatGPT.exe","ChatGPT"},{L"Claude.exe","Claude"}};
+    Json apps=Json::array();
+    auto add=[&](const fs::path& path,const string& label) {
+        if (!path.is_absolute() || path.root_name().wstring().size()!=2 ||
+            GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED) return;
+        error_code ec;
+        if (!fs::is_regular_file(path,ec)) return;
+        for (const auto& app : apps)
+            if (!_wcsicmp(wide(field(app,"app")).c_str(),path.filename().c_str())) return;
+        apps.push_back({{"app",utf(path.filename().wstring())},{"name",label}});
+    };
+    for (auto& pair : common)
+        for (const auto& file : visibleRuleApps)
+            if (!_wcsicmp(file.filename().c_str(),pair.first.c_str())) add(file,pair.second);
+    for (const auto& file : visibleRuleApps) add(file,utf(file.stem().wstring()));
+    for (auto& pair : common) add(registeredApp(pair.first),pair.second);
+    return put(out,cap,apps.dump());
+}
 int voco_application_icon(const char* app, uint8_t* rgba, int cap) {
     if (!app || !rgba || cap < ruleBytes) return 0;
     auto name = wide(app);
@@ -136,16 +192,7 @@ int voco_application_icon(const char* app, uint8_t* rgba, int cap) {
         memcpy(rgba, data.data(), ruleBytes);
         return ruleBytes;
     }
-    // 旧规则没有缓存。只解析系统登记的同名本机应用。
-    wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name;
-    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-        wchar_t path[32768]{};
-        DWORD bytes = sizeof path;
-        if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, path, &bytes) == ERROR_SUCCESS &&
-            !_wcsicmp(fs::path(path).filename().c_str(), name.c_str()) && rulePixels(path, rgba))
-            return ruleBytes;
-    }
-    return 0;
+    return rulePixels(registeredApp(name),rgba) ? ruleBytes : 0;
 }
 static void cacheRuleIcon(const fs::path& path) {
     auto cache = ruleCache(path.filename().wstring());

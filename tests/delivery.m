@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 验证系统图标、聊天终稿、历史与原文。验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 验证应用建议的标识唯一且排除自身。验证系统图标、聊天终稿、历史与原文。验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -55,6 +55,19 @@ static void testCleanup(void) {
 @end
 static void testDraftBridge(void) {
     uint8_t rgba[48*48*4]={0};
+    char applicationList[65536];
+    assert(!voco_rule_apps(applicationList,1));
+    int appSize=voco_rule_apps(applicationList,sizeof applicationList);
+    assert(appSize>0);
+    NSArray *apps=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:applicationList length:appSize] options:0 error:nil];
+    assert([apps isKindOfClass:NSArray.class] && apps.count<=48);
+    NSMutableSet *seen=[NSMutableSet set];
+    for (NSDictionary *row in apps) {
+        NSString *bid=row[@"app"];
+        assert(bid.length && [row[@"name"] length] && ![seen containsObject:bid] && ![bid isEqual:@"ai.qiaomu.voco"]);
+        [seen addObject:bid];
+    }
+    puts("OK: installed application suggestions, unique identifiers, local names");
     assert(!voco_application_icon("com.apple.TextEdit",rgba,1));
     assert(!voco_application_icon("invalid.voco.no-app",rgba,sizeof rgba));
     assert(voco_application_icon("com.apple.TextEdit",rgba,sizeof rgba)==sizeof rgba);
