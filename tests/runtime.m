@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -607,6 +607,6 @@ static void testRuntime(void) {
     method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)skipFront);
     testInputMenu(); testLearningRules(); testRecordingHUD(); testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
     testAsrProtocols(); testCleanup(); testDraftBridge(); testRecovery(); testQueueAndClipboard();
-    testHistoryExport(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
+    testHistoryExport(); testExportNotice(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
     for (NSWindow *w in NSApp.windows) assert(!w.visible);
 }

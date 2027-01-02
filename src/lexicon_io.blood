@@ -1,5 +1,5 @@
 // [INPUT]: 原生面板提供 UTF-8 文件，读取已保存的词对和场景词典。
-// [OUTPUT]: 生成独立备份，校验合并计划。冲突时整批不写。
+// [OUTPUT]: 保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
 // [POS]: 复用 save_terms 和 store_writing，不迁移应用路径和服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -104,9 +104,11 @@ fn merge_scenes(mut next: Writing, raw: str) -> str {
         if exists { continue }
         let editor = WritingEditor {}
         edit_rule(mut editor,rule,99999)
-        let err = project_value(mut editor.draft,editor.corrections,"")
+        // 旧版词典允许独立中文词。按编辑旧词典的规则校验，保留原始顺序和分隔符。
+        let err = project_value(mut editor.draft,editor.corrections,rule.value)
         if !err.is_empty() { return err }
-        next.rules.push(copy_rule(editor.draft))
+        if !rule_error(editor.draft).is_empty() { return "词典条目过多或过长，未导入" }
+        next.rules.push(move rule)
     }
     ""
 }
@@ -123,6 +125,16 @@ fn exchange_scenes(mut s: AppState, save: bool) -> str needs { voco.bridge.VocoM
     let n = next.rules.len()-s.writing.rules.len()
     if n==0 { return "已有相同词典" }
     if store_writing(mut s,move next) { "已导入 $n 个词典" } else { "保存失败" }
+}
+
+test "旧版中文热词、纠错和英文混排能重复迁移，不替换同名词典" {
+    let old = Writing { rules:[WritingRule { kind:2,name:"旧词表",value:"乔母→乔木，术语，iTerm2" }] }
+    let data = scene_backup(old)
+    let restored = Writing {}
+    assert(merge_scenes(mut restored,data).is_empty() && scene_backup(restored)==data)
+    assert(merge_scenes(mut restored,data).is_empty() && restored.rules.len()==1)
+    assert(!merge_scenes(mut restored,data.replace("iTerm2","C++")).is_empty())
+    assert(scene_backup(restored)==data)
 }
 
 test "词对去重并拒绝冲突，场景备份排除应用与快捷短语" {
