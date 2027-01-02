@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 显示四种截图范围和当前说明。两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 实时润色和终稿排版。
+// [OUTPUT]: 显示四种截图范围和当前说明。两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 预览轻度润色与独立终稿排版。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -330,7 +330,7 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         let hint = if s.cfg.default_provider.is_empty() || s.cfg.default_provider.starts_with("cli-") {
             "需在「模型与连接」选择 AI 服务，当前只显示原文"
         } else {
-            "录音时分段发文字给所选 AI 服务，仅供预览，可能计费"
+            "预览只去掉「嗯、呃」等停顿音并补标点。分段发文字给 AI，可能计费"
         }
         toggle_row(p,mut v,"polish","AI 实时润色",hint,s.cfg.live_polish,.ToggleLivePolish)
     }
