@@ -1,5 +1,5 @@
 // [INPUT]: 由当前请求编号决定忙碌状态。使用最近输入、重试状态、搜索词和临时选择。
-// [OUTPUT]: 单条与多选删除均需确认。绘制固定工具栏、最新一条和可勾选的记录列表。
+// [OUTPUT]: 单条记录可打开纠错选词。单条与多选删除均需确认。绘制固定工具栏、最新一条和可勾选的记录列表。
 // [POS]: 浏览时单列最新一条。搜索与导出时按同一结果绘制全部记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -89,6 +89,7 @@ fn delete_record(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, idx: u6
         ghost_btn(p, mut v, "confirm_delete", "确认删除", .DeleteHistory)
         quiet_btn(p, mut v, "keep", "取消", .History(.Keep))
     } else {
+        if s.dictionary_readable { quiet_btn(p, mut v, "correct", "纠错", .Terms(.FromHistory(idx))) }
         quiet_btn(p, mut v, "delete", "删除", .History(.AskDelete(idx)))
     }
 }
