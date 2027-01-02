@@ -1,5 +1,5 @@
 // [INPUT]: 读取官网模板、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 按已发布的 Windows 版本显示快捷键与签名提示。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 网页与文本下载入口共用 Windows 签名提示。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -33,6 +33,8 @@ export function render(manifest,out) {
    ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
   ]
   const windows=platforms.find(p=>p.id==='windows' && p.url)
+  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3'].includes(p.version)
+    ? '未签名 · 安装前请核对 SHA-256' : ''
   const enhanced=windows && windows.version.split('.').reduce((n,v)=>1000*n+Number(v),0)>=1001002
   const faq=[
    ['第一次使用 Mac 版，需要哪些权限？','听写需要麦克风，向其他应用输入文字和读取选区需要辅助功能权限。请根据系统提示为 Voco 授权。可以先在备忘录里试一句。'],
@@ -58,7 +60,7 @@ export function render(manifest,out) {
   html=html.replace('<!-- CHOICES -->', guide.map(([src,title,desc],i)=>`<button data-src="${src}" aria-expanded="${!i}" aria-controls="tip-${i}">${title}</button><p id="tip-${i}" ${i?'hidden':''}>${desc}</p>`).join('\n'))
   .replace('<!-- STATUS -->',status)
   .replace('<!-- PLATFORMS -->',platforms.map(p=>`<article><h3>${esc(p.name)}</h3><p>${esc(p.hint)}</p>`+
-  (p.url?`<a class="btn black" href="${esc(p.url)}"><svg aria-hidden="true"><use href="#arrow"/></svg>下载 ${p.version}</a><small>${p.url.split('.').pop().toUpperCase()} · ${(p.bytes/1048576).toFixed(1)} MB</small>${p.id==='windows'&&['1.1.1','1.1.2'].includes(p.version)?'<small>未签名 · 安装前请核对摘要</small>':''}<details><summary>SHA-256</summary><code>${p.sha256}</code></details>`:'<span>暂未发布</span>')+'</article>').join('\n'))
+  (p.url?`<a class="btn black" href="${esc(p.url)}"><svg aria-hidden="true"><use href="#arrow"/></svg>下载 ${p.version}</a><small>${p.url.split('.').pop().toUpperCase()} · ${(p.bytes/1048576).toFixed(1)} MB</small>${signatureHint(p)?'<small>'+signatureHint(p)+'</small>':''}<details><summary>SHA-256</summary><code>${p.sha256}</code></details>`:'<span>暂未发布</span>')+'</article>').join('\n'))
   .replace('<!-- FAQ -->',faq.map(([title,desc])=>`<details><summary>${title}</summary><p>${desc}</p></details>`).join('\n'))
   .replace('<!-- TRACKER -->',umami?`<script defer src="https://umami.qiaomu.ai/script.js" data-domains="voco.qiaomu.ai" data-website-id="${umami}"></script>`:'')
   mkdirSync(out,{recursive:true})
@@ -73,7 +75,7 @@ export function render(manifest,out) {
     cpSync(join(here,'media',file),join(out,'media',file))
   }
   const title='# Voco 全局语音输入法\n\n> 在邮件、聊天和文档中听写，把整理好的文字送到当前输入框。\n'
-  const releases=platforms.map(p=>'- '+p.name+' · '+(p.url?p.version+' [下载]('+p.url+') '+p.bytes+' bytes SHA-256 '+p.sha256:'暂未发布，暂无下载地址')).join('\n')
+  const releases=platforms.map(p=>'- '+p.name+' · '+(p.url?p.version+' [下载]('+p.url+') '+p.bytes+' bytes SHA-256 '+p.sha256+(signatureHint(p)?' · '+signatureHint(p):''):'暂未发布，暂无下载地址')).join('\n')
   const summary=title+'\n## 下载\n\n'+releases+'\n\n[官网]('+base+'/) · [发布清单]('+base+'/release.json) · [使用指南]('+base+'/index.md)\n'
   const docs=summary+'\n## Mac 开发版演示\n\n听写时按 Tab，把这句话放入收纳篮。按左 Option 说话，指向目标再按一次，添加屏幕标注。\n\n'+[...guide.map(row=>row.slice(1)),...faq].map(([h,p])=>'### '+h+'\n\n'+p).join('\n\n')
   write('llms.txt',summary)

@@ -6,7 +6,7 @@ Mac 按住右 Option，Windows 按住右 Ctrl，说完松开后，Voco 把整理
 
 ## Windows 10 / 11 x64
 
-1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.2 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
+1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.3 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
 2. 安装后允许桌面应用访问麦克风。打开记事本，按住 **右 Ctrl** 说话，松开后检查文字。也可以短按开始，再按一次结束。Esc 取消。
 3. 关闭设置窗口后，Voco 留在系统托盘。单击 V 图标回到设置，右键可以暂停、打开收纳篮或退出。
 

@@ -4,7 +4,7 @@
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include <update-key.h>
 namespace updates {
-static constexpr char version[] = "1.1.2";
+static constexpr char version[] = "1.1.3";
 static constexpr wchar_t regKey[] = L"Software\\Qiaomu\\Voco";
 static constexpr wchar_t uninstallKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ai.qiaomu.voco_is1";

@@ -28,7 +28,7 @@ static Response request(string method, string url, string headers, const string&
     auto p = wide(proxy);
     if (loopback)
         p.clear();
-    Internet session{WinHttpOpen(L"Voco/1.1.2",
+    Internet session{WinHttpOpen(L"Voco/1.1.3",
                                  loopback    ? WINHTTP_ACCESS_TYPE_NO_PROXY
                                  : p.empty() ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
                                              : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
