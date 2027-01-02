@@ -1,5 +1,5 @@
 # [INPUT]: 已封装的 Inno Setup 安装程序和隔离的 Windows 桌面。
-# [OUTPUT]: 按进程和标题核验设置窗口。对比增量与完整安装。验证后台启动、截图和卸载。
+# [OUTPUT]: 按进程和标题核验设置窗口。对比 1.1.3 增量升级与完整安装。验证后台启动、截图和卸载。
 # [POS]: 仅在隔离的持续集成主机上运行。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 param([string]$Installer, [string]$Build, [string]$Patch, [string]$Check)
@@ -26,7 +26,7 @@ function Get-Payload([string]$Folder) {
 }
 $applied = Get-Payload $dir
 if (Compare-Object $applied (Get-Payload "$Build/staging")) { throw 'Patched files differ from staging' }
-Write-Host 'PASS 1.1.1 patch rejects damaged model and restores full payload'
+Write-Host 'PASS 1.1.3 patch rejects damaged model and restores full payload'
 $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
 if ($p.ExitCode) { throw 'Patch uninstall failed' }
 $p = Start-Process $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru

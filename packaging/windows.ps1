@@ -1,5 +1,5 @@
 # [INPUT]: 校验 Blood、Sherpa ONNX 和 zlib。通过 Rust 构建 TinyASR。将更新公钥嵌入程序。
-# [OUTPUT]: 生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
+# [OUTPUT]: 生成 Windows x64 安装包和摘要。用上版公开包验证升级。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 $ErrorActionPreference = 'Stop'
@@ -100,8 +100,8 @@ if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -Err
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
 & $iscc /Qp /DPatch packaging/windows.iss
-$installer = Get-Item "$build/release/Voco-1.1.3-windows-x64.exe"
-$patch = Get-Item "$build/release/Voco-1.1.3-windows-x64-patch.exe"
+$installer = Get-Item "$build/release/Voco-1.1.4-windows-x64.exe"
+$patch = Get-Item "$build/release/Voco-1.1.4-windows-x64-patch.exe"
 if ($patch.Length -gt $installer.Length * 0.9) { throw 'Insufficient patch savings' }
 foreach ($file in @($installer,$patch)) {
     $sha = (Get-FileHash $file).Hash.ToLower()
@@ -109,6 +109,6 @@ foreach ($file in @($installer,$patch)) {
     Write-Host "$sha  $($file.Name)"
 }
 if ($env:GITHUB_ACTIONS) {
-    Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.1/Voco-1.1.1-windows-x64.exe' "$build/base.exe" 'e2329d6a649be55a923b46aeba7df4e1178429ece8bb46f8ae0fe95b550227aa'
+    Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.3/Voco-1.1.3-windows-x64.exe' "$build/base.exe" 'ca61e6e7ee2d18c67027664b56eaf49418c74f1f44a334901f29b853ab8f5001'
     & ./tests/install-windows.ps1 $installer.FullName $build $patch.FullName "$build/$archive/check.exe"
 }

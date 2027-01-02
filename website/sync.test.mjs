@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -138,17 +138,21 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
   assert.doesNotMatch(get('index.html'),/增量包 SHA-256|patch\.exe/)
   assert.match(get('index.html'),/1\.1\.2-windows-x64\.exe/)
   assert.match(get('index.html'),/未签名/)
-  list.unshift(release('1.1.3',arm,intel,'windows-x64.exe'))
+  list.unshift(release('1.1.4',arm,intel,'windows-x64.exe'))
   const unified=await run()
-  assert.deepEqual(unified.platforms.map(p=>p.version),['1.1.3','1.1.3','1.1.3'])
+  assert.deepEqual(unified.platforms.map(p=>p.version),['1.1.4','1.1.4','1.1.4'])
   for(const file of ['index.html','index.md','llms.txt','llms-full.txt']){
     assert.equal(get(file).match(/未签名/g)?.length,1)
+    if(file!=='llms.txt'){
+      assert.match(get(file),/双击右 Option/)
+      assert.match(get(file),/双击右 Ctrl/)
+    }
     for(const p of unified.platforms) assert.ok(get(file).includes(p.url))
   }
   list.shift()
   list.shift()
   await run()
-  assert.doesNotMatch(get('index.html'),/Ctrl \+ Alt \+ Y/)
+  assert.doesNotMatch(get('index.html'),/双击右 Ctrl|双击右 Option|Ctrl \+ Alt \+ Y/)
   list.shift()
   await run()
   assert.doesNotMatch(get('index.html'),/未签名|右 Ctrl/)

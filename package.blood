@@ -1,6 +1,6 @@
 Package {
     name: "voco"
-    version: "1.1.3"
+    version: "1.1.4"
     windows: Windows { icon: "assets/Voco.ico", product: "Voco", description: "Voco 语音输入", company: "Qiaomu" }
     src: "src"
     entry: "voco.main"
