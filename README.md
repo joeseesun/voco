@@ -190,9 +190,9 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 
 ## CLI 和 MCP（开发版）
 
-在「模型与连接 → CLI 与 MCP」允许本机访问，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再授权保存，下一次听写生效。
+在「模型与连接 → CLI 与 MCP」检查访问权限，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再保存，下一次听写生效。
 
-默认关闭。本机程序和接入的 AI 能看到查询结果。修改词对需单独授权，MCP 还需加 `--write`。使用时保持 Voco 运行，无需开启历史保留。[查看 Codex、Claude Code 与 Windows 接入示例](docs/agent.md)。
+新安装默认允许同一账户下的本机程序与接入的 AI 查询原稿、终稿和词对，也允许增删手动词对。可在设置中关闭写入或全部访问。MCP 可用 `--read-only` 限制当前连接。使用时保持 Voco 运行，无需开启历史保留。[查看 Codex、Claude Code 与 Windows 接入示例](docs/agent.md)。
 
 ## 首次使用本机听写
 
@@ -332,7 +332,7 @@ Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他
 
 ## English
 
-Development builds include a [local CLI and stdio MCP server](docs/agent.md). Enable access under Models & Connections → CLI & MCP to review raw and final dictations. Writes require separate app permission and MCP’s `--write` flag. Connected assistants receive the results of their queries.
+Development builds include a [local CLI and stdio MCP server](docs/agent.md). New installs allow programs under your account to read raw and final dictations and edit manual correction pairs. Change access under Models & Connections → CLI & MCP or use `mcp --read-only` for a single connection. Connected assistants receive the results of their queries.
 
 Voco runs on Windows 10/11 x64 and macOS 15 or later. On Windows, install the x64 EXE, enable microphone access and hold right Ctrl in an editor. The installer bundles SenseVoice for offline recognition. On Mac, use the menu bar icon to open settings. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
 

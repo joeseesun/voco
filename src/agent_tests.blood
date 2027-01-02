@@ -1,10 +1,10 @@
 // [INPUT]: 使用临时用户目录、合成听写和实际原生桥。
-// [OUTPUT]: 验证本机模式拒绝历史查询和文本请求。授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
+// [OUTPUT]: 核验新配置读写与旧配置停用。验证本机模式拒绝历史查询和文本请求。授权页使用模型与连接入口。验证明确停用、两种授权、原稿配对和词对预览。可供外部进程联调。
 // [POS]: 只在 Blood 测试进程中启动接口，不打开窗口或采集音频。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
-test "Agent 默认为关闭，读取不授权写入，候选不保存" {
+test "Agent 明确停用后拒绝访问，读取不授权写入，候选不保存" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let s = AppState {}
         s.history.save_pair("打开 Voco 设置", "打开 Voko 设置")
@@ -46,7 +46,9 @@ test "Agent 进程联调" {
         if tmp.is_empty() { return }
         assert(tmp.starts_with("/tmp/voco-agent-") && tmp == (std.sys.Env.var_non_empty("HOME") ?? ""))
         assert(voco.config.config_dir().starts_with(tmp))
-        let s = AppState {}
+        let (cfg,source) = voco.config.load_checked()
+        assert(source is .Missing && cfg.agent_access && cfg.agent_write)
+        let s = AppState { cfg:move cfg }
         set_agent_access(mut s, .Write)
         assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load()?.agent_write)
         s.cfg.auto_learn = false
@@ -69,9 +71,11 @@ test "Agent 进程联调" {
 
 test "Agent 连接配置随安装位置生成，读写分别授权" {
     let s = AppState { platform: .Mac, res_dir: "/Applications/Voco.app/Contents/Resources" }
+    let off = voco.config.decode_json(voco.config.encode_json(s.cfg))?
+    assert(!off.agent_access && !off.agent_write)
     let ro = agent_connection(s, true)
     assert(agent_connection(s, false) == "/Applications/Voco.app/Contents/MacOS/voco-cli")
-    assert(ro.contains("mcpServers") && ro.contains("voco-cli") && !ro.contains("--write"))
+    assert(ro.contains("mcpServers") && ro.contains("voco-cli") && ro.contains("--read-only"))
     s.platform = .Windows
     s.res_dir = "C:\\测试 目录\\Voco"
     s.cfg.agent_write = true

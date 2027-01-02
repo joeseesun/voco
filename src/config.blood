@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 保存 AI 语境判断的主动授权。遵守仅本机处理偏好。配置不可读时拒绝回写。解锁后退出时合并计数。保存收纳篮快捷键及关闭状态。截图范围默认智能识别。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 首次启动默认开放本机读写。配置损坏时关闭访问。保存 AI 语境判断的主动授权。遵守仅本机处理偏好。配置不可读时拒绝回写。解锁后退出时合并计数。保存收纳篮快捷键及关闭状态。截图范围默认智能识别。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -91,7 +91,7 @@ pub struct AppConfig {
 }
 
 pub fn default_config() -> AppConfig {
-    AppConfig {}
+    AppConfig { agent_access:true, agent_write:true }
 }
 
 pub fn config_dir() -> str needs { std.sys.Env } {
@@ -154,9 +154,9 @@ pub enum Source { Missing, Ready, Unreadable }
 pub fn load_checked() -> (AppConfig, Source) needs { std.sys.Env, std.sys.Fs } {
     let cfg = load() catch {
         std.sys.IoError { kind: .NotFound, .. } => return (default_config(), .Missing)
-        std.sys.IoError { .. } => return (default_config(), .Unreadable)
-        std.Malformed { .. } => return (default_config(), .Unreadable)
-        std.json.Bad { .. } => return (default_config(), .Unreadable)
+        std.sys.IoError { .. } => return (AppConfig {}, .Unreadable)
+        std.Malformed { .. } => return (AppConfig {}, .Unreadable)
+        std.json.Bad { .. } => return (AppConfig {}, .Unreadable)
     }
     (move cfg, .Ready)
 }
