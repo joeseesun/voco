@@ -32,7 +32,6 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let mut_st = st_muted(p, mut v)
     let ok_st = st_ok(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
-    let fld_st = st_field(p, mut v)
     let is_dark = s.cfg.theme == "dark"
 
     v.col("basic", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
@@ -62,7 +61,7 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.col("px_col", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
                     v.text("px_lbl", "网络代理（留空使用系统设置）", lbl_st)
                     v.row("px_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.field("proxy_fld", "例如 http://127.0.0.1:7890", s.edit_proxy, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                        v.field("proxy_fld", "例如 http://127.0.0.1:7890", s.edit_proxy, field_spec(p, mut v, s.edit_proxy, 32.0)) { move val =>
                             .EditField { field: .Proxy, value: move val }
                         }
                         primary_btn(p, mut v, "save_proxy", "保存", .SaveProxy)

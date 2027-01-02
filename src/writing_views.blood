@@ -76,23 +76,23 @@ fn writing_keys(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 fn project_fields(p: Palette, editor: voco.WritingEditor, mut v: ui.View<voco.Msg>) {
     let label = st_label(p,mut v)
     let note = st_muted(p,mut v)
-    let field = st_field(p,mut v)
+    let field = st_field(p,mut v,false)
     let hint = st_field(p,mut v,true)
     let rows = editor.corrections
     v.text("title","词典名称",label)
     v.field("name","例如 工作聊天",editor.draft.name,ui.FieldSpec { style: if editor.draft.name.is_empty() { hint } else { field } }) { move val => .Write(.Name(move val)) }
     v.describe_label("词典名称")
     v.row("columns",ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-        v.row("left",ui.Box { w: .Fill }) { mut v => v.text("wrong","识别成了",label) }
-        v.row("right",ui.Box { w: .Fill }) { mut v => v.text("right","改成",label) }
+        v.row("left",ui.Box { w: .Fill }) { mut v => v.text("wrong","识别错的词",label) }
+        v.row("right",ui.Box { w: .Fill }) { mut v => v.text("right","正确写法",label) }
         if rows.len() > 1 { v.spacer("reserve",.Fixed(38.0),.Fixed(1.0)) }
     }
     for i in 0..rows.len() {
         v.row("pair_${i}",ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
             v.field("wrong","例如 威信",rows[i].wrong,ui.FieldSpec { style: if rows[i].wrong.is_empty() { hint } else { field } }) { move val => .Write(.Wrong(i,move val)) }
-            v.describe_label("识别成了")
+            v.describe_label("识别错的词")
             v.field("right","例如 微信",rows[i].right,ui.FieldSpec { style: if rows[i].right.is_empty() { hint } else { field } }) { move val => .Write(.Right(i,move val)) }
-            v.describe_label("改成")
+            v.describe_label("正确写法")
             if rows.len() > 1 { quiet_btn(p,mut v,"remove","删除",.Write(.RemoveCorrection(i))) }
         }
     }
@@ -114,7 +114,6 @@ fn project_fields(p: Palette, editor: voco.WritingEditor, mut v: ui.View<voco.Ms
 fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let r = s.tools.draft
     let page = r.kind
-    let field = st_field(p, mut v)
     let group = st_card(p, mut v)
     let row_style = st_card_grouped(p,mut v)
     let text = st_label(p,mut v)
@@ -142,7 +141,7 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         ghost_btn(p,mut v,"last","用最近原文",.EditField { field:.DictionarySample,value:s.history.originals[0].clone() })
                     }
                 }
-                v.field("sample","输入一句话，例如「我想了解苹果的新品」",s.dictionary_sample,ui.FieldSpec { style:st_field(p,mut v,s.dictionary_sample.is_empty()) }) { move val => .EditField { field:.DictionarySample,value:move val } }
+                v.field("sample","输入一句话，例如「我想了解苹果的新品」",s.dictionary_sample,field_spec(p, mut v, s.dictionary_sample)) { move val => .EditField { field:.DictionarySample,value:move val } }
                 if s.dictionary_sample.is_empty() { return }
                 let base = voco.scene_preview(s.writing,"",s.dictionary_sample)
                 v.text("base",voco.core.history_title("默认　${base}"),text)
@@ -169,8 +168,8 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         if page == 2 {
             project_fields(p,s.tools,mut v)
         } else {
-            v.field("name","说出的短语，例如「我的邮箱」",r.name,ui.FieldSpec { style: field, h: .Fixed(34.0) }) { move val => .Write(.Name(move val)) }
-            v.field("value","要输入的内容，例如 hello@example.com",r.value,ui.FieldSpec { style: field, h: .Fixed(34.0) }) { move val => .Write(.Value(move val)) }
+            v.field("name","说出的短语，例如「我的邮箱」",r.name,field_spec(p, mut v, r.name, 34.0)) { move val => .Write(.Name(move val)) }
+            v.field("value","要输入的内容，例如 hello@example.com",r.value,field_spec(p, mut v, r.value, 34.0)) { move val => .Write(.Value(move val)) }
         }
         v.row("actions",ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0,6.0) }) { mut v =>
             if !s.tools.status.is_empty() { v.text("status",s.tools.status,note) }

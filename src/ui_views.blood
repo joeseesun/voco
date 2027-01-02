@@ -1,6 +1,7 @@
 // [INPUT]: 读取 AppState 和 Blood UI 样式。
 // [OUTPUT]: 应用选择按钮可指定原色图标尺寸。区分 Antigravity 与云端 Gemini 的标记。提供设置页的灰阶样式、字标和共用控件。输入框可用次要文字色显示示例。
 // [POS]: 供 settings 和分区视图复用。
+// field_spec 按空值切换示例灰色和正文色。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
@@ -158,7 +159,7 @@ fn st_card_grouped(p: Palette, mut v: ui.View<voco.Msg>) -> ui.StyleId {
     })
 }
 
-fn st_field(p: Palette, mut v: ui.View<voco.Msg>, hint: bool = false) -> ui.StyleId {
+fn st_field(p: Palette, mut v: ui.View<voco.Msg>, hint: bool) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(p.card)
         border_w: 1.0
@@ -168,6 +169,10 @@ fn st_field(p: Palette, mut v: ui.View<voco.Msg>, hint: bool = false) -> ui.Styl
         font: ui.Font.sized(12.5, ui.FACE_REGULAR)
         color: .Some(if hint { p.muted } else { p.text })
     })
+}
+
+fn field_spec(p: Palette, mut v: ui.View<voco.Msg>, value: str, height: f32 = 34.0) -> ui.FieldSpec {
+    ui.FieldSpec { style: st_field(p, mut v, value.is_empty()), h: .Fixed(height) }
 }
 
 fn divider(p: Palette, mut v: ui.View<voco.Msg>, key: str) {

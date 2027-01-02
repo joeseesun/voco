@@ -65,7 +65,6 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
     let ok_st = st_ok(p, mut v)
     let card_st = st_card(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
-    let fld_st = st_field(p, mut v)
     let provs = voco.presets.llm_presets()
     let is_dark = s.cfg.theme == "dark"
 
@@ -169,7 +168,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                 // Base URL
                 v.col("ed_url_c", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
                     v.text("ed_url_l", "服务地址", sec_st)
-                    v.field("llm_base", "https://api.example.com/v1", s.edit_llm_base, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                    v.field("llm_base", "https://api.example.com/v1", s.edit_llm_base, field_spec(p, mut v, s.edit_llm_base, 32.0)) { move val =>
                         .EditField { field: .LlmBaseUrl, value: move val }
                     }
                 }
@@ -183,7 +182,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                             v.text("ed_key_st", if !s.llm_key_input.value.is_empty() { "待保存" } else if s.llm_has_key { "✓ 已保存" } else { "未填写" }, if s.llm_has_key && s.llm_key_input.value.is_empty() { ok_st } else { mut_st })
                         }
                         v.row("ed_key_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.text_field("llm_key", if s.llm_has_key { "留空继续使用原密钥" } else { "粘贴服务商提供的密钥（API Key）" }, voco.masked_asr_key(s.llm_key_input), ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move change =>
+                            v.text_field("llm_key", if s.llm_has_key { "留空继续使用原密钥" } else { "粘贴服务商提供的密钥（API Key）" }, voco.masked_asr_key(s.llm_key_input), field_spec(p, mut v, s.llm_key_input.value, 32.0)) { move change =>
                                 .EditLlmKey(move change)
                             }
                             icon_ghost_lbl_btn(p, mut v, "btn_paste_lk", s.icons.paste.pick(is_dark), "粘贴", .PasteLlmKey)
@@ -202,7 +201,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                         }
                     }
                     v.row("ed_mdl_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.field("llm_model", "模型名称", s.edit_llm_model, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                        v.field("llm_model", "模型名称", s.edit_llm_model, field_spec(p, mut v, s.edit_llm_model, 32.0)) { move val =>
                             .EditField { field: .LlmModel, value: move val }
                         }
                         icon_ghost_lbl_btn(p, mut v, "btn_fetch_mdl", s.icons.refresh.pick(is_dark), if s.catalog.ticket != 0 { "正在获取…" } else { "获取模型列表" }, .FetchProviderModels)
@@ -210,7 +209,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
 
                     // Show live fetched catalog (searchable) when fetched for this provider
                     if s.fetched_provider_id == cur.id && !s.fetched_models.is_empty() {
-                        v.field("mdl_search", "搜索 ${s.fetched_models.len()} 个可用模型…", s.edit_model_search, ui.FieldSpec { style: fld_st, h: .Fixed(30.0) }) { move val =>
+                        v.field("mdl_search", "搜索 ${s.fetched_models.len()} 个可用模型…", s.edit_model_search, field_spec(p, mut v, s.edit_model_search, 30.0)) { move val =>
                             .EditField { field: .ModelCatalogSearch, value: move val }
                         }
                         let q = s.edit_model_search.trim()
@@ -313,7 +312,6 @@ fn draw_agents_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let mut_st = st_muted(p, mut v)
     let card_st = st_card(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
-    let fld_st = st_field(p, mut v)
     let is_dark = s.cfg.theme == "dark"
 
     v.col("ag_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
@@ -432,7 +430,7 @@ fn draw_agents_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                                     }
                                 }
                                 v.row("ag_cust_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                    v.field("ag_fld_${i}", "自定义模型名（留空用默认）", s.edit_agent_model, ui.FieldSpec { style: fld_st, h: .Fixed(30.0) }) { move val =>
+                                    v.field("ag_fld_${i}", "自定义模型名（留空用默认）", s.edit_agent_model, field_spec(p, mut v, s.edit_agent_model, 30.0)) { move val =>
                                         .EditField { field: .AgentCustomModel, value: move val }
                                     }
                                     ghost_btn(p, mut v, "ag_msave_${i}", "保存", .SaveAgentCustomModel(i))

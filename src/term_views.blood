@@ -1,13 +1,13 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
 // [OUTPUT]: 提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
+// 常驻标签区分错词和正确写法。历史选词填入左栏。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
 fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let draft = s.terms
     let muted = st_muted(p, mut v)
-    let field = st_field(p, mut v, draft.search.is_empty())
     let inset = ui.Insets { left: 26.0, right: 26.0, top: 0.0, bottom: 10.0 }
     v.col("term_tools", ui.Box { w: .Fill, gap: 10.0, pad: inset }) { mut v =>
         let hint = if s.cfg.auto_learn { "在输入框或标注里改词后自动学习。词对适用于所有应用。" } else { "已暂停自动学习和已学词替换。手动词对仍生效。" }
@@ -19,28 +19,33 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         if !s.dictionary_readable { return }
         if draft.adding || !draft.original.is_empty() {
             v.key(.Escape, ui.Mods {}, .Terms(.Cancel))
-            let st = st_field(p, mut v)
             let label = st_label(p, mut v)
             if draft.pad is .Some(pad) {
                 let tip = if draft.batch { "每行一组，如 维可 → Voco。也可粘贴表格的两列。" }
-                    else { "选中下面的错词，再填写正确写法。原记录保持不变。" }
+                    else { "拖选下方的错词，左栏会自动填入。原记录不变。" }
                 v.text("tip", tip, muted)
-                v.editor("pad", if draft.batch { "批量添加词对" } else { "选择错词" }, pad.doc, pad.owner,
+                let st = st_field(p, mut v, pad.doc.text().is_empty())
+                v.editor("pad", if draft.batch { "粘贴词对，每行一组" } else { "选择错词" }, pad.doc, pad.owner,
                     ui.EditorSpec { style: st, h: .Fixed(94.0) }) { move change => .Terms(.Pad(move change)) }
             }
             if draft.adding && draft.pad is .None {
-                v.text("manual", "例如 维可 → Voco。手动词对优先，关闭自动学习后仍生效。", muted)
+                v.text("manual", "听写时自动替换错词。关闭自动学习后，手动词对仍生效。", muted)
             }
             if draft.removing {
                 v.text("ask", "移除「${draft.original} → ${draft.previous}」？", label)
             } else if !draft.batch {
                 if !draft.adding { v.text("edited", "保存后，这组词将作为手动词对使用。", muted) }
+                v.row("labels", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", "识别错的词", label) }
+                    v.spacer("gap", .Fixed(16.0), .Fixed(1.0))
+                    v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", "正确写法", label) }
+                }
                 v.row("edit", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-                    v.field("wrong", "识别成了", draft.wrong, ui.FieldSpec { style: st }) { move val => .Terms(.Wrong(move val)) }
-                    v.describe_label("识别成了")
-                    v.text("arrow", "→", muted)
-                    v.field("right", "改成", draft.right, ui.FieldSpec { style: st }) { move val => .Terms(.Right(move val)) }
-                    v.describe_label("改成")
+                    v.field("wrong", "例如 codeex", draft.wrong, field_spec(p, mut v, draft.wrong)) { move val => .Terms(.Wrong(move val)) }
+                    v.describe_label("识别错的词")
+                    v.col("direction", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v => v.text("arrow", "→", muted) }
+                    v.field("right", "例如 Codex", draft.right, field_spec(p, mut v, draft.right)) { move val => .Terms(.Right(move val)) }
+                    v.describe_label("正确写法")
                 }
             }
             if !draft.error.is_empty() { v.text("reason", draft.error, st_warn(p, mut v)) }
@@ -61,7 +66,7 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         if !draft.notice.is_empty() { caption(p,mut v,"notice",draft.notice) }
         if s.dictionary.entries.is_empty() { return }
         v.row("search", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-            v.field("query", "搜索错词或正确写法…", draft.search, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
+            v.field("query", "搜索错词或正确写法…", draft.search, field_spec(p, mut v, draft.search, 32.0)) { move val =>
                 .Terms(.Search(move val))
             }
             let n = s.dictionary.entries.len()
@@ -82,8 +87,8 @@ fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let muted = st_muted(p, mut v)
     let body = st_body(p, mut v)
     v.row("columns", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-        v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", "识别成了", muted) }
-        v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", "改成", muted) }
+        v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", "识别错的词", muted) }
+        v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", "正确写法", muted) }
         v.col("source", ui.Box { w: .Fixed(64.0) }) { mut v => v.text("label", "来源", muted) }
         v.spacer("space", .Fixed(94.0), .Fixed(1.0))
     }
