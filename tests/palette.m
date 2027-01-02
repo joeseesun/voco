@@ -1,5 +1,5 @@
 // [INPUT]: 离屏 NSTextView、模拟 IMK 会话和安全输入状态。
-// [OUTPUT]: 核对诊断原因和正文隔离。验证文本插入、组字保留、失焦、时限和光标落点。
+// [OUTPUT]: 区分面板连通与会话激活。核对诊断原因和正文隔离。验证文本插入、组字保留、失焦、时限和光标落点。
 // [POS]: 不注册系统输入源，不向前台发送事件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -74,8 +74,24 @@ int main(void) {
         r[@"y"]=@158;
         assert(paletteDeliver(r)==VocoPaletteSubmitted);
         assert([f.editor.string isEqual:@"前中文🎙️\nVoco后"]);
+        // ==== 已连通的面板失去会话。重开应用后仅接受新录音 ====
+        activeController=nil;
+        [r removeObjectsForKeys:@[@"x",@"y"]];
+        r[@"since"]=@(paletteClock());
+        assert(paletteDeliver(@{@"ping":@YES})==VocoPaletteOnline);
+        assert(paletteDeliver(r)==VocoPaletteAbsent && f.writes==1);
+        Fixture *fresh=[Fixture new];
+        fresh.bundleIdentifier=fakeApp.bundleIdentifier;
+        fresh.editor=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,400,120)];
+        fresh.markedRange=NSMakeRange(NSNotFound,0);
+        activeController=(id)fresh;
+        activated=paletteClock();
+        assert(paletteDeliver(r)==VocoPaletteBlocked && fresh.writes==0);
+        r[@"since"]=@(paletteClock());
+        assert(paletteDeliver(r)==VocoPaletteSubmitted && fresh.writes==1);
+        assert([fresh.editor.string isEqual:r[@"text"]] && f.writes==1);
         r[@"until"]=@0;
-        assert(paletteDeliver(r)==VocoPaletteBlocked && f.writes==1);
+        assert(paletteDeliver(r)==VocoPaletteBlocked && fresh.writes==1);
         assert(![VocoPaletteController.alloc recognizedEvents:nil]);
         assert(![VocoPaletteController.alloc handleEvent:nil client:nil]);
         assert(!NSApp.keyWindow);
@@ -83,14 +99,14 @@ int main(void) {
         NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/voco-palette.log"];
         NSString *trace=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         assert([trace containsString:@"id=00000000000004d2"]);
-        for (NSString *reason in @[@"session_never_activated",@"no_client",@"no_selection",@"composing",
+        for (NSString *reason in @[@"ping",@"session_inactive",@"session_never_activated",@"no_client",@"no_selection",@"composing",
               @"secure_input",@"session_after_recording",@"focus_changed",@"client_mismatch",
               @"click_missed_caret",@"insert_returned",@"expired"]) {
             assert([trace containsString:[@"reason=" stringByAppendingString:reason]]);
         }
         assert(![trace containsString:@"中文"] && ![trace containsString:@"test.editor"]);
         assert([NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].filePosixPermissions==0600);
-        puts("OK: correlated IMK diagnostics, 11 paths, private file, no payload");
+        puts("OK: correlated IMK diagnostics, 13 paths including session recovery, private file, no payload");
         puts("OK: offscreen native insertion, composition, secure input, target change, caret, expiry, passthrough");
     }
 }
