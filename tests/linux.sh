@@ -88,7 +88,7 @@ grep -F 开放 input1
 cp input1 saved
 activate 3
 xdotool getactivewindow set_window --class herdr-app --classname herdr-app
-xprop -id "$(xdotool getactivewindow)" WM_CLASS
+xdotool search --onlyvisible --class "^herdr-app$"
 hotkey
 speak
 hotkey
