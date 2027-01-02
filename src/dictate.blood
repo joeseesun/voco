@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和左 Option 清屏。
+// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和左 Option 清屏。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -133,6 +133,7 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
             }
         }
     }
+    if s.platform is .Windows { windows_writing(p, s, mut v) }
     if s.platform is .Mac {
         writing_keys(p, s, mut v)
         if !(s.input_panel is .More | .Annotation) { return }

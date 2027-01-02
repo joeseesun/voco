@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 保存翻译偏好、短语、应用规则与项目词典。
+// [OUTPUT]: Windows 写作快捷键需主动开启。保存翻译偏好、短语、应用规则与项目词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -62,6 +62,11 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
     let path = writing_path()
     s.tools.unavailable = true
     let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return }
+    if !exists && s.platform is .Windows {
+        s.writing.voice = false
+        s.writing.paste = false
+        s.writing.edit = false
+    }
     if exists {
         let raw = std.sys.Fs.read_text(path) catch {
             std.sys.IoError { .. } => return

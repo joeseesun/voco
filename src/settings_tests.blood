@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 验证 Windows 写作入口。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -319,6 +319,7 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
         scene.invalidate()
         let _ = scene.step_with(st, mut shell, text, draw)
         let keys = input.child("keyboard")
+        assert((scene.rect_of(keys.child("win_keys")) is .Some(_)) == (platform is .Windows))
         assert((scene.rect_of(keys.child("translation")) is .Some(_)) == (platform is .Mac))
         assert((scene.rect_of(keys.child("annotation")) is .Some(_)) == (platform is .Windows))
         assert(scene.rect_of(input.child("mouse").child("fl_row")) is .None)

@@ -12,8 +12,8 @@ $p = Start-Process $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORE
 if ($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-foreach ($page in @('first','apps')) {
-    $app = Start-Process "$dir\Voco.exe" -ArgumentList "--tab=$page" -PassThru
+foreach ($page in @('first','apps','tts','dictate')) {
+    $app = if ($page -eq 'first') { Start-Process "$dir\Voco.exe" -PassThru } else { Start-Process "$dir\Voco.exe" -ArgumentList "--tab=$page" -PassThru }
     try {
         for ($i=0; $i -lt 30; $i++) {
             Start-Sleep -Milliseconds 500
