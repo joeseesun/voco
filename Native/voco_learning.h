@@ -1,5 +1,5 @@
 // [INPUT]: 接收已交付的听写、同一输入框的局部文本或标注保存前后的文字。
-// [OUTPUT]: 只把可靠的错词与正词发送给 Blood。按本机快照单次替换。
+// [OUTPUT]: 只把可靠的错词与正词发送给 Blood。忽略中英文间空格和句末标点。暂停学习时仍应用手动词。
 // [POS]: 原生层判断改词范围。Blood 保存词对并控制启用和忘记。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -61,9 +61,29 @@ static NSString *voco_pinyin(NSString *s) {
     return [latin stringByApplyingTransform:NSStringTransformStripDiacritics reverse:NO];
 }
 
+// 只忽略中英文交界处的空格和句末标点。保留英文词界、路径和数字。
+static NSString *voco_term_context(NSString *s) {
+    static NSRegularExpression *space;
+    static NSCharacterSet *suffix;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        space = [NSRegularExpression regularExpressionWithPattern:
+            @"(?<=[一-鿿])[ 　]+(?=[A-Za-z])|(?<=[A-Za-z])[ 　]+(?=[一-鿿])"
+            options:0 error:nil];
+        suffix = [NSCharacterSet characterSetWithCharactersInString:@" 　。！？!?.,，；;"];
+    });
+    NSUInteger end = s.length;
+    while (end && [suffix characterIsMember:[s characterAtIndex:end-1]]) end--;
+    NSString *body = [[s substringToIndex:end] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return [space stringByReplacingMatchesInString:body options:0 range:NSMakeRange(0,body.length) withTemplate:@""];
+}
+
 // 逐 UTF-16 单元寻找公共两端。最终词对仅允许汉字和拉丁字母。
 static NSArray<NSString *> *voco_correction(NSString *a, NSString *b) {
     if (!a.length || !b.length || a.length>2048 || b.length>2048 || [a isEqual:b]) return nil;
+    a = voco_term_context(a);
+    b = voco_term_context(b);
+    if (!a.length || !b.length || [a isEqual:b]) return nil;
     NSUInteger start=0, x=a.length, y=b.length;
     while (start<MIN(x,y) && [a characterAtIndex:start]==[b characterAtIndex:start]) start++;
     while (x>start && y>start && [a characterAtIndex:x-1]==[b characterAtIndex:y-1]) { x--; y--; }
@@ -94,10 +114,14 @@ static NSArray<NSString *> *voco_correction(NSString *a, NSString *b) {
     } else if (!oldHan && !newHan) {
         if (!voco_similar_spelling(old,word)) return nil;
     } else {
-        // 跨语种只接受短音译词和带大写字母的专名。跳过拼音组字中间态。
+        // 跨语种允许小写英文专名。跳过拼音组字中间态。
         NSString *latin = oldHan ? word : old;
         NSString *han = oldHan ? old : word;
-        if (han.length>5 || latin.length>16 || [latin isEqual:latin.lowercaseString]) return nil;
+        if (han.length>5 || latin.length>16) return nil;
+        if ([latin isEqual:latin.lowercaseString]) {
+            NSString *spelling = [voco_pinyin(han) stringByReplacingOccurrencesOfString:@" " withString:@""];
+            if (latin.length<3 || [latin isEqual:spelling]) return nil;
+        }
         if (latin.length==2 && ![latin isEqual:latin.uppercaseString]) return nil;
         if ([han rangeOfString:@"今天|明天|后天|现在|刚才|删除|取消|打开|关闭|发送|确认|修改|保存|测试|发布|密码|密钥|账号" options:NSRegularExpressionSearch].location!=NSNotFound) return nil;
     }
@@ -114,7 +138,7 @@ static void voco_set_learning(BOOL enabled, const char *json) {
     if (!enabled) g_probe_id++;
     g_auto_learn = enabled;
     g_learned = nil;
-    if (!enabled || !json || !*json) return;
+    if (!json || !*json) return;
     id doc = [NSJSONSerialization JSONObjectWithData:[@(json) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if (![doc isKindOfClass:NSDictionary.class] || ![doc[@"entries"] isKindOfClass:NSArray.class]) return;
     NSMutableArray *rules = [NSMutableArray array];
@@ -122,13 +146,17 @@ static void voco_set_learning(BOOL enabled, const char *json) {
         if (![pair isKindOfClass:NSDictionary.class]) continue;
         NSString *old = pair[@"wrong"], *word = pair[@"right"];
         if (![old isKindOfClass:NSString.class] || ![word isKindOfClass:NSString.class]) continue;
-        if (voco_plausible_term(old) && voco_plausible_term(word)) [rules addObject:pair];
+        if ([pair[@"manual"] isEqual:@YES]) {
+            if (old.length && old.length<=96 && word.length && word.length<=96) [rules addObject:pair];
+        } else if (enabled && voco_plausible_term(old) && voco_plausible_term(word)) {
+            [rules addObject:pair];
+        }
     }
     g_learned = rules;
 }
 
 static NSString *voco_apply_learned(NSString *text) {
-    if (!g_auto_learn || !g_learned.count || !text.length) return text;
+    if (!g_learned.count || !text.length) return text;
     // 只匹配原稿。新写入的词不参与下一条规则，避免连环替换。
     NSMutableString *result = [NSMutableString string];
     NSUInteger start=0;
