@@ -26,7 +26,7 @@
 - voco_shelf_handle.h 绘制按钮。小入口和标题栏只追踪在本控件按下的左键。松手后提交位置与延后的入口更新。
 - voco_annotation_keys.h 区分单按、左 Option 清屏和右 Option 复制截图。组合键与会话切换撤销待定单按。
 - voco_annotations.h 声明预览、按键定位、编辑状态、截图与清屏接口。
-- voco_annotation_shot.h 按文字和箭头落点选屏。用 ScreenCaptureKit 取底图。按全局坐标合成 PNG。剪贴板有新内容时放弃复制。
+- voco_annotation_shot.h 录屏未授权时打开系统权限页。按文字和箭头落点选屏。用 ScreenCaptureKit 取底图。按全局坐标合成 PNG。剪贴板有新内容时放弃复制。
 - voco_annotations.m 合并独立标注键落点和转写。用 NSTextView 原地编辑。文字和箭头位于弹出菜单下方、置顶图片上方。箭头穿透点击。
 - voco_learning.h 确认输入框的听写范围。提取稳定的短词替换。标注保存复用同一判断。
 - voco_export_notice.h 在设置窗口显示路径。打开文件或在访达中选中。
