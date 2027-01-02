@@ -1,6 +1,6 @@
 // [INPUT]: GTK 窗口、X11 快捷键、会话总线命令、系统默认麦克风。
-// [OUTPUT]: 展示听写预览和最近输入。仅在原窗口仍聚焦时用 X11 粘贴。
-// [POS]: 音频交给 audio.hpp。Blood 整理文本。仅设置与用户保存的词对落盘。
+// [OUTPUT]: 启动和每六小时在独立进程检查新版。展示听写预览和最近输入。仅在原窗口仍聚焦时用 X11 粘贴。
+// [POS]: 音频交给 audio.hpp。Blood 整理文本。更新目录独立于设置和词对。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "audio.hpp"
 #include <gtk/gtk.h>
@@ -26,7 +26,8 @@ bool preview=false;
 size_t nextPreview=0;
 std::deque<string> recent;
 string dictionary;
-bool tidy=false,pasteEnabled=true;
+bool tidy=false,pasteEnabled=true,autoUpdate=true;
+GtkWidget *updates,*updateStatus,*checkButton;
 string config() { return string(g_get_user_config_dir())+"/voco/linux.ini"; }
 void label(GtkWidget *widget,const string &value) { gtk_label_set_text(GTK_LABEL(widget),value.c_str()); }
 void put(GtkWidget *view,const string &value) {
@@ -56,18 +57,21 @@ void settings(bool save) {
         g_key_file_set_string(key,"voco","terms",raw.c_str());
         g_key_file_set_boolean(key,"voco","clean",polish);
         g_key_file_set_boolean(key,"voco","paste",paste);
+        bool enabled=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(updates));
+        g_key_file_set_boolean(key,"voco","updates",enabled);
         auto dir=std::filesystem::path(config()).parent_path();
         gsize n=0;
         char *data=g_key_file_to_data(key,&n,nullptr);
         if (!g_mkdir_with_parents(dir.c_str(),0700) &&
             g_file_set_contents_full(config().c_str(),data,n,G_FILE_SET_CONTENTS_CONSISTENT,0600,nullptr)) {
-            dictionary=raw; tidy=polish; pasteEnabled=paste; label(notice,"已保存，下次听写生效。");
+            dictionary=raw; tidy=polish; pasteEnabled=paste; autoUpdate=enabled; label(notice,"已保存，下次听写生效。");
         } else label(notice,"保存失败，请检查配置目录。");
         g_free(data);
     } else if (g_key_file_load_from_file(key,config().c_str(),G_KEY_FILE_NONE,nullptr)) {
         gchar *value=g_key_file_get_string(key,"voco","terms",nullptr);
         if (value) { dictionary=value; g_free(value); }
         tidy=g_key_file_get_boolean(key,"voco","clean",nullptr);
+        if (g_key_file_has_key(key,"voco","updates",nullptr)) autoUpdate=g_key_file_get_boolean(key,"voco","updates",nullptr);
         pasteEnabled=g_key_file_get_boolean(key,"voco","paste",nullptr);
     }
     g_key_file_unref(key);
@@ -333,6 +337,24 @@ GtkWidget *area(GtkWidget *parent,const string &text) {
 void style(GtkWidget *item,const char *name) {
     gtk_style_context_add_class(gtk_widget_get_style_context(item),name);
 }
+// ==== 更新进程只接收检查指令，不传入听写内容 ====
+void checkUpdate() {
+    if (!gtk_widget_get_sensitive(checkButton)) return;
+    auto cmd=base()+"/voco";
+    auto *proc=g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE,nullptr,cmd.c_str(),"--check-update",nullptr);
+    if (!proc) { label(updateStatus,"无法启动更新器");return; }
+    gtk_widget_set_sensitive(checkButton,false);
+    label(updateStatus,"正在检查更新…");
+    g_subprocess_communicate_utf8_async(proc,nullptr,nullptr,[](GObject *source,GAsyncResult *result,gpointer) {
+        auto *p=G_SUBPROCESS(source);
+        char *text=nullptr;
+        bool ok=g_subprocess_communicate_utf8_finish(p,result,&text,nullptr,nullptr) && g_subprocess_get_successful(p);
+        label(updateStatus,ok && text ? g_strstrip(text) : "更新失败，继续使用当前版本");
+        g_free(text);
+        gtk_widget_set_sensitive(checkButton,true);
+    },nullptr);
+    g_object_unref(proc);
+}
 void startup(GApplication *,gpointer) {
     settings(false);
     registerShortcut();
@@ -401,6 +423,23 @@ void startup(GApplication *,gpointer) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(automatic),pasteEnabled);
     add(prefs,automatic);
     if (!display) gtk_widget_set_no_show_all(automatic,true);
+    updates=gtk_check_button_new_with_label("自动检查并下载更新，重启后生效");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(updates),autoUpdate);
+    add(prefs,updates);
+    auto *check=box(true);
+    add(prefs,check);
+    updateStatus=line("Voco " VOCO_VERSION);
+    add(check,updateStatus,true);
+    checkButton=button("检查更新",G_CALLBACK(+[](GtkButton *,gpointer){checkUpdate();}));
+    add(check,checkButton);
+    g_timeout_add_seconds(5,[](gpointer)->gboolean {
+        if (autoUpdate) checkUpdate();
+        return G_SOURCE_REMOVE;
+    },nullptr);
+    g_timeout_add_seconds(6*3600,[](gpointer)->gboolean {
+        if (autoUpdate) checkUpdate();
+        return G_SOURCE_CONTINUE;
+    },nullptr);
     auto *row=box(true);
     add(prefs,row);
     notice=line("仅保存在这台电脑上。");

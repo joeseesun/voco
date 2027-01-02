@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: 固定摘要的 Blood、sherpa-onnx 和 SenseVoice。使用 Ubuntu 24.04 amd64。
-# [OUTPUT]: 生成带离线模型的 deb、便携压缩包和对应摘要。
+# [OUTPUT]: 两种包共用启动器和发布者公钥。生成带离线模型的 deb、便携压缩包和对应摘要。
 # [POS]: 共享词典随 Linux 独立静态库构建。此脚本不发布。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -37,11 +37,14 @@ cp -a "$out/sdk/lib/"*.so* "$pack/"
 clang++-18 -std=c++17 -O2 -Wall -DVOCO_VERSION="\"$version\"" Native/linux/main.cpp \
   -I"$logic" "$logic/libvoco.a" -L"$pack" -lsherpa-onnx-c-api \
   -Wl,--disable-new-dtags,-rpath,'$ORIGIN' -Wl,-rpath-link,"$pack" \
-  $(pkg-config --cflags --libs gtk+-3.0 xtst x11) -ldl -lm -pthread -o "$pack/voco"
-strip "$pack/voco"
-ldd "$pack/voco" > "$out/linked.txt"
+  $(pkg-config --cflags --libs gtk+-3.0 xtst x11) -ldl -lm -pthread -o "$pack/voco-bin"
+strip "$pack/voco-bin"
+install -m755 Native/linux/update.py "$pack/voco"
+cp packaging/windows-public.pem "$pack/update.pem"
+echo "$version" > "$pack/version"
+ldd "$pack/voco-bin" > "$out/linked.txt"
 if grep 'not found' "$out/linked.txt"; then exit 1; fi
-"$pack/voco" --version
+"$pack/voco-bin" --version
 mkdir -p "$out/model"
 fetch https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2 model.tbz 7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e model
 cp "$out/model/"{model.int8.onnx,tokens.txt} "$pack/"
@@ -73,7 +76,7 @@ Priority: optional
 Maintainer: Voco <3236682+joeseesun@users.noreply.github.com>
 Homepage: https://voco.qiaomu.ai/
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libxtst6, libx11-6, pulseaudio-utils
+Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libxtst6, libx11-6, pulseaudio-utils, python3 (>= 3.12), curl, ca-certificates, openssl
 Recommends: fonts-noto-cjk
 Description: Offline desktop dictation using SenseVoice and Blood
 EOF
