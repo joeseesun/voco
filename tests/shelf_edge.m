@@ -1,5 +1,5 @@
 // [INPUT]: 用独立窗口、合成鼠标坐标和真实 NSMenu 驱动收纳篮。
-// [OUTPUT]: 拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
+// [OUTPUT]: 验证自动隐藏下的保存回执和遮挡恢复。拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
 // [POS]: shelf.m 调用。测试不移动用户的鼠标。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void chooseVisibility(VocoShelfPanel *s, NSString *label) {
@@ -220,6 +220,47 @@ static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
 - (void)orderOut:(id)sender { self.shown = NO; }
 @end
 
+@interface AnimatedShelf : VocoShelfPanel
+@end
+@implementation AnimatedShelf
+- (BOOL)reduceMotion { return NO; }
+@end
+
+// ==== 已保存和未保存必须可见。动画结束不得覆盖下一次到达 ====
+static void testShelfArrival(void) {
+    VocoShelfPanel *s=[AnimatedShelf new];
+    s.edge=[TestShelfSurface new];
+    s.panel=[TestShelfSurface new];
+    s.autoHide=YES;
+    [s apply:@[@"第一句"] change:0 saved:YES];
+    assert(!s.edge.isVisible);
+    VocoNative *native=[VocoNative alloc];
+    native.ready=YES;
+    native.pendingReadyText=@"第二句";
+    pressTab(native,NSZeroPoint);
+    checkDelivery(VOCO_EV_SHELF_ADD,@"第二句");
+    assert(!native.ready && !native.pendingReadyText);
+    [s apply:@[@"第一句",@"第二句"] change:1 saved:YES];
+    assert(s.edge.isVisible && [s.entryHandle.title isEqual:@"已收下 · 2"]);
+    assert([s.edge.contentView.layer animationForKey:@"shelfArrival"]);
+    assert(NSContainsRect(shelfScreenAt(NSEvent.mouseLocation).visibleFrame,s.edge.frame));
+    pump(.35);
+    [s apply:@[@"第一句",@"第二句",@"第三句"] change:1 saved:NO];
+    assert([s.entryHandle.title isEqual:@"未保存"]);
+    assert(![s.edge.contentView.layer animationForKey:@"shelfArrival"]);
+    pump(.95);
+    assert(s.edge.isVisible);
+    pump(.4);
+    assert(!s.edge.isVisible);
+    StaticShelf *still=[StaticShelf new];
+    still.edge=[TestShelfSurface new];
+    still.panel=[TestShelfSurface new];
+    still.autoHide=YES;
+    [still apply:@[@"静态提示"] change:1 saved:YES];
+    assert(still.edge.isVisible && ![still.edge.contentView.layer animationForKey:@"shelfArrival"]);
+    puts("OK: Tab, hidden basket arrival, count, failed save, repeat, reduce motion");
+}
+
 static NSMenu *capturedShelfMenu;
 static void captureShelfMenu(id cls, SEL cmd, NSMenu *menu, NSEvent *event, NSView *view) {
     assert([(VocoFloatingPanel *)view.window showingMenu]);
@@ -227,6 +268,7 @@ static void captureShelfMenu(id cls, SEL cmd, NSMenu *menu, NSEvent *event, NSVi
 }
 
 static void testShelfOffscreen(void) {
+    testShelfArrival();
     testShelfRevealZone();
     StaticShelf *s = [StaticShelf new];
     s.edge = [TestShelfSurface new];
@@ -347,6 +389,12 @@ static void testShelfOffscreen(void) {
     [s trackPointer:near dragging:NO now:4.1];
     [s trackPointer:near dragging:NO now:4.2];
     NSRect revealed = s.edge.frame;
+    [s.edge orderOut:nil];
+    [s trackPointer:near dragging:NO now:4.25];
+    assert(s.edge.isVisible && NSEqualRects(s.edge.frame,revealed));
+    s.edge.alphaValue = 0;
+    [s trackPointer:near dragging:NO now:4.38];
+    assert(s.edge.alphaValue == 1);
     assert(s.edge.isVisible && fabs(NSMidY(revealed)-near.y)<=1 && !s.position);
     [s trackPointer:NSMakePoint(near.x,near.y+26) dragging:NO now:4.4];
     assert(NSEqualRects(revealed,s.edge.frame));
