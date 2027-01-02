@@ -1,9 +1,10 @@
 // [INPUT]: 使用构建生成的演示、截图和版本描述。
-// [OUTPUT]: 按需加载介绍片，提供示例切换、播放、放大、复制和只读查询。
+// [OUTPUT]: 按需加载介绍片，按视口播放分组动图，切换双平台截图、放大、复制和只读查询。
 // [POS]: 在静态文稿上增强交互，不读取麦克风。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 const one = selector => document.querySelector(selector)
 const all = selector => document.querySelectorAll(selector)
+document.documentElement.classList.add("js")
 const menu = one('#menu')
 function toggleMenu(open) {
   one('nav').classList.toggle('open', open)
@@ -68,7 +69,11 @@ function show(title, src, note = '') {
   one('#lightbox .viewer').classList.toggle('qr', Boolean(note))
   full.src = src
   full.alt = title
+  dialog.classList.remove('original')
+  zoom.hidden = Boolean(note)
+  zoom.textContent = '查看原图'
   dialog.showModal()
+  demos.forEach(fn => fn())
 }
 one('#dismiss').onclick = () => dialog.close()
 dialog.onclick = e => { if (e.target === dialog) dialog.close() }
@@ -77,60 +82,94 @@ for (const qr of all('[data-qr]')) {
   qr.onclick = () => show(qr.title, '/media/'+qr.dataset.qr, qr.dataset.qr === 'reward.png' ? '感谢你支持 Voco' : '微信公众号「向阳乔木推荐看」')
 }
 const demos = []
+const zoom = one('#zoom')
+zoom.onclick = () => {
+  const actual = dialog.classList.toggle('original')
+  zoom.textContent = actual ? '适应窗口' : '查看原图'
+}
 for (const figure of all('figure')) {
   const img = figure.querySelector('img')
   const button = figure.querySelector('[data-toggle]')
+  const frame = figure.querySelector('.frame')
+  const source = figure.querySelector('.source')
+  const modes = figure.querySelectorAll('[data-mode]')
+  const choices = figure.parentElement.querySelectorAll('[data-clip]')
+  const recording = img.getAttribute('src')
+  let choice = choices[0]
+  let mode = 'demo'
   let play = !reduce.matches
   let visible = false
-  let paused = null
-  const poster = img.getAttribute('src')
-  const gif = poster.replace('.webp','.gif')
   function refresh() {
-    const active = visible && play && !dialog.open && !cinema.open && !document.hidden
-    const src = active ? gif : paused || poster
+    const active = play && visible && !dialog.open && !cinema.open && !document.hidden
+    const poster = choice ? '/media/demo-'+choice.dataset.clip+'.webp' : recording
+    const src = mode === 'demo'
+      ? active ? poster.replace('.webp','.gif') : poster
+      : '/media/'+(mode === 'win' ? 'win-' : '')+choice.dataset.screen+'.webp'
     if (img.getAttribute('src') !== src) img.src = src
-    button.textContent = play ? 'Ⅱ　暂停动图' : '▷　播放动图'
+    button.hidden = mode !== 'demo'
+    button.textContent = play ? 'Ⅱ　看静帧' : '▷　播放动图'
+    if (choice) {
+      source.textContent = {demo:'Mac 示例',mac:'Mac · 浅色',win:'Windows · 深色'}[mode]
+      img.alt = choice.querySelector('strong').textContent + ' · ' + source.textContent
+      frame.setAttribute('aria-label','放大 · '+img.alt)
+      frame.classList.toggle('settings',mode !== 'demo')
+    }
   }
   demos.push(refresh)
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     refresh()
   }).observe(figure)
-  button.onclick = () => {
-    paused = null
-    if (play && img.complete && img.naturalWidth) {
-      const frame = document.createElement('canvas')
-      frame.width = img.naturalWidth
-      frame.height = img.naturalHeight
-      frame.getContext('2d').drawImage(img, 0, 0)
-      paused = frame.toDataURL()
-    }
-    play = !play
-    refresh()
-  }
+  button.onclick = () => { play = !play; refresh() }
   for (const view of figure.querySelectorAll('[data-view]')) {
-    view.onclick = () => {
-      show(img.alt,play ? gif : paused || poster)
-      demos.forEach(fn=>fn())
+    view.onclick = () => show(img.alt,img.src)
+  }
+  for (const tab of modes) {
+    tab.onclick = () => {
+      mode = tab.dataset.mode
+      for (const item of modes) item.setAttribute('aria-pressed',String(item === tab))
+      refresh()
     }
   }
-  reduce.addEventListener('change', () => { paused = null; play = !reduce.matches; refresh() })
+  for (const item of choices) {
+    item.onclick = () => {
+      choice = item
+      for (const option of choices) option.setAttribute('aria-pressed',String(option === choice))
+      refresh()
+    }
+  }
+  reduce.addEventListener('change', () => { play = !reduce.matches; refresh() })
 }
+// 目录跟随当前章节。跳到单条功能时同时展示标题、说明和演示。
+let sections
+function followSection() {
+  sections?.disconnect()
+  const offset = Math.min(180, Math.floor(innerHeight/3))
+  sections = new IntersectionObserver(entries => {
+    const active = entries.find(entry => entry.isIntersecting)
+    if (!active) return
+    for (const link of all('.index a')) {
+      if (link.hash === '#'+active.target.id) link.setAttribute('aria-current','location')
+      else link.removeAttribute('aria-current')
+    }
+  }, {rootMargin:'-'+offset+'px 0px -'+(innerHeight-offset-1)+'px 0px'})
+  for (const section of all('.topic')) sections.observe(section)
+}
+followSection()
+window.addEventListener('resize',followSection)
+function jumpToFeature() {
+  const target = document.getElementById(location.hash.slice(1))
+  if (!target?.matches('[data-clip]')) return
+  target.click()
+  target.closest('.topic').scrollIntoView({block:'start'})
+}
+window.addEventListener('hashchange',jumpToFeature)
+for (const link of all('.highlights a')) link.onclick = () => {
+  if (link.hash === location.hash) jumpToFeature()
+}
+jumpToFeature()
 for (const event of ['visibilitychange','close']) {
   document.addEventListener(event, () => demos.forEach(fn=>fn()), true)
-}
-const shot = one('.shot img')
-one('.shot').onclick = () => show(shot.alt, shot.src)
-for (const choice of all('.choices button')) {
-  choice.onclick = () => {
-    for (const item of all('.choices button')) {
-      item.setAttribute('aria-expanded', String(item === choice))
-      item.nextElementSibling.hidden = item !== choice
-    }
-    shot.alt = choice.textContent
-    shot.src = '/media/'+choice.dataset.src+'.webp'
-    if (matchMedia('(max-width:760px)').matches) one('.shot').scrollIntoView({block:'nearest'})
-  }
 }
 const copy = one('[data-copy]')
 copy.onclick = async () => {

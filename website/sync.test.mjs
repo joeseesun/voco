@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 验证全部演示和两端截图、锚点、缓存与文字版。检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -197,4 +197,35 @@ test('Mac 清单按架构原样发布，缺件、摘要错误与错包不切站'
   Object.assign(item.assets[3],{size:wrong.length,digest:item.assets[2].digest})
   await assert.rejects(run(),/清单与下载地址不符/)
   assert.equal(old,readlinkSync(current))
+})
+
+test('每项亮点可切动图、静帧和两端截图，文本版链接与网页一致',async t=>{
+  const {groups}=await import('./features.mjs')
+  const dir=mkdtempSync(join(tmpdir(),'voco-guide-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  await sync(dir,{load:async()=>[],check:async()=>sha})
+  const read=file=>readFileSync(join(dir,'current',file))
+  const html=read('index.html').toString()
+  const docs=read('index.md').toString()
+  const sw=read('sw.js').toString()
+  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1])
+  assert.equal(ids.length,new Set(ids).size)
+  for(const [,anchor] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(anchor),anchor)
+  const items=groups.flatMap(group=>group[3])
+  assert.equal(new Set(items.map(row=>row[0])).size,items.length)
+  for(const [clip,screen,name,description] of items) {
+    assert.ok(html.includes('data-clip="'+clip+'" data-screen="'+screen+'"'))
+    assert.ok(html.includes(name) && html.includes(description) && docs.includes(description))
+    const gif='media/demo-'+clip+'.gif'
+    const data=read(gif)
+    assert.equal(data.toString('ascii',0,6),'GIF89a')
+    assert.ok(data.includes('NETSCAPE2.0') && data.indexOf(Buffer.from([33,249,4])) !== data.lastIndexOf(Buffer.from([33,249,4])))
+    assert.ok(docs.includes(gif) && !sw.includes(gif))
+    for(const path of ['demo-'+clip,screen,'win-'+screen]) {
+      const file='media/'+path+'.webp'
+      assert.equal(read(file).toString('ascii',8,12),'WEBP')
+      assert.ok(sw.includes(file))
+      if(!path.startsWith('demo-')) assert.ok(docs.includes(file))
+    }
+  }
 })
