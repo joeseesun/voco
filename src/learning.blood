@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 提交时调用原生短词校验。草稿操作与平台隔离。按原词对定位编辑目标。搜索两列。独立保存已学词，生成不覆盖手动规则的快照。
+// [OUTPUT]: 按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -8,6 +8,7 @@ namespace voco
 pub struct LearnedTerm {
     pub wrong: str
     pub right: str
+    pub manual: bool = false
 }
 
 @derive(std.Json)
@@ -40,15 +41,17 @@ fn manual_wins(rules: Vec<voco.core.VocabReplacement>, wrong: str, right: str) -
 }
 
 fn active_dictionary(s: AppState) -> str {
-    if !s.cfg.auto_learn || s.dictionary.entries.is_empty() { return "" }
+    if s.dictionary.entries.is_empty() { return "" }
     let rules = voco.core.parse_vocab_replacements(s.cfg.asr_terms)
     let active = Dictionary {}
     for i in 0..s.dictionary.entries.len() {
         let term = s.dictionary.entries[i]
+        if !term.manual && (!s.cfg.auto_learn || manual_conflict(s.dictionary, term.wrong, term.right)) { continue }
         if !manual_wins(rules, term.wrong, term.right) {
-            active.entries.push(LearnedTerm { wrong: term.wrong.clone(), right: term.right.clone() })
+            active.entries.push(LearnedTerm { wrong: term.wrong.clone(), right: term.right.clone(), manual: term.manual })
         }
     }
+    if active.entries.is_empty() { return "" }
     std.json.encode_pretty(active)
 }
 
@@ -56,17 +59,26 @@ fn active_dictionary(s: AppState) -> str {
 fn revise_dictionary(book: Dictionary, wrong: str, right: str) -> Dictionary {
     let next = Dictionary {}
     let undo = false
+    // 手动词对不参与自动撤销、合并和淘汰。
+    let manual_count = 0u64
     for i in 0..book.entries.len() {
         let old = book.entries[i]
-        if old.wrong == right && old.right == wrong { undo = true }
+        if old.manual {
+            manual_count += 1
+            next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone(), manual: true })
+        }
+    }
+    for i in 0..book.entries.len() {
+        let old = book.entries[i]
+        if !old.manual && old.wrong == right && old.right == wrong { undo = true }
     }
     if !undo && !right.is_empty() {
         next.entries.push(LearnedTerm { wrong: wrong.clone(), right: right.clone() })
     }
     for i in 0..book.entries.len() {
         let old = book.entries[i]
-        if old.wrong == wrong || (!right.is_empty() && old.wrong == right) { continue }
-        if next.entries.len() >= 256 { break }
+        if old.manual || old.wrong == wrong || (!right.is_empty() && old.wrong == right) { continue }
+        if next.entries.len() >= manual_count + 256 { break }
         let word = if !right.is_empty() && !undo && old.right == wrong { right.clone() } else { old.right.clone() }
         next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: move word })
     }
@@ -78,6 +90,7 @@ fn change_dictionary(mut s: AppState, wrong: str, right: str) needs { voco.bridg
     if !right.is_empty() {
         if !s.cfg.auto_learn || manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms),wrong,right) { return }
     }
+    if manual_conflict(s.dictionary, wrong, right) { return }
     let next = revise_dictionary(s.dictionary,wrong,right)
     save_terms(mut s, move next)
 }
@@ -93,7 +106,6 @@ fn save_terms(mut s: AppState, move next: Dictionary) needs { voco.bridge.VocoMa
     s.dictionary_write_failed = !ok
     if ok {
         s.dictionary = move next
-        if s.dictionary.entries.is_empty() { s.terms = TermEditor {} }
         sync_native(s)
     }
 }
@@ -117,7 +129,16 @@ test "纠正只保存词对，去重、改回、忘记和手动词库优先" {
     assert(active_dictionary(s).is_empty())
 }
 
+pub struct TermPad {
+    pub doc: ui.SharedDocument
+    pub owner: ui.authority.Owner
+}
+
 pub struct TermEditor {
+    pub adding: bool = false
+    pub batch: bool = false
+    pub pad: Option<TermPad> = .None
+    pub notice: str = ""
     pub search: str = ""
     pub original: str = ""
     pub previous: str = ""
@@ -128,6 +149,10 @@ pub struct TermEditor {
 }
 
 pub enum TermAction {
+    Add
+    Batch
+    FromHistory(u64)
+    Pad(ui.EditorChange)
     Search(str)
     Open(u64, bool)
     Wrong(str)
@@ -148,45 +173,134 @@ pub fn term_hits(book: Dictionary, search: str) -> Vec<u64> {
     move hits
 }
 
-fn valid_word(word: str) -> bool needs { voco.bridge.VocoMac } {
-    let ok = false
-    voco.bridge.with_cstr(word) { cs => ok = voco.bridge.VocoMac.valid_term(cs) != 0 }
-    ok
+fn manual_conflict(book: Dictionary, wrong: str, right: str) -> bool {
+    for i in 0..book.entries.len() {
+        let old = book.entries[i]
+        if old.manual && overlaps(old, wrong, right) { return true }
+    }
+    false
 }
 
-// ==== 手改只影响所选词对。自动学习另走合并与反向撤销。 ====
-fn edit_dictionary(s: AppState, mut next: Dictionary) -> str {
-    let draft = s.terms
-    let wrong = draft.wrong.trim()
-    let right = draft.right.trim()
-    if !draft.removing {
-        if wrong == right { return "错词和正确写法不能相同。" }
-        if manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms), wrong, right) {
-            return "与手动替换规则冲突，请先检查语音识别里的常用词。"
-        }
+fn overlaps(old: LearnedTerm, wrong: str, right: str) -> bool {
+    old.wrong.contains(wrong) || wrong.contains(old.wrong) || right.contains(old.wrong) || old.right.contains(wrong)
+}
+
+// 手动输入允许混合拼写、空格和版本号。禁止换行、空词与嵌套分隔符。
+fn valid_manual_word(word: str) -> bool {
+    if word.is_empty() || word.len() > 144 { return false }
+    for sep in ["=>", "->", "→", "\n", "\r", "\t"] {
+        if word.contains(sep) { return false }
     }
-    let found = false
-    for i in 0..s.dictionary.entries.len() {
-        let old = s.dictionary.entries[i]
-        if old.wrong == draft.original && old.right == draft.previous {
-            found = true
-            if !draft.removing {
-                next.entries.push(LearnedTerm { wrong: wrong.clone(), right: right.clone() })
-            }
-        } else {
-            if !draft.removing && (old.wrong == wrong || old.wrong == right || old.right == wrong) {
-                return "与已有词对重复或形成连续替换，请检查两列。"
-            }
-            next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone() })
-        }
+    let at = 0u64
+    let count = 0u64
+    while at < word.len() {
+        let c = std.text.decode_char(word, at)
+        if c.c < 32 || c.c == 127 { return false }
+        count += 1
+        at += c.len
     }
-    if !found { return "这组词对已变化，请取消后重新选择。" }
+    count <= 48
+}
+
+fn append_manual(mut incoming: Dictionary, wrong: str, right: str, rules: Vec<voco.core.VocabReplacement>) -> str {
+    if !valid_manual_word(wrong) || !valid_manual_word(right) { return "请填写两列，每列限 48 字，不含箭头。" }
+    if wrong == right { return "错词和正确写法不能相同。" }
+    if manual_wins(rules, wrong, right) { return "与「语音识别」的常用词替换冲突。" }
+    for i in 0..incoming.entries.len() {
+        let old = incoming.entries[i]
+        if old.wrong == wrong || old.wrong == right || old.right == wrong { return "重复或连续替换，请检查两列。" }
+    }
+    incoming.entries.push(LearnedTerm { wrong: wrong.clone(), right: right.clone(), manual: true })
     ""
 }
 
-fn update_term_draft(mut s: AppState, move action: TermAction) {
+fn collect_terms(draft: TermEditor, rules: Vec<voco.core.VocabReplacement>, mut incoming: Dictionary) -> str {
+    if draft.removing { return "" }
+    if !draft.batch { return append_manual(mut incoming, draft.wrong.trim(), draft.right.trim(), rules) }
+    let .Some(pad) = draft.pad else { return "请先粘贴词对。" }
+    if pad.doc.len() > 65536 { return "内容过长，请分批添加。" }
+    let raw = pad.doc.text().to_owned()
+    let normalized = raw.replace("，", ",").replace(",", "\n")
+    let lines = normalized.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        let entry = line.replace("\t", "→")
+        let .Some((wrong, right)) = voco.core.split_vocab_arrow(entry) else { return "第 ${i+1} 行缺少错词、箭头或正确写法。" }
+        let error = append_manual(mut incoming, wrong, right, rules)
+        if !error.is_empty() { return "第 ${i+1} 行：${error}" }
+        if incoming.entries.len() > 256 { return "一次最多添加 256 组。" }
+    }
+    if incoming.entries.is_empty() { return "请先粘贴词对。" }
+    ""
+}
+
+// 先验证整批。手动写入可接管同名自动词，不默默覆盖另一条手动规则。
+fn edit_dictionary(s: AppState, mut next: Dictionary) -> str {
+    let draft = s.terms
+    let err = collect_terms(draft, voco.core.parse_vocab_replacements(s.cfg.asr_terms), mut next)
+    if !err.is_empty() { return err }
+    let n = next.entries.len()
+    let found = draft.adding
+    let manual_count = n
+    for i in 0..s.dictionary.entries.len() {
+        let old = s.dictionary.entries[i]
+        if !draft.adding && old.wrong == draft.original && old.right == draft.previous {
+            found = true
+            continue
+        }
+        let replaced = for j in 0..n {
+            let pair = next.entries[j]
+            if draft.adding && old.wrong == pair.wrong && !old.manual { break true }
+            if draft.adding && !old.manual { continue }
+            if old.wrong == pair.wrong || old.wrong == pair.right || old.right == pair.wrong {
+                let prefix = if draft.batch { "第 ${j+1} 组" } else { "" }
+                return "${prefix}「${pair.wrong}」与已有词对冲突，请编辑原词对。"
+            }
+        } else { false }
+        if replaced { continue }
+        if old.manual { manual_count += 1 }
+        next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone(), manual: old.manual })
+    }
+    if !found { return "这组词对已变化，请取消后重新选择。" }
+    if manual_count > 256 && !draft.removing { return "手动词对最多 256 组，请先移除不用的词对。" }
+    ""
+}
+
+fn start_pad(mut s: AppState, move text: str, batch: bool) {
+    let .Some(doc) = ui.SharedDocument.new(ui.key("terms_doc"), move text, ui.doc.HistoryLimit {}, 1) else { return }
+    let .Some(owner) = doc.mount(ui.key("terms_pane"), 1) else { return }
+    s.terms = TermEditor { adding: true, batch, search: s.terms.search.clone(), pad: .Some(TermPad { doc: move doc, owner }) }
+}
+
+pub fn update_term_draft(mut s: AppState, move action: TermAction) {
     s.terms.error = ""
+    s.terms.notice = ""
     match move action {
+        .Add => s.terms = TermEditor { adding: true, search: s.terms.search.clone() }
+        .Batch => start_pad(mut s, "", true)
+        .FromHistory(i) => {
+            if i >= s.history.entries.len() { return }
+            let text = s.history.entries[i].clone()
+            start_pad(mut s, move text, false)
+            s.tab = .Corrections
+            s.selection = HistorySelection {}
+            s.confirming_clear = false
+        }
+        .Pad(change) => {
+            let .Some(pad) = std.mem.replace(mut s.terms.pad, .None) else { return }
+            if s.terms.batch || change.change.operation is .Select {
+                let _ = pad.doc.apply_change(change)
+                if !s.terms.batch && pad.doc.session(pad.owner) is .Some(session) {
+                    let sel = session.selection
+                    if !sel.is_empty() {
+                        let raw = pad.doc.text().to_owned()
+                        s.terms.wrong = raw[sel.start()..sel.end()].trim().clone()
+                    }
+                }
+            }
+            s.terms.pad = .Some(move pad)
+        }
         .Search(q) => s.terms = TermEditor { search: move q }
         .Open(i, removing) => {
             if i >= s.dictionary.entries.len() { return }
@@ -210,16 +324,15 @@ fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.Vo
         update_term_draft(mut s, move action)
         return
     }
-    if s.terms.original.is_empty() { return }
-    if !s.terms.removing && (!valid_word(s.terms.wrong.trim()) || !valid_word(s.terms.right.trim())) {
-        s.terms.error = "请用 2–6 个汉字或 2–20 个英文字母，避开常用虚词和数字。"
-        return
-    }
+    if !s.terms.adding && s.terms.original.is_empty() { return }
     let next = Dictionary {}
     s.terms.error = edit_dictionary(s, mut next)
     if !s.terms.error.is_empty() { return }
     save_terms(mut s, move next)
-    if !s.dictionary_write_failed { update_term_draft(mut s, .Cancel) }
+    if !s.dictionary_write_failed {
+        if s.terms.removing { update_term_draft(mut s, .Cancel) }
+        else { s.terms = TermEditor { notice: "已保存，下次听写生效。" } }
+    }
 }
 
 test "暂停学习时能按两列搜索并编辑或移除指定词对，拒绝冲突和过期草稿" {
@@ -252,4 +365,36 @@ test "暂停学习时能按两列搜索并编辑或移除指定词对，拒绝�
     assert(!edit_dictionary(s, mut stale).is_empty())
     update_term_draft(mut s, .Cancel)
     assert(s.terms.original.is_empty() && s.terms.search == " vocO ")
+}
+
+test "旧词默认自动，手动规则接管同名词，暂停学习和反向修改保留手动规则" {
+    let s = AppState {}
+    s.dictionary = std.json.decode<Dictionary>("{\"entries\":[{\"wrong\":\"维可\",\"right\":\"voco\"}]}") catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(!s.dictionary.entries[0].manual)
+    update_term_draft(mut s, .Add)
+    update_term_draft(mut s, .Wrong(" 维可 "))
+    update_term_draft(mut s, .Right("Voco 2"))
+    let next = Dictionary {}
+    assert(edit_dictionary(s, mut next).is_empty() && next.entries.len() == 1)
+    s.dictionary = revise_dictionary(next, "乔母", "乔木")
+    assert(s.dictionary.entries[0].manual && manual_conflict(s.dictionary, "Voco 2", "维可"))
+    assert(active_dictionary(s).contains("乔木"))
+    s.cfg.auto_learn = false
+    assert(active_dictionary(s).contains("Voco 2") && !active_dictionary(s).contains("乔木"))
+    let again = Dictionary {}
+    assert(!edit_dictionary(s, mut again).is_empty())
+}
+
+test "批量校验箭头、表格、空行和冲突，错误行不改原词典" {
+    let s = AppState {}
+    start_pad(mut s, "维可 → Voco\n乔母\t乔木\n\n克劳德=>Claude，机皮贴->GPT-5", true)
+    let next = Dictionary {}
+    assert(edit_dictionary(s, mut next).is_empty() && next.entries.len() == 4)
+    assert(next.entries[3].right == "GPT-5" && next.entries[3].manual)
+    for raw in ["维可=>Voco\n断行", "维可=>Voco\n维可=>voco", "维可=>Voco\nVoco=>另一个", "维可=>Voco\n甲→乙→丙"] {
+        start_pad(mut s, raw.clone(), true)
+        let invalid = Dictionary {}
+        assert(edit_dictionary(s, mut invalid).contains("第 2 行"))
+        assert(s.dictionary.entries.is_empty())
+    }
 }
