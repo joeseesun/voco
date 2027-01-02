@@ -1,8 +1,9 @@
 // [INPUT]: 读取识别文本或模型返回的候选稿。
-// [OUTPUT]: 合并明确改口和相邻重复，整理口述列表。拒绝改义的精校稿。
+// [OUTPUT]: 复用跨平台终稿排版校验。合并明确改口和相邻重复，整理口述列表。拒绝改义的精校稿。
 // [POS]: 本地规则不读取窗口、录音和网络。选区改写走独立通道。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <Foundation/Foundation.h>
+#include "voco_layout.h"
 
 static NSString *voco_replace(NSString *s, NSString *pattern, NSString *replacement) {
     return [s stringByReplacingOccurrencesOfString:pattern withString:replacement
@@ -79,10 +80,10 @@ static NSString *voco_organize(NSString *s) {
     return t.length ? t : s;
 }
 
-// 自动精校只允许断句和排版。词序、数值、否定、路径和代码符号必须原样保留。
+// ==== 复用跨平台排版校验。嵌入空字符的结果不进入 C 字符串比较 ====
 static BOOL voco_safe_proofread(NSString *local, NSString *candidate) {
-    if (!candidate.length || candidate.length > local.length * 2 + 8) return NO;
-    if ([local containsString:@"`"] || [local containsString:@"://"] || [local containsString:@"--"]) return NO;
-    NSString *skip = @"[，。！？、；：]|(?<![a-zA-Z0-9])[,!?;]|(?<![a-zA-Z0-9])\\s+(?![a-zA-Z0-9])";
-    return [voco_replace(local,skip,@"") isEqual:voco_replace(candidate,skip,@"")];
+    if (!candidate.length || candidate.length>local.length*2+8) return NO;
+    const char *value = candidate.UTF8String;
+    return value && strlen(value)==[candidate lengthOfBytesUsingEncoding:NSUTF8StringEncoding] &&
+        voco_layout_matches(local.UTF8String,value);
 }

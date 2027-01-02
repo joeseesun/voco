@@ -1,4 +1,4 @@
-# [INPUT]: 按 Windows 构建依赖筛选推送。手动构建不受路径限制。
+# [INPUT]: 按 Windows 构建依赖与共享排版校验筛选推送。手动构建不受路径限制。
 # [OUTPUT]: 同分支只保留最新自动构建。执行完整编译、测试和封装。
 # [POS]: 默认只产出候选包。手动指定主干运行号后仅上传到同提交的草稿。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -20,6 +20,7 @@ on:
       - 'src/**'
       - 'Native/windows/**'
       - 'Native/voco_bridge.h'
+      - 'Native/voco_layout.h'
       - 'Native/c-api.h'
       - 'Native/tinyasr/**'
       - 'tests/windows.cpp'

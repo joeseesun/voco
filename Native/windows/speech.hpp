@@ -1,7 +1,9 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
+#include "../voco_layout.h"
+
 struct Block {
     WAVEHDR h{};
     short samples[800];
@@ -514,7 +516,7 @@ int voco_accept_draft(int id, const char* text, int proofread) {
     if (id != current.id || current.phase != Session::Draft)
         return 0;
     current.draft = text;
-    if (proofread) {
+    if (proofread && !current.collect && !current.mark && wide(current.draft).size()<=3000) {
         current.phase = Session::Waiting;
         return 1;
     }
@@ -524,6 +526,11 @@ int voco_accept_draft(int id, const char* text, int proofread) {
 void voco_complete_ai_for_session(int id, const char* text, const char* error) {
     if (id != current.id || current.phase != Session::Waiting)
         return;
+    if (!current.draft.empty()) {
+        bool safe = (!error || !*error) && voco_layout_matches(current.draft.c_str(), text);
+        finish(safe ? string(text) : current.draft);
+        return;
+    }
     if (current.preview) {
         if (!*text) {
             current = {};

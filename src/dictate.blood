@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 说明自动展开和手动折叠。Mac 单列 AI 预览与计费提示。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
+// [OUTPUT]: 解释滚动回看。与识别页共用终稿 AI 排版开关。Mac 单列 AI 预览与计费提示。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -266,6 +266,13 @@ fn mic_title(name: str) -> str {
     "${name[0..end]}…"
 }
 
+fn final_layout_toggle(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str) {
+    let hint = if s.cfg.default_provider.starts_with("cli-") || s.cfg.default_provider.is_empty() {
+        "请先到「AI 模型」选择 AI 服务"
+    } else { "停录后将长句全文发给 AI 分段、列点，可能计费" }
+    toggle_row(p,mut v,id,"终稿 AI 排版",hint,s.cfg.asr_proofread,.ToggleAsrProofread)
+}
+
 fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let label = st_label(p,mut v)
     let value = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.text) })
@@ -279,7 +286,7 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.on_click(.PickInput)
     v.describe_label("选择麦克风")
     divider(p,mut v,"preview_line")
-    toggle_row(p,mut v,"preview","实时文字预览","自动展开至八行，可上翻回看或收起为三行",s.cfg.live_preview,.ToggleLivePreview)
+    toggle_row(p,mut v,"preview","实时文字预览","最多显示八行，上翻回看，滚到底部继续跟随",s.cfg.live_preview,.ToggleLivePreview)
     if s.platform is .Mac && s.cfg.live_preview {
         divider(p,mut v,"polish_line")
         let hint = if s.cfg.default_provider.is_empty() || s.cfg.default_provider.starts_with("cli-") {
@@ -289,6 +296,8 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         }
         toggle_row(p,mut v,"polish","AI 实时润色",hint,s.cfg.live_polish,.ToggleLivePolish)
     }
+    divider(p,mut v,"layout_line")
+    final_layout_toggle(p,s,mut v,"final_layout")
 }
 
 fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
