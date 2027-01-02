@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -1097,6 +1097,7 @@ static void voco_cancel_active_ai(void) {
 - (void)translateSelection:(NSString *)selected pid:(pid_t)pid;
 - (void)finishOutput:(NSString *)value error:(NSString *)error;
 @property (nonatomic, strong) NSStatusItem *statusItem;
+@property (nonatomic, weak) NSMenu *trackingMenu;
 @property (nonatomic, strong) VocoHUD *hud;
 @property (nonatomic, strong) AVAudioEngine *engine;
 @property (nonatomic, strong) SFSpeechRecognizer *recognizer;
@@ -1414,6 +1415,9 @@ static void voco_restore_output_mute(VocoNative *s) {
 }
 
 // ---- Menu Bar ----
+- (void)menuWillOpen:(NSMenu *)menu { self.trackingMenu = menu; }
+- (void)menuDidClose:(NSMenu *)menu { self.trackingMenu = nil; }
+
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
     NSString *status = !g_enabled ? @"已暂停" : (voco_has_mic_permission() && voco_has_ax_permission() ? @"就绪" : @"需权限");
@@ -1547,7 +1551,11 @@ static void voco_restore_output_mute(VocoNative *s) {
 }
 
 - (void)onOpenWindow { voco_show_main_window(); voco_push_event(VOCO_EV_SHOW_WINDOW, NULL, NULL, 0); }
-- (void)onOpenSettings { voco_show_main_window(); voco_push_event(VOCO_EV_OPEN_SETTINGS, NULL, NULL, 0); }
+- (void)onOpenSettings {
+    [VocoShelfPanel.shared leaveShelf];
+    voco_show_main_window();
+    voco_push_event(VOCO_EV_OPEN_SETTINGS, NULL, NULL, 0);
+}
 - (void)onReqMic { voco_request_mic_permission(); }
 - (void)onReqAx { voco_request_ax_permission(); }
 - (void)openShelf { [VocoShelfPanel.shared open]; }
@@ -1913,6 +1921,17 @@ static void voco_restore_output_mute(VocoNative *s) {
             CGEventFlags mods = CGEventGetFlags(event) & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift);
             BOOL isRepeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0;
 
+            // 菜单和收纳篮都不要求 Voco 成为前台应用。只在交互期间接管 ⌘,。
+            if (code == kVK_ANSI_Comma && mods == kCGEventFlagMaskCommand &&
+                !(CGEventGetFlags(event) & kCGEventFlagMaskSecondaryFn) &&
+                (self.trackingMenu || VocoShelfPanel.shared.shortcutFocused)) {
+                [self consumeReadDown:code];
+                if (!isRepeat) {
+                    [self.trackingMenu cancelTrackingWithoutAnimation];
+                    [self onOpenSettings];
+                }
+                return NO;
+            }
             if ([self consumeReadKey:code flags:CGEventGetFlags(event) repeat:isRepeat]) return NO;
             if (!(CGEventGetFlags(event)&kCGEventFlagMaskSecondaryFn) && [self handleWritingKey:code mods:mods repeat:isRepeat]) return NO;
             if (code == 53 && !VocoAnnotationBoard.shared.pending && VocoShelfPanel.shared.expanded && !self.capturing && !self.ready && !self.finishing) {
