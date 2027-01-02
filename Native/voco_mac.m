@@ -1,6 +1,6 @@
-// [INPUT]: 接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
-// [POS]: 连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
+// [INPUT]: voco_hud.h 绘制字幕浮窗。通过 voco_palette.h 连接可选面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [OUTPUT]: 本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
 #error "native/voco_mac.m requires -fobjc-arc"
@@ -544,7 +544,7 @@ static void voco_prepare_web_ax(pid_t pid) {
         g_ax_prep_lock = [[NSLock alloc] init];
         g_ax_prepared = [NSMutableSet set];
         skipped = [NSSet setWithObjects:
-            @"com.apple.finder", @"com.apple.dock",
+            @"com.tencent.xinWeChat", @"com.apple.finder", @"com.apple.dock",
             @"com.apple.WindowManager", @"com.apple.controlcenter",
             @"com.apple.notificationcenterui", nil];
     });
@@ -699,7 +699,11 @@ static BOOL voco_ax_search_descendant_editable(AXUIElementRef root, CGPoint pt, 
     return found;
 }
 
-static BOOL voco_editable_at_point(CGPoint pt, pid_t *outPid, BOOL *outBlocked) {
+#import "voco_ready_click.h"
+#import "voco_palette.h"
+
+static BOOL voco_editable_at_point(CGPoint pt, pid_t *outPid, BOOL *outBlocked, id *outHit) {
+    if (outHit) *outHit=nil;
     if (outPid) *outPid = 0;
     if (outBlocked) *outBlocked = NO;
     AXUIElementRef sys = AXUIElementCreateSystemWide();
@@ -717,6 +721,7 @@ static BOOL voco_editable_at_point(CGPoint pt, pid_t *outPid, BOOL *outBlocked) 
         return NO;
     }
     if (outPid) *outPid = pid;
+    if (outHit) *outHit=(__bridge id)node;
     if (voco_ax_is_blocked(node)) {
         if (outBlocked) *outBlocked = YES;
         CFRelease(node);
@@ -888,20 +893,35 @@ static void voco_restore_after_paste(NSPasteboard *pb, NSArray *saved) {
 #import "voco_learning.h"
 #import "voco_writing.h"
 
-static BOOL voco_paste_text_frontmost(NSString *text, pid_t expectedPID, BOOL learn) {
+static BOOL voco_paste_at_target(NSString *text, pid_t expectedPID, BOOL learn, id expectedWindow,
+                                 double since,const CGPoint *point,BOOL requirePalette) {
     if (text.length == 0) return NO;
     NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
     if (!front || front.processIdentifier != expectedPID || expectedPID == getpid()) return NO;
     id field = CFBridgingRelease(voco_focused_ax(expectedPID));
     AXUIElementRef target = (__bridge AXUIElementRef)field;
     if (voco_is_protected_ax(target)) return NO;
-    VocoSpan *span=voco_is_terminal_bundle(front.bundleIdentifier) ? nil :
+    VocoSpan *span=expectedWindow || voco_is_terminal_bundle(front.bundleIdentifier) ? nil :
         [VocoSpan span:text field:target pid:expectedPID selected:NO];
     VocoCorrectionProbe *probe = nil;
-    if (g_auto_learn && learn && !voco_is_terminal_bundle(front.bundleIdentifier)) {
+    if (!expectedWindow && g_auto_learn && learn && !voco_is_terminal_bundle(front.bundleIdentifier)) {
         probe = [VocoCorrectionProbe beforePaste:text field:target pid:expectedPID];
     }
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != expectedPID) return NO;
+    if (expectedWindow && ![voco_focused_window(expectedPID) isEqual:expectedWindow]) return NO;
+    VocoPaletteResult result=vocoPaletteSubmit(text,expectedPID,since,point);
+    if (result==VocoPaletteUncertain) {
+        // 面板可能已经提交。只保留历史，不用快捷键再发一次。
+        g_recent_span=nil;
+        return YES;
+    }
+    if (result==VocoPaletteBlocked) return NO;
+    if (result==VocoPaletteSubmitted) {
+        g_recent_span=span;
+        [probe watch];
+        return YES;
+    }
+    if (requirePalette || voco_is_wechat(front)) return NO;
     if (voco_try_direct_ax_insert(text, front)) {
         g_recent_span=span;
         [probe watch];
@@ -931,273 +951,14 @@ static BOOL voco_paste_text_frontmost(NSString *text, pid_t expectedPID, BOOL le
     return YES;
 }
 
-// ---------------------------------------------------------------------------
-// Floating Cursor HUD
-// ---------------------------------------------------------------------------
-typedef NS_ENUM(NSInteger, VocoBubbleMode) {
-    VocoBubbleCountdown = 0,
-    VocoBubbleRecord,
-    VocoBubbleFinish,
-    VocoBubbleChoose,
-    VocoBubbleReady,
-    VocoBubbleNotice,
-};
-
-static BOOL voco_processing_bubble(VocoBubbleMode mode) {
-    return mode == VocoBubbleFinish || mode == VocoBubbleChoose;
+static BOOL voco_paste_text_frontmost(NSString *text,pid_t pid,BOOL learn) {
+    return voco_paste_at_target(text,pid,learn,nil,0,NULL,NO);
 }
-
-static CGFloat voco_hint_width(VocoBubbleMode mode) {
-    return mode == VocoBubbleChoose || mode == VocoBubbleReady ? 74 : 0;
-}
-
-@interface VocoBubbleView : NSView
-@property (nonatomic) VocoBubbleMode mode;
-@property (nonatomic) double progress;
-@property (nonatomic) double phase;
-@property (nonatomic, copy) NSString *titleText;
-@property (nonatomic, copy) NSString *bodyText;
-@property (nonatomic, strong) NSColor *accent;
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *levels;
-@end
-
-@implementation VocoBubbleView
-- (instancetype)initWithFrame:(NSRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        _levels = [NSMutableArray arrayWithObjects:@0,@0,@0,@0,@0,@0,@0, nil];
-        _titleText = @"";
-        _bodyText = @"";
-    }
-    return self;
-}
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    [[NSColor clearColor] setFill];
-    NSRectFillUsingOperation(self.bounds, NSCompositingOperationCopy);
-    BOOL dark = g_dark_theme;
-    if (self.mode == VocoBubbleCountdown) {
-        NSPoint c = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
-        [(dark ? voco_hex(0x151515, 0.96) : voco_hex(0xFFFFFF, 0.97)) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(self.bounds, 1, 1)] fill];
-        NSBezierPath *track = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(self.bounds, 5, 5)];
-        track.lineWidth = 2.0;
-        [(dark ? voco_hex(0xFFFFFF, 0.22) : voco_hex(0x000000, 0.14)) setStroke];
-        [track stroke];
-        NSBezierPath *arc = [NSBezierPath bezierPath];
-        [arc appendBezierPathWithArcWithCenter:c radius:10.0 startAngle:90.0 endAngle:90.0 - 360.0 * self.progress clockwise:YES];
-        arc.lineCapStyle = NSLineCapStyleRound;
-        arc.lineWidth = 2.0;
-        [(dark ? [NSColor whiteColor] : voco_hex(0x171717, 1.0)) setStroke];
-        [arc stroke];
-        return;
-    }
-    NSRect r = NSInsetRect(self.bounds, 1, 1);
-    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:r xRadius:12 yRadius:12];
-    BOOL useLightSurface = !dark;
-    [(useLightSurface ? voco_hex(0xFFFFFF, 0.97) : voco_hex(0x151515, 0.96)) setFill];
-    [bg fill];
-    if (self.accent && (self.mode == VocoBubbleRecord || voco_processing_bubble(self.mode) || self.mode == VocoBubbleReady)) {
-        [[self.accent colorWithAlphaComponent:0.9] setStroke];
-        bg.lineWidth = 1.3;
-    } else {
-        [(useLightSurface ? voco_hex(0x000000, 0.12) : voco_hex(0xFFFFFF, 0.18)) setStroke];
-        bg.lineWidth = 0.9;
-    }
-    [bg stroke];
-
-    CGFloat cy = NSMidY(r);
-    CGFloat textX = 14.0;
-    NSColor *fg = useLightSurface ? voco_hex(0x171717, 1.0) : [NSColor whiteColor];
-    NSColor *ind = (self.accent && (self.mode == VocoBubbleRecord || voco_processing_bubble(self.mode))) ? self.accent : fg;
-    [ind setFill];
-    if (self.mode == VocoBubbleRecord) {
-        for (NSUInteger i = 0; i < 7; i++) {
-            CGFloat p = self.levels[i].doubleValue;
-            CGFloat h = 2.5 + 15.0 * p;
-            NSRect bar = NSMakeRect(12 + i * 3.2, cy - h / 2.0, 2.0, h);
-            [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:1 yRadius:1] fill];
-        }
-        textX = 40.0;
-    } else if (voco_processing_bubble(self.mode)) {
-        for (int i = 0; i < 3; i++) {
-            CGFloat off = MAX(0, sin(self.phase * 8.0 - i * 0.65)) * 2.6;
-            NSRect dot = NSMakeRect(14 + i * 5.2, cy - 1.3 + off, 2.6, 2.6);
-            [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
-        }
-        textX = 34.0;
-    }
-    NSString *raw = self.bodyText.length > 0 ? self.bodyText : self.titleText;
-    // 去掉彩色动作提示后，保留文字标签，识别内容不会挤掉它。
-    if (self.mode == VocoBubbleRecord && self.bodyText.length && self.accent) {
-        NSString *action = [self.titleText componentsSeparatedByString:@" · "].firstObject;
-        NSDictionary *a = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
-                             NSForegroundColorAttributeName:fg};
-        CGFloat labelWidth = [action sizeWithAttributes:a].width;
-        [action drawAtPoint:NSMakePoint(textX,cy-8) withAttributes:a];
-        textX += labelWidth+10;
-    }
-    NSString *display = [[raw stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-    ps.lineBreakMode = NSLineBreakByTruncatingHead;
-    ps.alignment = NSTextAlignmentLeft;
-    NSDictionary *attrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: fg,
-        NSParagraphStyleAttributeName: ps,
-    };
-    NSSize sz = [display sizeWithAttributes:attrs];
-    // 单独预留按键区。长句截断时仍能看到收纳操作。
-    CGFloat hint = voco_hint_width(self.mode);
-    if (hint > 0) {
-        CGFloat x = NSMaxX(r)-hint;
-        NSRect key = NSMakeRect(x, cy-9, 30, 18);
-        [[fg colorWithAlphaComponent:0.085] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:key xRadius:5 yRadius:5] fill];
-        [@"Tab" drawAtPoint:NSMakePoint(x+5,cy-7) withAttributes:@{
-            NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName:fg}];
-        [@"收纳" drawAtPoint:NSMakePoint(x+36,cy-8) withAttributes:@{
-            NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName:[fg colorWithAlphaComponent:0.76]}];
-    }
-    CGFloat maxW = MAX(24.0, r.size.width - textX - 12.0 - hint);
-    CGFloat drawH = MIN(ceil(sz.height) + 2.0, 22.0);
-    NSRect tr = NSMakeRect(textX, cy - drawH / 2.0, maxW, drawH);
-    [display drawInRect:tr withAttributes:attrs];
-}
-@end
-
-@interface VocoHUD : NSObject
-@property(nonatomic) BOOL anchored;
-@property (nonatomic, strong) NSPanel *panel;
-@property (nonatomic, strong) VocoBubbleView *bubble;
-@property (nonatomic, strong) NSTimer *animTimer;
-@property (nonatomic) NSUInteger token;
-@property (nonatomic) double phaseStart;
-@property (nonatomic) BOOL active;
-@end
-
-@implementation VocoHUD
-- (instancetype)init {
-    if ((self = [super init])) {
-        _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 120, 36)
-                                            styleMask:(NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless)
-                                              backing:NSBackingStoreBuffered
-                                                defer:NO];
-        _panel.level = NSPopUpMenuWindowLevel;
-        _panel.opaque = NO;
-        _panel.backgroundColor = [NSColor clearColor];
-        _panel.ignoresMouseEvents = YES;
-        _panel.hasShadow = YES;
-        _panel.hidesOnDeactivate = NO;
-        _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
-        _bubble = [[VocoBubbleView alloc] initWithFrame:NSMakeRect(0, 0, 120, 36)];
-        _bubble.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        _panel.contentView = _bubble;
-    }
-    return self;
-}
-- (void)moveNearCursor {
-    NSPoint p = [NSEvent mouseLocation];
-    NSScreen *scr = [NSScreen mainScreen];
-    for (NSScreen *s in [NSScreen screens]) {
-        if (NSPointInRect(p, s.frame)) { scr = s; break; }
-    }
-    NSRect box = NSInsetRect(scr.visibleFrame, 6, 6);
-    NSSize sz = self.bubble.frame.size;
-    CGFloat x = (p.x + 17 + sz.width > NSMaxX(box)) ? (p.x - sz.width - 17) : (p.x + 17);
-    CGFloat y = (p.y - sz.height - 19 < NSMinY(box)) ? (p.y + 19) : (p.y - sz.height - 19);
-    x = MAX(NSMinX(box), MIN(x, NSMaxX(box) - sz.width));
-    y = MAX(NSMinY(box), MIN(y, NSMaxY(box) - sz.height));
-    if (self.anchored && self.panel.isVisible) {
-        x=MIN(NSMinX(self.panel.frame),NSMaxX(box)-sz.width);
-        y=NSMinY(self.panel.frame);
-    }
-    NSRect f = NSMakeRect(x, y, sz.width, sz.height);
-    if (!NSEqualRects(self.panel.frame, f)) [self.panel setFrame:f display:YES];
-    if (self.active && !self.panel.isVisible) {
-        self.panel.alphaValue = 1.0;
-        [self.panel orderFrontRegardless];
-    }
-}
-- (void)showCountdown:(double)progress {
-    self.active = YES;
-    self.bubble.mode = VocoBubbleCountdown;
-    self.bubble.progress = MAX(0, MIN(1, progress));
-    self.bubble.frame = NSMakeRect(0, 0, 30, 30);
-    self.bubble.needsDisplay = YES;
-    [self moveNearCursor];
-    if (!self.panel.isVisible) [self.panel orderFrontRegardless];
-}
-- (void)showMode:(VocoBubbleMode)mode title:(NSString *)title body:(NSString *)body accent:(NSColor *)accent {
-    self.token += 1;
-    self.active = YES;
-    self.bubble.mode = mode;
-    self.bubble.titleText = title ?: @"";
-    self.bubble.bodyText = body ?: @"";
-    self.bubble.accent = accent;
-    NSString *raw = self.bubble.bodyText.length > 0 ? self.bubble.bodyText : self.bubble.titleText;
-    NSString *disp = [[raw stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
-    NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium]};
-    NSSize ts = [disp sizeWithAttributes:attrs];
-    CGFloat extra = (mode == VocoBubbleRecord) ? 56.0 : (voco_processing_bubble(mode) ? 50.0 : 30.0);
-    if (mode == VocoBubbleRecord && body.length && accent) {
-        extra += [[title componentsSeparatedByString:@" · "].firstObject sizeWithAttributes:attrs].width + 10;
-    }
-    CGFloat w = MAX(76.0, MIN(440.0, ceil(ts.width) + extra + voco_hint_width(mode)));
-    self.bubble.frame = NSMakeRect(0, 0, w, 36.0);
-    self.bubble.needsDisplay = YES;
-    [self moveNearCursor];
-    if (voco_processing_bubble(mode)) {
-        if (!self.animTimer) {
-            self.phaseStart = CACurrentMediaTime();
-            __weak VocoHUD *ws = self;
-            self.animTimer = [NSTimer scheduledTimerWithTimeInterval:1.0/30.0 repeats:YES block:^(NSTimer * _Nonnull t) {
-                VocoHUD *s = ws;
-                if (!s || !voco_processing_bubble(s.bubble.mode)) { [t invalidate]; if (s) s.animTimer = nil; return; }
-                s.bubble.phase = CACurrentMediaTime() - s.phaseStart;
-                s.bubble.needsDisplay = YES;
-            }];
-            [[NSRunLoop mainRunLoop] addTimer:self.animTimer forMode:NSRunLoopCommonModes];
-        }
-    } else if (self.animTimer) {
-        [self.animTimer invalidate];
-        self.animTimer = nil;
-    }
-    if (!self.panel.isVisible) {
-        self.panel.alphaValue = 1.0;
-        [self.panel orderFrontRegardless];
-    }
-}
-- (void)pushLevel:(double)rms {
-    [self.bubble.levels removeObjectAtIndex:0];
-    double scaled = MIN(1.0, sqrt(rms * 10.0));
-    [self.bubble.levels addObject:@(scaled)];
-    self.bubble.needsDisplay = YES;
-}
-- (void)setReadyOverEditable:(BOOL)over {
-    if (self.bubble.mode != VocoBubbleReady) return;
-    BOOL hasAccent = (self.bubble.accent != nil);
-    if (hasAccent == over) return;
-    self.bubble.accent = over ? voco_emphasis() : nil;
-    self.bubble.needsDisplay = YES;
-}
-- (void)hide {
-    self.token += 1;
-    self.active = NO;
-    if (self.animTimer) { [self.animTimer invalidate]; self.animTimer = nil; }
-    [self.panel orderOut:nil];
-}
-- (void)toast:(NSString *)msg {
-    [self showMode:VocoBubbleNotice title:msg body:@"" accent:nil];
-    NSUInteger myTok = self.token;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.token == myTok) [self hide];
-    });
-}
-@end
 
 // ---------------------------------------------------------------------------
+// ==== 听写、待输入和朗读共用非激活面板 ====
+#import "voco_hud.h"
+
 // Local SenseVoice Engine + Audio Capture + SpeechRecognizer
 // ---------------------------------------------------------------------------
 static const void *g_sv_handle = NULL;
@@ -1345,6 +1106,9 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) BOOL appleFinished;
 @property (nonatomic, strong) VocoCaptureBuffer *captureBuffer;
 @property (nonatomic, copy) NSString *liveText;
+@property (nonatomic, copy) NSString *previewCaption;
+@property (nonatomic) double nextCaption;
+@property (nonatomic) BOOL captionPending;
 @property (nonatomic, copy) NSString *pendingReadyText;
 @property (nonatomic) BOOL readyLearns;
 @property (nonatomic, copy) NSString *pendingSelection;
@@ -1388,6 +1152,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) double finishStartedAt;
 @property (nonatomic, copy) NSString *lastFrontBundleId;
 @property (nonatomic) pid_t sourcePID;
+@property (nonatomic) double paletteStart;
 @property (nonatomic, strong) id sourceField;
 @property (nonatomic, strong) id sourceWindow;
 @property (nonatomic, copy) NSString *rawDraft;
@@ -1496,6 +1261,12 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (instancetype)init {
     if ((self = [super init])) {
         _hud = [[VocoHUD alloc] init];
+        vocoPaletteWatch();
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--enable-palette"]) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (!paletteSelected && vocoPaletteSource()) [self togglePalette];
+            });
+        }
         _axQueue = dispatch_queue_create("ai.qiaomu.voco.ax", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
         _liveText = @"";
         _committedLiveText = @"";
@@ -1565,6 +1336,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         [self scheduleReadyHoverProbe];
     }
     if (self.capturing && !self.finishing && !self.ready) {
+        [self updateCaptionAt:now];
         if (now - self.captureStart >= 600) {
             [self finishListening];
             return;
@@ -1709,6 +1481,15 @@ static void voco_restore_output_mute(VocoNative *s) {
     NSMenuItem *autoItem = [menu addItemWithTitle:@"自动粘贴到光标处" action:@selector(onTogglePaste) keyEquivalent:@""];
     autoItem.target = self;
     autoItem.state = !g_collect && (g_output_mode == VOCO_OUTPUT_AUTO) ? NSControlStateValueOn : NSControlStateValueOff;
+    id palette=vocoPaletteSource();
+    if (palette) {
+        if (!paletteSelected && [paletteProperty(palette,kTISPropertyInputSourceIsEnabled) boolValue]) vocoPaletteRefresh();
+        BOOL enabled=[paletteProperty(palette,kTISPropertyInputSourceIsEnabled) boolValue];
+        NSMenuItem *item=[menu addItemWithTitle:enabled ? @"原生输入 · Voco Palette" : @"启用 Voco Palette…"
+                                         action:@selector(togglePalette) keyEquivalent:@""];
+        item.target=self;
+        item.state=paletteSelected ? NSControlStateValueOn : NSControlStateValueOff;
+    }
     [VocoShelfPanel.shared appendVisibilityItemToMenu:menu];
     if (VocoAnnotationBoard.shared.count) {
         [VocoAnnotationBoard.shared appendClearAllToMenu:menu];
@@ -1766,6 +1547,32 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)openShelf { [VocoShelfPanel.shared open]; }
 - (void)toggleCollection { voco_push_event(VOCO_EV_SHELF_TOGGLE, NULL, NULL, 0); }
 
+- (void)togglePalette {
+    id source=vocoPaletteSource();
+    if (!source) return;
+    TISInputSourceRef ref=(__bridge TISInputSourceRef)source;
+    [NSUserDefaults.standardUserDefaults setBool:paletteSelected forKey:paletteOff];
+    if (paletteSelected) {
+        if (TISDeselectInputSource(ref)!=noErr) {
+            [NSUserDefaults.standardUserDefaults setBool:NO forKey:paletteOff];
+            [self.hud toast:@"面板未能停用，请重试"];
+            return;
+        }
+        paletteSelected=NO;
+        return;
+    }
+    if (![paletteProperty(source,kTISPropertyInputSourceIsEnabled) boolValue]) {
+        if (TISEnableInputSource(ref)) { [self.hud toast:@"请在系统设置中启用 Voco Palette"]; return; }
+        for (int seconds=2;seconds<=60;seconds+=2) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                if (!paletteSelected && [paletteProperty(vocoPaletteSource(),kTISPropertyInputSourceIsEnabled) boolValue])
+                    vocoPaletteRefresh();
+            });
+        }
+        return;
+    }
+    vocoPaletteRefresh();
+}
 - (void)onTogglePaste { voco_push_event(VOCO_EV_TOGGLE_PASTE, NULL, NULL, 0); }
 - (void)onToggleEnabled { voco_push_event(VOCO_EV_TOGGLE_ENABLED, NULL, NULL, 0); }
 - (void)onSpeakLast { [self requestRead:YES]; }
@@ -1799,6 +1606,8 @@ static void voco_restore_output_mute(VocoNative *s) {
 // ---- Global Event Tap ----
 - (BOOL)handleEventType:(CGEventType)type event:(CGEventRef)event {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        self.paletteStart=0;
+        self.readyClickSeq++;
         self.translationArmed=self.rightOptionDown=NO;
         [self.readDown removeAllIndexes];
         if (self.readRecordUntil) [self endReadRecording:nil];
@@ -1809,6 +1618,11 @@ static void voco_restore_output_mute(VocoNative *s) {
         return YES;
     }
     if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kVocoSyntheticTag) return YES;
+    if (type==kCGEventLeftMouseDown || type==kCGEventRightMouseDown || type==kCGEventOtherMouseDown ||
+        type==kCGEventScrollWheel || type==kCGEventKeyDown) {
+        self.paletteStart=0;
+        if (self.ready) self.readyClickSeq++;
+    }
     if (type==kCGEventKeyUp || type==kCGEventKeyDown) {
         CGKeyCode code=(CGKeyCode)CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode);
         if ([self.readDown containsIndex:code]) {
@@ -2044,7 +1858,9 @@ static void voco_restore_output_mute(VocoNative *s) {
                 self.readyClickDown = NO;
                 self.readyClickSeq += 1;
                 NSUInteger cseq = self.readyClickSeq;
-                [self probeAndPasteReadyAt:loc clickSeq:cseq attempt:0];
+                NSRunningApplication *front=NSWorkspace.sharedWorkspace.frontmostApplication;
+                NSCursor *cursor=voco_is_wechat(front) ? NSCursor.currentSystemCursor : nil;
+                [self probeAndPasteReadyAt:loc clickSeq:cseq front:front cursor:cursor attempt:0];
             } else {
                 self.readyClickDown = NO;
                 self.readyClickDragged = NO;
@@ -2114,6 +1930,27 @@ static void voco_restore_output_mute(VocoNative *s) {
             if (self.ready && code == 9 && mods == kCGEventFlagMaskCommand) {
                 NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
                 if (front && front.processIdentifier != getpid() && !voco_is_protected_focused(front.processIdentifier)) {
+                    if (voco_is_wechat(front)) {
+                        // 仅在用户亲自按下 ⌘V 时借用剪贴板。放行这次原始按键。
+                        if (isRepeat || IsSecureEventInputEnabled()) return NO;
+                        NSPasteboard *pb=NSPasteboard.generalPasteboard;
+                        NSInteger revision=pb.changeCount;
+                        NSArray *saved=voco_original_clipboard(pb);
+                        if (!saved || pb.changeCount!=revision ||
+                            NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=front.processIdentifier) return NO;
+                        [pb prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+                        NSInteger empty=pb.changeCount;
+                        NSPasteboardItem *item=[NSPasteboardItem new];
+                        [item setString:self.pendingReadyText forType:NSPasteboardTypeString];
+                        [item setData:NSData.data forType:@"org.nspasteboard.TransientType"];
+                        if (![pb writeObjects:@[item]]) {
+                            voco_pb_restore(saved,pb,empty);
+                            return NO;
+                        }
+                        voco_restore_after_paste(pb,saved);
+                        [self takeReadyText];
+                        return YES;
+                    }
                     NSUInteger seq = self.readyClickSeq;
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (self.ready && self.readyClickSeq == seq &&
@@ -2150,7 +1987,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     CGPoint cgPt = voco_flip_screen_point([NSEvent mouseLocation]);
     __weak VocoNative *ws = self;
     dispatch_async(self.axQueue, ^{
-        BOOL over = voco_editable_at_point(cgPt, NULL, NULL);
+        BOOL over = voco_editable_at_point(cgPt, NULL, NULL, NULL);
         dispatch_async(dispatch_get_main_queue(), ^{
             VocoNative *s = ws;
             if (!s) return;
@@ -2163,20 +2000,30 @@ static void voco_restore_output_mute(VocoNative *s) {
     });
 }
 
-- (void)probeAndPasteReadyAt:(CGPoint)clickPt clickSeq:(NSUInteger)cseq attempt:(int)attempt {
+- (void)probeAndPasteReadyAt:(CGPoint)clickPt clickSeq:(NSUInteger)cseq
+                       front:(NSRunningApplication *)front cursor:(NSCursor *)cursor attempt:(int)attempt {
     double delay = (attempt == 0) ? 0.06 : 0.09;
     __weak VocoNative *ws = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         VocoNative *s = ws;
         if (!s || !s.ready || s.readyClickSeq != cseq || s.pendingReadyText.length == 0) return;
+        if (!front || front.processIdentifier != NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) return;
+        BOOL chat = voco_is_wechat(front);
+        BOOL textCursor = chat && voco_text_cursor(cursor);
+        BOOL allowOpaque = textCursor || paletteSelected;
         dispatch_async(s.axQueue, ^{
-            NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
             BOOL hitBlocked = NO;
             pid_t hitPid = 0;
-            BOOL hitEditable = voco_editable_at_point(clickPt, &hitPid, &hitBlocked);
+            id hit = nil;
+            BOOL hitEditable = voco_editable_at_point(clickPt, &hitPid, &hitBlocked, &hit);
+            id window = nil;
             BOOL shouldPaste = NO;
-            if (hitEditable && front && front.processIdentifier == hitPid && !voco_is_protected_focused(front.processIdentifier)) {
+            if (hitEditable && front.processIdentifier == hitPid && !voco_is_protected_focused(hitPid) &&
+                !(chat && IsSecureEventInputEnabled())) {
                 shouldPaste = YES;
+            } else if (chat) {
+                window = voco_chat_click_window(front, hit, clickPt, allowOpaque);
+                shouldPaste = window != nil;
             } else if (!hitBlocked && front && front.processIdentifier != getpid() && !voco_is_protected_focused(front.processIdentifier)) {
                 CGRect focusRect = CGRectZero;
                 BOOL hasFocusRect = NO;
@@ -2193,16 +2040,19 @@ static void voco_restore_output_mute(VocoNative *s) {
                 if (!s2 || !s2.ready || s2.readyClickSeq != cseq || s2.pendingReadyText.length == 0) return;
                 if (shouldPaste) {
                     NSString *toPaste = s2.pendingReadyText;
-                    if (voco_paste_text_frontmost(toPaste,front.processIdentifier,s2.readyLearns)) {
+                    const CGPoint *verifyPoint=window && !textCursor ? &clickPt : NULL;
+                    if (voco_paste_at_target(toPaste,front.processIdentifier,s2.readyLearns,window,0,verifyPoint,chat)) {
                         [s2 takeReadyText];
                         voco_haptic(NSHapticFeedbackPatternLevelChange);
-                        voco_diag(@"readyClick pasted");
+                        voco_diag(window ? @"readyClick window paste requested" : @"readyClick pasted");
                         return;
                     }
                 }
-                if (!hitBlocked && attempt < 2) {
-                    [s2 probeAndPasteReadyAt:clickPt clickSeq:cseq attempt:attempt + 1];
+                if (!shouldPaste && !hitBlocked && attempt < 2) {
+                    [s2 probeAndPasteReadyAt:clickPt clickSeq:cseq front:front cursor:cursor attempt:attempt + 1];
                 } else {
+                    s2.hud.bubble.pasteHint = chat;
+                    s2.hud.bubble.needsDisplay = YES;
                     voco_diag(@"readyClick non-editable -> keep following");
                 }
             });
@@ -2315,6 +2165,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.plan=nil; self.editSpan=nil;
     self.recognized = self.retrying = NO;
     self.sourcePID = 0;
+    self.paletteStart=0;
     self.sourceField = self.sourceWindow = nil;
     self.rawDraft = self.localDraft = self.recognitionHint = self.audioKey = nil;
     BOOL voiceMark = self.voiceAnnotationActive;
@@ -2332,6 +2183,29 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
 }
 
+// ==== Apple 没有返回实时文字时，复用本机 SenseVoice。预览不参与终稿选择 ====
+- (void)acceptCaption:(NSString *)text session:(NSUInteger)sid {
+    if (self.sessionId != sid) return;
+    self.captionPending = NO;
+    if (!self.capturing || self.finishing || self.liveText.length || !text.length) return;
+    self.previewCaption = text;
+    [self showRecordingStatus];
+}
+- (void)updateCaptionAt:(double)now {
+    if (self.liveText.length || self.captionPending || now < self.nextCaption || !self.heardSignal ||
+        now-self.lastVoiceAt > 1.2 || !voco_use_sensevoice() || !g_sv_queue) return;
+    NSData *pcm = [self.captureBuffer previewPCM];
+    if (!pcm) return;
+    self.captionPending = YES;
+    self.nextCaption = now + 0.9;
+    NSUInteger sid = self.sessionId;
+    const void *handle = g_sv_handle;
+    __weak VocoNative *owner = self;
+    dispatch_async(g_sv_queue, ^{
+        NSString *text = voco_decode_pcm16_chunked(handle,pcm);
+        dispatch_async(dispatch_get_main_queue(), ^{ [owner acceptCaption:text session:sid]; });
+    });
+}
 - (void)showRecordingStatus {
     NSString *title;
     NSColor *accent = voco_emphasis();
@@ -2349,7 +2223,8 @@ static void voco_restore_output_mute(VocoNative *s) {
         title = self.locked ? @"持续录音 · 再按结束 · Esc 取消" : @"按住说话 · 松开结束";
         accent = nil;
     }
-    [self.hud showMode:VocoBubbleRecord title:title body:self.liveText accent:accent];
+    NSString *caption = self.liveText.length ? self.liveText : self.previewCaption;
+    [self.hud showMode:VocoBubbleRecord title:title body:caption accent:accent];
     if (self.plan.translating) [self showLanguage];
 }
 
@@ -2373,12 +2248,22 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.activeBtn = btn;
     self.holdMissCount = 0;
     self.captureStart = CACurrentMediaTime();
+    self.paletteStart=paletteSelected ? paletteClock() : 0;
     self.lastVoiceAt = self.captureStart;
     self.liveText = @"";
     self.committedLiveText = @"";
     self.segmentLiveText = @"";
     self.pendingSelection = nil;
     self.heardSignal = NO;
+    self.previewCaption = nil;
+    self.captionPending = NO;
+    self.nextCaption = self.captureStart + 1.2;
+    self.hud.nextVisibilityCheck = 0;
+    // 普通听写先给出视觉反馈。焦点查询和音频设备启动均可能阻塞主线程。
+    if (trigger < VocoTriggerAnnotation) {
+        [self showRecordingStatus];
+        [self.hud.panel displayIfNeeded];
+    }
 }
 
 // ---- Capture & Recognition ----
@@ -2439,7 +2324,7 @@ static void voco_restore_output_mute(VocoNative *s) {
             if (sel.length > 0 && sel.length <= 8000) {
                 self.pendingSelection = sel;
                 voco_diag([NSString stringWithFormat:@"beginCapture axSelLen=%lu trigger=%d", (unsigned long)sel.length, trigger]);
-            } else if (inspect && allowCopy && !selection.length) {
+            } else if (inspect && allowCopy && !selection.length && !voco_is_wechat(front)) {
                 CFRange range;
                 CFIndex count;
                 BOOL known = field && voco_read_caret(field,&range,&count);
@@ -2457,7 +2342,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         }
     }
 
-    [self showRecordingStatus];
+    if (trigger >= VocoTriggerAnnotation || self.pendingSelection.length) [self showRecordingStatus];
 
     // Start AVAudioEngine + SFSpeechRecognizer
     AVAudioEngine *engine = [AVAudioEngine new];
@@ -2535,9 +2420,19 @@ static void voco_restore_output_mute(VocoNative *s) {
         return;
     }
     self.engine = engine;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        VocoNative *s=ws;
+        if (!s || s.sessionId!=sid || !s.capturing || s.finishing) return;
+        NSPanel *panel=s.hud.panel;
+        voco_diag([NSString stringWithFormat:@"HUD record shown=%d space=%d visible=%d",
+            panel.isVisible,panel.isOnActiveSpace,!!(panel.occlusionState & NSWindowOcclusionStateVisible)]);
+    });
 }
 
 - (NSData *)stopCapture {
+    if (self.engine) voco_diag([NSString stringWithFormat:@"HUD caption system=%d local=%d voice=%d",
+        self.liveText.length>0,self.previewCaption.length>0,self.heardSignal]);
+    self.previewCaption=nil;
     if (self.engine) {
         [self.engine stop];
         [self.engine.inputNode removeTapOnBus:0];
@@ -2832,7 +2727,11 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     BOOL canAuto = (g_output_mode == VOCO_OUTPUT_AUTO) && voco_has_ax_permission() && front && front.processIdentifier != getpid() && [self matchesSource:front] && !voco_is_protected_focused(front.processIdentifier);
     BOOL editableNow = canAuto ? voco_is_editable_focused(front, NULL, NULL) : NO;
-    if (canAuto && editableNow && voco_paste_text_frontmost(clean,self.sourcePID,learn)) {
+    BOOL nativeOnly=paletteSelected && self.paletteStart>0 && !self.sourceField &&
+        self.sourcePID>0 && front.processIdentifier==self.sourcePID && g_output_mode==VOCO_OUTPUT_AUTO &&
+        !self.retrying && !voco_is_protected_focused(self.sourcePID);
+    if ((nativeOnly || (canAuto && editableNow)) &&
+        voco_paste_at_target(clean,self.sourcePID,learn,nil,self.paletteStart,NULL,nativeOnly)) {
         voco_haptic(NSHapticFeedbackPatternLevelChange);
         if (fb.length > 0) [self.hud toast:fb]; else [self.hud hide];
     } else {
