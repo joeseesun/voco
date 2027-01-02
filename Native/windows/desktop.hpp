@@ -351,16 +351,19 @@ static void tick() {
          mouse = down(cfg.mouse == 0   ? VK_XBUTTON1
                       : cfg.mouse == 1 ? VK_MBUTTON
                                        : 0);
-    bool left = down(VK_LBUTTON), tab = down(VK_TAB), esc = down(VK_ESCAPE);
+    bool left = down(VK_LBUTTON), tab = current.phase != Session::Idle && down(VK_TAB),
+         esc = (speaking || current.phase != Session::Idle) && down(VK_ESCAPE);
     POINT pos{};
     GetCursorPos(&pos);
     DWORD stamp = (key || mark) ? lastInput() : 0;
+    if (esc && !g.esc && speaking)
+        voco_tts_stop();
     if (cfg.enabled) {
         if (((key && g.key) || (mark && g.mark)) && stamp != g.last && pos.x == g.cursor.x &&
             pos.y == g.cursor.y) {
             g.skip = true;
             g.markPressed = false;
-            if (current.phase == Session::Recording && !current.locked && !tab && !esc)
+            if (current.phase == Session::Recording && !current.locked && !tab && !g.tab && !esc)
                 cancel();
         }
         if (esc && !g.esc && current.phase != Session::Idle)
@@ -471,7 +474,7 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
             trayMenu();
         return 0;
     }
-    if (msg == WM_HOTKEY) {
+    if (msg == WM_HOTKEY && wp >= 42 && wp <= 45) {
         gesture.skip = true;
         gesture.markPressed = false;
         if (wp == 42)

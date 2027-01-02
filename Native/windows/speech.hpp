@@ -9,7 +9,7 @@ struct Block {
 };
 static Block blocks[16];
 static size_t nextBlock;
-static fs::path retryPath;
+
 static void endMic() {
     if (!mic)
         return;
@@ -131,6 +131,7 @@ void voco_clear_audio() {
         return;
     audio.clear();
     lastFinal.clear();
+    transientFailure.clear();
     retryPath.clear();
     for (auto& p : failed)
         if (!DeleteFileW(p.c_str()))
@@ -138,8 +139,12 @@ void voco_clear_audio() {
     failed.clear();
 }
 static void saveFailed() {
-    if (recovery.empty() || audio.empty() || !retryPath.empty())
+    if (audio.empty() || !retryPath.empty())
         return;
+    if (recovery.empty()) {
+        transientFailure = audio;
+        return;
+    }
     FILETIME t;
     GetSystemTimeAsFileTime(&t);
     auto p =
@@ -148,15 +153,17 @@ static void saveFailed() {
         diskError = true;
         return;
     }
-    failed.insert(failed.begin(), p);
+    failed.push_back(p);
     retryPath = p;
     while (failed.size() > 50) {
-        if (!DeleteFileW(failed.back().c_str()))
+        if (!DeleteFileW(failed.front().c_str()))
             diskError = true;
-        failed.pop_back();
+        failed.erase(failed.begin());
     }
 }
 static void removeRetried() {
+    if (transientFailure == audio)
+        transientFailure.clear();
     auto found = find(failed.begin(), failed.end(), retryPath);
     if (found != failed.end()) {
         if (DeleteFileW(found->c_str()))
@@ -280,8 +287,13 @@ void voco_retry_last_audio() {
     recognize();
 }
 void voco_retry_failed(int index) {
-    if (index < 0 || size_t(index) >= failed.size() || current.phase != Session::Idle)
+    if (index < 0 || index >= voco_recovery_count() || current.phase != Session::Idle)
         return;
+    if (size_t(index) == failed.size()) {
+        audio = transientFailure;
+        voco_retry_last_audio();
+        return;
+    }
     auto bytes = readBytes(failed[index], 11000000);
     if (bytes.size() <= 44 || bytes.size() % 2 || bytes.substr(0, 4) != "RIFF" ||
         bytes.substr(36, 4) != "data") {
@@ -295,6 +307,8 @@ void voco_retry_failed(int index) {
 }
 static void cancel() {
     endMic();
+    if (current.phase != Session::Ready)
+        audio.clear();
     current = Session{};
     voco_preview_sound(2);
     toast("已取消", 950);

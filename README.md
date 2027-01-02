@@ -1,18 +1,38 @@
 # Voco
 
-按住右 Option 说话，松开后，Voco 把整理好的文字送到光标处。说到一半想留作笔记，按 Tab 就能把这一句放进收纳篮。
+Mac 按住右 Option，Windows 按住右 Ctrl，说完松开后，Voco 把整理好的文字送到光标处。说到一半想留作笔记，按 Tab 就能把这一句放进收纳篮。
 
-[官网](https://voco.qiaomu.ai/) · [下载安装包](https://github.com/joeseesun/voco/releases/latest) · [反馈问题](https://github.com/joeseesun/voco/issues) · [AGPL-3.0](LICENSE)
+[官网](https://voco.qiaomu.ai/) · [下载安装包](https://voco.qiaomu.ai/#download) · [反馈问题](https://github.com/joeseesun/voco/issues) · [AGPL-3.0](LICENSE)
 
-## 安装与第一次听写
+## Windows 10 / 11 x64
+
+1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。首次发布的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
+2. 安装后允许桌面应用访问麦克风。打开记事本，按住 **右 Ctrl** 说话，松开后检查文字。也可以短按开始，再按一次结束。Esc 取消。
+3. 关闭设置窗口后，Voco 留在系统托盘。单击 V 图标回到设置，右键可以暂停、打开收纳篮或退出。
+
+SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠标听写、Tab 单句收纳、连续收纳、点击输入、语音标注、快捷短语、项目词典、常用词替换、最近输入和 Markdown 导出。PDF 需要 Microsoft Print to PDF。焦点变化时请从「最近输入」复制终稿。
+
+| 操作 | 按键与设置 |
+| --- | --- |
+| 标注 | 在「输入方式」里选择另一个 Ctrl。按一下说话，再按一次定位。右键标注可复制、删除或清屏。 |
+| 朗读 | Alt + R 朗读选区，再按停止。无法读取选区时读最近一句。使用 Windows 系统默认语音。 |
+| 选中改写 | 在「输入方式 → 写作快捷键」开启 Ctrl + Alt + E。选中文字，按一下说出要求，再按一次结束。需要应用支持 Windows UI Automation 选区。 |
+| 翻译输入 | 开启 Ctrl + Alt + T 并选择目标语言。按一下说话，再按一次输入译文。 |
+| 重贴 | 开启 Ctrl + Alt + V，按下组合键后点击输入框。 |
+
+写作快捷键默认关闭。改写与翻译需要先配置文本服务，选文或转写稿会发给该服务。只有主动选择云端识别时才向所选服务发送录音。密钥进入 Windows 凭据管理器。配置和收纳在 `%LOCALAPPDATA%\Voco`。最近输入和失败录音默认仅在内存中，启用本地保留后写入 Recovery。
+
+Windows 首版仅提供 SenseVoice 本地识别、系统离线朗读和 API 方式的 AI 服务。暂不支持 Mac 版的自动学词、云端朗读、CLI 工具、收纳篮拖放和标注编辑。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
+
+**从源码构建**　在 Windows x64 安装 PowerShell 7、Git、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
+
+## Mac 安装与第一次听写
 
 1. 在「关于本机」查看芯片。M 系列对应 arm64，Intel 对应 x86_64。请使用 macOS 15 或更新版本，只下载发布页已列出的对应安装包。
 2. 打开 DMG，把 Voco 拖到「应用程序」，再从该目录启动。
 3. 按提示授权麦克风、语音识别和辅助功能。在备忘录里点一下，按住右 Option 说「周四下午三点，不对，周五三点」，松开后核对结果。
 
 ![Voco 的听写键和输入方式](docs/dictate.webp)
-
-Windows 版仍在开发，暂未提供安装包。
 
 设置窗口打开时，可以从 Dock 或用 ⌘ Tab 切回 Voco。关闭窗口后，Voco 仍在菜单栏运行。点击菜单栏的 V，选择「设置…」即可重新打开。
 
@@ -30,7 +50,7 @@ Windows 版仍在开发，暂未提供安装包。
 
 「通用 → 听写提示音」默认使用水泡和适中音量。可选木琴、瓷铃、轻弦和经典。切换音色或音量时试听开始音，也可单独试听开始、结束和取消。录音或朗读时暂停试听。关闭提示音会保留选择。
 
-[设计依据与验证范围](docs/settings-research.md) · Windows 目前只验证了设置视图和键位约束。
+[设计依据与验证范围](docs/settings-research.md)
 
 在「更多应用」查看 Capwise、Rockshot、SubCast 和 Sip。点击官网或源码按钮才会打开浏览器。
 
@@ -182,7 +202,7 @@ open build/Voco.app
 
 - `package.blood` — Blood 包清单（依赖 `ui`、`ui.app`，macOS 原生框架与 SherpaONNX 静态库）
 - [src](src/AGENTS.md) — Blood 设置窗口、状态和语音服务
-- [Native](Native/AGENTS.md) — macOS 事件、录音、粘贴、识别引擎和第三方声明
+- [Native](Native/AGENTS.md) — Windows 与 macOS 事件、录音、粘贴、识别引擎和第三方声明
 - [assets](assets/AGENTS.md) — 图标、二维码和语音检测模型
 
 ## 致谢
@@ -193,10 +213,10 @@ open build/Voco.app
 
 ## 许可
 
-Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他第三方资源保留各自的许可。Apple Silicon 可运行 `VOCO_NEUTTS=1 bash build.sh build/local` 在本机加入 NeuTTS 2.0.1，受 [NeuTTS Open License 1.1](https://github.com/neuphonic/neutts/blob/main/LICENSE) 约束。默认构建与两个公开安装包只打包 Pokka。请勿将其他组件视为统一按 AGPL 授权。
+Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他第三方资源保留各自的许可。Apple Silicon 可运行 `VOCO_NEUTTS=1 bash build.sh build/local` 在本机加入 NeuTTS 2.0.1，受 [NeuTTS Open License 1.1](https://github.com/neuphonic/neutts/blob/main/LICENSE) 约束。Mac 的两个公开安装包使用 Pokka，Windows 版使用系统朗读。请勿将其他组件视为统一按 AGPL 授权。
 
 ## English
 
-Voco is a menu bar app for macOS 15 and later. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
+Voco runs on Windows 10/11 x64 and macOS 15 or later. On Windows, install the x64 EXE, enable microphone access and hold right Ctrl in an editor. The installer bundles SenseVoice for offline recognition. On Mac, use the menu bar icon to open settings. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
 
-Download the matching DMG from [Releases](https://github.com/joeseesun/voco/releases), drag Voco into Applications, then grant microphone, speech recognition and accessibility access. Windows binaries are not available yet.
+Download the matching DMG from [Releases](https://github.com/joeseesun/voco/releases), drag Voco into Applications, then grant microphone, speech recognition and accessibility access.

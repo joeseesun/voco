@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 校验 Windows 首版、快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -105,4 +105,22 @@ test('单平台发版、同标签补包、跨版本保留、撤包、断网及�
   assert.deepEqual(versions(await run()),['1.0.0','1.0.0','1.10.0'])
   list.length=0
   assert.deepEqual(versions(await run()),[null,null,null])
+})
+
+test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'voco-windows-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const list=[release('1.1.1','windows-x64.exe'),release('1.1.0',arm,intel)]
+  const run=()=>sync(dir,{load:async()=>list,check:async()=>sha})
+  const get=name=>readFileSync(join(dir,'current',name),'utf8')
+  const result=await run()
+  assert.deepEqual(result.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.1'])
+  for (const file of ['index.html','index.md','llms-full.txt']) {
+    assert.match(get(file),/右 Ctrl/)
+    assert.match(get(file),/Voco-1\.1\.1-windows-x64\.exe/)
+  }
+  assert.match(get('index.html'),/未签名/)
+  list.shift()
+  await run()
+  assert.doesNotMatch(get('index.html'),/未签名|右 Ctrl/)
 })

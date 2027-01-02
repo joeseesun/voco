@@ -3,7 +3,7 @@
   "platforms": [
     {"id":"mac-arm64","name":"Mac · Apple Silicon","hint":"M 系列芯片","version":null,"build":null,"url":null,"bytes":null,"sha256":null},
     {"id":"mac-x64","name":"Mac · Intel","hint":"Intel 处理器","version":null,"build":null,"url":null,"bytes":null,"sha256":null},
-    {"id":"windows","name":"Windows","hint":"Windows 电脑版","version":null,"build":null,"url":null,"bytes":null,"sha256":null}
+    {"id":"windows","name":"Windows","hint":"Windows 10 / 11 · x64","version":null,"build":null,"url":null,"bytes":null,"sha256":null}
   ],
   "agentDiscovery": {
     "docs":"/llms.txt",

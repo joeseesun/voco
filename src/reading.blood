@@ -116,6 +116,7 @@ fn start_reading(mut s: AppState, ticket: i32, preview: bool) needs { voco.bridg
         let options = std.json.encode(VoiceRequest { engine: "windows", url: "", voice: "system", model: "", rate: s.cfg.tts_rate })
         submit_reading(ticket, if preview { "你好，这是 Voco 的系统朗读。" } else { s.last_text }, options, "", preview)
         s.speaking = true
+        s.speaking_voice = if preview { "windows/system" } else { "__last__" }
         s.tts_status = ""
         return
     }

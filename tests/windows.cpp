@@ -40,7 +40,8 @@ int wmain(int argc, wchar_t** argv) {
                                     740, 260, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         SetForegroundWindow(edit);
         SetFocus(edit);
-        pump(8000);
+        for (int n = 0; n < 160 && IsWindow(edit); n++)
+            pump(50);
         return 0;
     }
     check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
@@ -69,6 +70,16 @@ int wmain(int argc, wchar_t** argv) {
     check(voco_recovery_count() == 1 && fs::exists(recovery / L"recent.json"), "opt-in recovery");
     voco_configure_recovery(store.c_str(), 0);
     check(voco_recovery_count() == 0 && fs::is_empty(wide(store)), "recovery removal");
+    saveFailed();
+    check(voco_recovery_count() == 1 && fs::is_empty(wide(store)), "private in-memory retry");
+    removeRetried();
+    check(voco_recovery_count() == 0, "clear completed retry");
+    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁"}]})");
+    current.target = (HWND)1;
+    current.bundle = "Editor.exe";
+    current.translation = true;
+    check(renderInstruction() == "output:Translate into 日语. Style: 简洁.", "writing rule and translation");
+    current = Session{};
     current.id = 77;
     current.phase = Session::Decoding;
     onResult({RECOGNIZED, "late", "", 76});
@@ -114,6 +125,7 @@ int wmain(int argc, wchar_t** argv) {
     SendMessageW(edit, WM_GETTEXT, 5000, (LPARAM)actual);
     check(utf(actual) == "第一行\r\nSecond", "preserve multiline text");
     PostMessageW(edit, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "independent editor exited");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     CoUninitialize();

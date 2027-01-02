@@ -41,7 +41,7 @@ Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice 离线�
 普通听写先整理，再向输入框和历史交付同一稿。
 最近输入和待重试录音默认随退出清除。
 多选只保存在内存。全选只作用于当前结果。
-macOS 按列表顺序导出完整终稿为 Markdown 或 PDF。
+两端按列表顺序导出 Markdown 或 PDF。Windows PDF 使用系统打印机。
 导出成功后可打开文件或所在文件夹。
 用户开启保留后，原生层写入本机恢复目录。
 Blood 保存默认去向和收纳篮显隐偏好。
@@ -55,12 +55,12 @@ AppKit 单按 Tab 收纳本句。标注不占用 Tab。
 原输入框和标注共用短词纠错。词对单独保存在本机。
 本机工具的测试与听写使用独立进程。
 Antigravity 按需读取可用模型和思考深度。
-SenseVoice Small 首次启动后台下载。
+Windows 预装 SenseVoice Small。Mac 首次启动后台下载。
 下载期间默认使用 Apple 听写。
 模型与词表校验后存入应用支持目录。
 升级复用同一份模型。
 Blood 选择识别服务和模型。原生层异步提交音频。
-全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
+Windows 朗读用 Alt + R。Mac 全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
 全局朗读优先使用选文。空选区读最近终稿。
 朗读选文留在原生层。Blood 只传备用文本与配置。
 主动翻译时，Blood 将选文发给所选文本 API。
@@ -69,6 +69,6 @@ Blood 选择识别服务和模型。原生层异步提交音频。
 NeuTTS 优先使用 GitHub Releases。失败时尝试 Sip 备用源。
 旧版仅有权重时，离线升级包提供内置资源。
 播放器与听写共用浮窗。开始录音先取消播放。
-密钥只进钥匙串。配置文件只保存非密钥字段。
+密钥只进 macOS 钥匙串或 Windows 凭据管理器。配置文件只保存非密钥字段。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

@@ -1,5 +1,5 @@
 // [INPUT]: 接收转写文本、应用标识和用户词表。
-// [OUTPUT]: 提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [OUTPUT]: 识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
 // [POS]: 纯数据逻辑。全局事件监听留给原生桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.core
@@ -307,7 +307,8 @@ pub fn scrub_fillers(input: str) -> str {
 /// Categorizes frontmost macOS bundle IDs into "code", "chat", or "writing".
 pub fn app_context_category(bundle_id: str) -> str {
     let low = to_ascii_lower(bundle_id)
-    if low.contains("vscode") || low.contains("cursor") || low.contains("xcode") ||
+    if low == "code.exe" || low == "devenv.exe" || low == "powershell.exe" || low == "pwsh.exe" ||
+       low.contains("vscode") || low.contains("cursor") || low.contains("xcode") ||
        low.contains("terminal") || low.contains("iterm") || low.contains("warp") ||
        low.contains("ghostty") || low.contains("zed") || low.contains("jetbrains") ||
        low.contains("intellij") || low.contains("pycharm") || low.contains("antigravity") ||

@@ -6,6 +6,8 @@ static fs::path recovery;
 static bool diskError = false;
 static vector<string> basket;
 static vector<fs::path> failed;
+static fs::path retryPath;
+static vector<short> transientFailure;
 static string readBytes(const fs::path& p, size_t limit) {
     error_code ec;
     auto size = fs::file_size(p, ec);
@@ -208,6 +210,8 @@ int voco_clipboard_get(char* out, int cap) {
 void voco_configure_recovery(const char* path, int enabled) {
     diskError = false;
     recovery.clear();
+    retryPath.clear();
+    transientFailure.clear();
     failed.clear();
     fs::path dir = wide(path);
     if (dir.empty())
@@ -234,7 +238,7 @@ void voco_configure_recovery(const char* path, int enabled) {
     }
     if (ec)
         diskError = true;
-    sort(failed.begin(), failed.end(), greater<>());
+    sort(failed.begin(), failed.end());
 }
 int voco_open_recovery_folder() {
     return !recovery.empty() &&
@@ -244,7 +248,7 @@ int voco_recovery_error() {
     return diskError;
 }
 int voco_recovery_count() {
-    return int(failed.size());
+    return int(failed.size()) + !transientFailure.empty();
 }
 void voco_sync_history_json(const char* data) {
     if (recovery.empty())

@@ -1,5 +1,5 @@
 # [INPUT]: 从固定版本的发行包读取 Blood 和 Sherpa ONNX。
-# [OUTPUT]: 生成 Windows x64 程序。
+# [OUTPUT]: 生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 $ErrorActionPreference = 'Stop'
@@ -51,11 +51,15 @@ Copy-Item "$build/$archive/model.int8.onnx","$build/$archive/tokens.txt" $pack -
 if ((Get-FileHash "$pack/model.int8.onnx").Hash -ne 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51' -or
     (Get-FileHash "$pack/tokens.txt").Hash -ne 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc') { throw 'Wrong SenseVoice model' }
 if ($env:GITHUB_ACTIONS) {
-    cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$pack/check.exe" /link "/LIBPATH:$build" sherpa-onnx-c-api.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
-    & "$pack/check.exe" "$build/$archive/test_wavs"
-    Remove-Item "$pack/check.exe"
+    Copy-Item "$build/$lib/lib/*.dll" "$build/$archive" -Force
+    cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$build/$archive/check.exe" /link "/LIBPATH:$build" sherpa-onnx-c-api.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
+    & "$build/$archive/check.exe" "$build/$archive/test_wavs"
+    if (Test-Path "$pack/check.exe") { throw "Test executable in staging" }
 }
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+    choco install innosetup --version=6.4.3 --yes --no-progress
+}
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
 $installer = Get-Item "$build/release/Voco-1.1.1-windows-x64.exe"

@@ -43,7 +43,7 @@
 
 - config.blood Windows 使用 LOCALAPPDATA。新配置默认键盘听写。保存音色和音量。清理已移除的工具配置。迁移旧版朗读键与朗读方案，读写收纳入口偏好。把旧标注去向迁回自动粘贴。
 - presets.blood 定义服务、语言、23 款本机工具和音色预设。
-- core.blood 供编辑器和听写共用词对解析及英文拼写检查。定义听写阶段。历史记录配对保存原文与终稿。
+- core.blood 区分 Windows 代码编辑器和终端进程。供编辑器和听写共用词对解析及英文拼写检查。定义听写阶段。历史记录配对保存原文与终稿。
 - core_tests.blood 用合成事件验证按键和转写参考行为。应用构建排除这些测试。
 - local_asr.blood Windows 只列出 SenseVoice。按架构筛选本机引擎。拒绝截断的识别结果。读取原生就绪状态，扫描本机模型并调用外部识别器。扫描和旧配置均排除 Paraformer、Qwen3-ASR 完整版、Whisper base 和 medium。
 - agents.blood 查找工具，按 SavedProvider 构造参数，解析 agy 模型。区分登录、额度和模型错误。
