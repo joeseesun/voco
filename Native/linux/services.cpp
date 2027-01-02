@@ -129,7 +129,7 @@ void voco_preview_http(int,const char*,const char*,const char*) { /* Linux 录�
 int voco_session_model(int id,int translate,char *out,int cap) {
     if(id!=session) return 0;
     if(writing.contains("rules") && writing["rules"].is_array())
-        for(auto &rule:writing["rules"]) if(rule.value("app","")==currentApp && rule.contains(translate?"translation":"asr"))
+        for(auto &rule:writing["rules"]) if(rule.value("kind",0)==1 && rule.value("value","")==currentApp && rule.contains(translate?"translation":"asr"))
             return writeText(out,cap,rule[translate?"translation":"asr"].dump());
     return writeText(out,cap,"{}");
 }
@@ -148,7 +148,7 @@ void voco_asr_download_cancel(const char*) { /* 随包提供本机模型。 */ }
 int voco_test_asr(int ticket,const char*,const char*) {
     send(VOCO_EV_ASR_TEST,"","Linux 本机模型可用 voco --transcribe 测试。",ticket);return 1;
 }
-int voco_term_answer(int,int) {return 0;}
+
 void voco_tts_stop() {
     if(speaker) {g_subprocess_force_exit(speaker);g_clear_object(&speaker);}
 }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: Linux 不展示 Windows 模型安装入口。共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -94,7 +94,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         let gst = st_group(p, mut v)
                         v.text("loc_lbl", "离线模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
                         v.spacer("loc_sp", .Fill, .Fixed(1.0))
-                        if s.platform is .Windows {
+                        if s.platform is .Windows && !voco.linux_host() {
                             ghost_btn(p, mut v, "external", if s.external.open { "收起配置" } else { "本机 Qwen3-ASR" }, .ExternalAsr(.Toggle))
                         }
                         icon_quiet_btn(p, mut v, "btn_scan_asr", s.icons.refresh.pick(is_dark), "查找已安装的模型", .ScanLocalAsr)
@@ -170,6 +170,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     if !s.local_asr_status.is_empty() {
                         let lst = st_status(p, mut v, s.local_asr_status)
                         v.text("loc_stat", s.local_asr_status, lst)
+                    } else if voco.linux_host() {
+                        caption(p,mut v,"local_linux","模型随 Linux 版安装，无需另外下载。")
                     } else if s.platform is .Windows && !s.external.open {
                         caption(p, mut v, "loc_cap", "未找到模型时，点「本机 Qwen3-ASR」手动添加。")
                     } else if s.local_asr_expanded {

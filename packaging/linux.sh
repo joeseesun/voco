@@ -42,8 +42,16 @@ cp "$out/wgpu/lib/libwgpu_native.so" "$pack/"
 cp "$logic/libvoco-text.so" "$pack/"
 cp -R assets/{icons,sounds} "$pack/assets/"
 cp assets/*-256.png "$pack/assets/"
-cp Native/Notices/{Agent,Lucide,LobeHub}.txt "$pack/Notices/"
-export CPATH="$out/wgpu/include" LIBRARY_PATH="$pack"
+cp Native/Notices/{Agent,Lucide,LobeHub,JSON,WgpuNative}.txt "$pack/Notices/"
+# Blood 清空 CPATH。显式要求窗口渲染器，缺头文件直接失败。
+mkdir -p "$out/wgpu/bin"
+cat > "$out/wgpu/bin/wgpu-clang" <<'CC'
+#!/bin/sh
+prefix="$(dirname "$0")/.."
+exec /usr/bin/clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" "$@"
+CC
+chmod 755 "$out/wgpu/bin/wgpu-clang"
+export BLOOD_CC="$out/wgpu/bin/wgpu-clang" LIBRARY_PATH="$pack"
 export PATH="$out/bridge:$PATH"
 ln -sf "$(command -v clang-19)" "$out/bridge/clang"
 cargo build --locked --release --manifest-path Native/agent/Cargo.toml --target-dir "$out/rust"
@@ -59,6 +67,7 @@ clang++-19 "${flags[@]}" -shared -fPIC -Wl,-z,defs Native/linux/{main,system,ser
 cp "$pack/libvoco-linux.so" "$out/bridge/"
 "$blood" build --release -o "$pack/voco-ui"
 patchelf --force-rpath --set-rpath '$ORIGIN' "$pack/voco-ui"
+readelf -d "$pack/voco-ui" | grep libwgpu_native
 strip "$pack/voco-bin" "$pack/libvoco-linux.so" "$pack/voco-ui"
 ldd "$pack/voco-ui" | tee "$out/desktop-linked.txt"
 if grep 'not found' "$out/desktop-linked.txt";then exit 1;fi

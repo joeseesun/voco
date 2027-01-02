@@ -6,6 +6,7 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" = true && "$RUNNER_OS" = Linux && "$RUNNER_ENVIRONMENT" = github-hosted ]]
 cd build/linux
+trap 'DISPLAY="${host_display:-${DISPLAY:-}}" import -window root failure.png || true' ERR
 export XDG_CONFIG_HOME="$PWD/config" XDG_RUNTIME_DIR="$(mktemp -d)"
 mkdir -p portable
 tar xzf release/*.tar.gz -C portable
@@ -35,6 +36,7 @@ sleep 1
 wait_for() {
   for _ in {1..120}; do
     if [[ "$(voco --status)" == "$1" ]]; then echo "$1"; return; fi
+    kill -0 "$pid" || { wait "$pid"; exit 1; }
     sleep .12
   done
   echo "未进入 $1"
@@ -93,6 +95,16 @@ wait_for idle
 voco --quit
 wait "$pid"
 kill "$fixture"
+for tab in history corrections writing models about; do
+  voco "--tab=$tab" --theme=dark &
+  pid=$!
+  sleep .6
+  wait_for idle
+  sleep .5
+  import -window root "$tab.png"
+  voco --quit
+  wait "$pid"
+done
 echo 'X11 passed'
 weston --backend=x11-backend.so --width=1024 --height=720 --use-pixman --socket=voco-test --idle-time=0 --log=weston.log &
 server=$!

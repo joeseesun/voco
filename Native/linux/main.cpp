@@ -1,5 +1,5 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 浮窗展示预览。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。浮窗展示预览。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -152,6 +152,54 @@ bool paste(const string &text) {
     return true;
 }
 
+// ==== 只用当前录音已经返回的判定，终稿不等待网络 ====
+struct Pair {string from,to;bool judge;};
+static std::vector<Pair> rules,candidates;
+static int ticket=0,decisions=0;
+static string judgedText;
+static Json appRule;
+static int action=0;
+static string selection;
+static string formatText(const string &text,bool draft) {
+    if(appRule.value("verbatim",false) && action==0) return text;
+    if (draft && candidates.empty() && text.size()<=2048 && !marking && backend!=4) {
+        string info=currentApp;
+        for(auto &r:rules) if(r.judge && text.find(r.from)!=string::npos && candidates.size()<12) {
+            candidates.push_back(r);
+            info+="\n"+r.from;
+        }
+        if(!candidates.empty()) {
+            judgedText=text;
+            send(VOCO_EV_CONTEXT,text,info,++ticket);
+        }
+    }
+    string local=dictionary;
+    if(text==judgedText) for(size_t i=0;i<candidates.size();i++)
+        if(decisions&(1<<i)) local+=candidates[i].from+"→"+candidates[i].to+"\n";
+    auto edited=finish(text,local,false);
+    auto value=edited.text.empty()?text:edited.text;
+    if(draft) {
+        string manual;
+        std::istringstream input(settings.value("asr_terms",""));
+        for(string item;std::getline(input,item,',');)
+            if(item.find("→")!=string::npos || item.find("=>")!=string::npos || item.find("->")!=string::npos)
+                manual+=item+"\n";
+        auto result=finish(value,manual,false);
+        if(!result.text.empty()) value=result.text;
+    }
+    return value;
+}
+static void acceptTranscript(const string &text) {
+    rawText=text;
+    string value=formatText(text,false);
+    if(action==1) send(VOCO_EV_RENDER,value,"翻译为"+writing.value("target","英语"),session);
+    else if(action==2) send(VOCO_EV_AI_REQUEST,value,selection,session);
+    else if(appRule.value("verbatim",false)) deliver(session,text);
+    else if(!appRule.value("target","").empty() && !collect && !marking)
+        send(VOCO_EV_RENDER,value,"翻译为"+appRule.value("target",""),session);
+    else send(VOCO_EV_PREPARE,value,currentApp,session);
+}
+
 static void reset() {
     audio.clear();
     target=None;
@@ -162,6 +210,15 @@ static void reset() {
 void deliver(int id,const string &text) {
     if (!finishing || id!=session || discard) return;
     if(text.empty()) {reset();toast("没有识别到语音，请重试。");return;}
+    string used;
+    for(auto &r:rules) if(rawText.find(r.from)!=string::npos && text.find(r.to)!=string::npos && rawText!=text)
+        used+=(used.empty()?"":"\n")+r.from;
+    if(!used.empty()) {
+        auto *now=g_date_time_new_now_local();
+        auto *date=g_date_time_format_iso8601(now);
+        send(VOCO_EV_TERM_USED,used,str(date)+"\n"+currentApp);
+        g_free(date);g_date_time_unref(now);
+    }
     bool pin=marking;
     bool sent=!pin && !collect && paste(text);
     reset();
@@ -192,13 +249,8 @@ static void tick() {
     if (task.valid() && task.wait_for(0ms)==std::future_status::ready) {
         auto result=task.get();
         if (!discard && !result.text.empty()) {
-            auto edited=finish(result.text,dictionary,false);
-            string text=edited.text.empty()?result.text:edited.text;
-            if(preview && recording && live) label(caption,text);
-            if(!preview) {
-                rawText=result.text;
-                send(VOCO_EV_PREPARE,text,currentApp,session);
-            }
+            if(preview && recording && live) label(caption,formatText(result.text,true));
+            if(!preview) acceptTranscript(result.text);
         } else if (!discard && !preview) {reset();toast(result.error);}
     }
     if (finishing && !capture && !task.valid()) {
@@ -250,9 +302,15 @@ static void toggle(bool external,bool annotate) {
     if(recording) {stop(false);return;}
     if(finishing || !enabled) return;
     ++session;
+    decisions=0;candidates.clear();judgedText.clear();
+    if(!external || annotate) action=0;
     marking=annotate;
     target=external?focus():None;
     currentApp=application(target);
+    appRule=Json::object();
+    if(writing.contains("rules") && writing["rules"].is_array())
+        for(auto &rule:writing["rules"]) if(rule.value("kind",0)==1 && rule.value("value","")==currentApp) appRule=rule;
+    if(appRule.value("paused",false)) {reset();toast("当前应用已暂停语音输入");return;}
     if(currentApp=="Voco" || currentApp=="voco-ui" || currentApp=="voco") target=None;
     auto *builder=g_subprocess_launcher_new(GSubprocessFlags(G_SUBPROCESS_FLAGS_STDOUT_PIPE|G_SUBPROCESS_FLAGS_STDERR_SILENCE));
     if(!inputDevice.empty()) g_subprocess_launcher_setenv(builder,"PULSE_SOURCE",inputDevice.c_str(),true);
@@ -277,11 +335,32 @@ static GdkFilterReturn keyEvent(GdkXEvent *event,GdkEvent *,gpointer) {
     auto state=x->xkey.state&~(LockMask|Mod2Mask);
     if (state==(ControlMask|Mod1Mask) && (symbol==XK_space || symbol==XK_m)) {
         static Time last=0;
-        if (!last || x->xkey.time-last>350) toggle(true,symbol==XK_m);
+        if (!last || x->xkey.time-last>350) {
+            if(!recording) action=0;
+            toggle(true,symbol==XK_m);
+        }
         last=x->xkey.time;
         return GDK_FILTER_REMOVE;
     }
-    if (state==Mod1Mask && symbol==XK_r) send(VOCO_EV_SPEAK_LAST);
+    if (state==(ControlMask|Mod1Mask) && !finishing) {
+        if(symbol==XK_v && !recording && !lastText.empty()) showHud("上次听写",output=lastText,true);
+        else if(symbol==XK_t || symbol==XK_e || symbol==XK_y) {
+            if(recording) {stop(false);return GDK_FILTER_REMOVE;}
+            action=(symbol==XK_e)?2:1;
+            if(symbol!=XK_t) {
+                auto *t=gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_PRIMARY));
+                selection=str(t);g_free(t);
+                if(selection.empty()) {toast("请先选择要处理的文字");return GDK_FILTER_REMOVE;}
+            }
+            if(symbol==XK_y) {
+                finishing=true;target=None;currentApp.clear();++session;
+                appRule=Json::object();acceptTranscript(selection);
+            } else toggle(true,false);
+        }
+    }
+    if (state==Mod1Mask && symbol==XK_r) {
+        if(voco_tts_is_speaking()) voco_tts_stop(); else send(VOCO_EV_SPEAK_LAST);
+    }
     if (state==Mod1Mask && symbol==XK_b) voco_shelf_open();
     return GDK_FILTER_CONTINUE;
 }
@@ -304,6 +383,8 @@ void shortcuts() {
     if(!display) return;
     granted=grab(XK_space,ControlMask|Mod1Mask,enabled);
     grab(XK_m,ControlMask|Mod1Mask,enabled);
+    for(auto pair: {std::pair<KeySym,const char*>{XK_v,"paste"},{XK_t,"voice"},{XK_e,"edit"},{XK_y,"selection"}})
+        grab(pair.first,ControlMask|Mod1Mask,enabled && writing.is_object() && writing.value(pair.second,false));
 }
 static int remote(GApplication*,GApplicationCommandLine *cmd,gpointer) {
     int n;
@@ -311,7 +392,7 @@ static int remote(GApplication*,GApplicationCommandLine *cmd,gpointer) {
     string option=n>=2?args[1]:"";
     g_strfreev(args);
     if (option=="--status") g_application_command_line_print(cmd,"%s\n",recording?"recording":finishing?"processing":"idle");
-    else if(option=="--toggle" || option=="--annotate") toggle(true,option=="--annotate");
+    else if(option=="--toggle" || option=="--annotate") {if(!recording) action=0;toggle(true,option=="--annotate");}
     else if(option=="--cancel") stop(true);
     else if(option=="--quit") {
         if(recording || finishing) return 1;
@@ -390,6 +471,7 @@ int voco_accept_draft(int sid,const char *value,int flags) {
     deliver(sid,str(value));return 0;
 }
 void voco_complete_ai_for_session(int sid,const char *text,const char *error) {
+    if(str(text).empty() && (action!=0 || !appRule.value("target","").empty())) {reset();toast(str(error));return;}
     deliver(sid,str(text).empty()?rawText:str(text));
     if(!str(error).empty()) g_warning("Voco: AI request failed");
 }
@@ -397,7 +479,7 @@ void voco_complete_ai(const char *text,const char *error) {voco_complete_ai_for_
 void voco_complete_cloud_asr(int sid,const char *text,const char *error) {
     if(sid!=session || !finishing) return;
     if(str(text).empty()) {reset();toast(str(error));return;}
-    rawText=text;send(VOCO_EV_PREPARE,text,currentApp,sid);
+    acceptTranscript(text);
 }
 void voco_retry_last_audio() {
     if(recording || finishing || previous.empty()) return;
@@ -419,13 +501,23 @@ void voco_sync_config(int on,const char*,int mode,int basket,int,int,int,int,int
     if(!recording && !finishing) backend=engine;
     tidy=scrub;proxy=str(proxyUrl);
     dictionary="";
+    desktop::rules.clear();
     auto terms=Json::parse(str(rules),nullptr,false);
     if(terms.is_object() && terms.contains("entries")) for(auto &t:terms["entries"])
+    {
+        desktop::rules.push_back({t.value("wrong",""),t.value("right",""),t.value("judge",false)});
         if(!t.value("judge",false)) dictionary+=t.value("wrong","")+"→"+t.value("right","")+"\n";
+    }
     settings=readJson(configDir()+"/config.json");
     shortcuts();
 }
 void voco_writing_sync(const char *data) {
     auto parsed=Json::parse(str(data),nullptr,false);
-    if(parsed.is_object()) writing=std::move(parsed);
+    if(parsed.is_object()) {writing=std::move(parsed);shortcuts();}
+}
+
+int voco_term_answer(int id,int mask) {
+    if(!recording || id!=ticket || candidates.empty()) return 0;
+    if(mask>=0) decisions=mask;
+    return 1;
 }

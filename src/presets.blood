@@ -1,5 +1,5 @@
 // [INPUT]: 内置服务商协议、模型和默认地址。
-// [OUTPUT]: 按平台提供语音、语言模型、朗读和 23 款本机工具预设。Antigravity 从本机读取模型。
+// [OUTPUT]: Linux 复用系统音色入口。按平台提供语音、语言模型、朗读和 23 款本机工具预设。Antigravity 从本机读取模型。
 // [POS]: 让设置界面和请求构造共用服务定义。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.presets
@@ -653,7 +653,7 @@ pub fn tts_presets(windows: bool = false) -> Vec<TtsPreset> {
     ]
     if windows {
         list[1] = TtsPreset {
-            id: "windows", name: "Windows 系统朗读", protocol: "local"
+            id: "windows", name: if std.os.target() is .Linux { "eSpeak NG" } else { "Windows 系统朗读" }, protocol: "local"
             base_url: "", model: "", default_voice: "system", needs_key: false
             voices: [VoiceOption { id: "system", label: "系统默认音色" }]
         }
