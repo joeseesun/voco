@@ -1,5 +1,5 @@
 // [INPUT]: 复用私有文件原子写入。依赖 AppKit。接收停录后的 WAV、最近输入快照和用户指定的本地目录。
-// [OUTPUT]: 在主线程按录音编号重试。仅显式开启后写本地恢复文件并允许打开目录。
+// [OUTPUT]: 单句复用同一恢复文件，意外退出后按待重试录音读取。在主线程按录音编号重试。仅显式开启后写本地恢复文件并允许打开目录。
 // [POS]: 正常识别完成后移除对应录音。新录音不替换待重试项。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -38,11 +38,27 @@ static NSArray<NSString *> *voco_recording_keys(void) {
     return [g_recordings.allKeys sortedArrayUsingSelector:@selector(compare:)];
 }
 
+static BOOL vocoProtectLong;
+static NSString *vocoCheckpointKey;
+static NSString *voco_recording_name(void) {
+    return [NSString stringWithFormat:@"%013lld-%@.wav",
+        (long long)(NSDate.date.timeIntervalSince1970 * 1000), NSUUID.UUID.UUIDString];
+}
+static void voco_clear_checkpoint(void) {
+    voco_remove_file(vocoCheckpointKey);
+    vocoCheckpointKey=nil;
+}
+static void voco_checkpoint(NSData *wav) {
+    if (!vocoProtectLong || !g_recovery_dir || wav.length<3244) return;
+    if (!vocoCheckpointKey) vocoCheckpointKey=voco_recording_name();
+    voco_private_write(vocoCheckpointKey,wav);
+}
+
 static NSString *voco_stage_recording(NSData *wav) {
     if (wav.length < 3244) return nil;
     if (!g_recordings) g_recordings = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%013lld-%@.wav",
-        (long long)(NSDate.date.timeIntervalSince1970 * 1000), NSUUID.UUID.UUIDString];
+    NSString *key=vocoCheckpointKey ?: voco_recording_name();
+    vocoCheckpointKey=nil;
     g_recordings[key] = wav;
     voco_private_write(key,wav);
     return key;
@@ -59,6 +75,8 @@ void voco_configure_recovery(const char *directory, int32_t enabled) {
     NSString *path = @(directory ?: "");
     if (!path.length) return;
     NSFileManager *fm = NSFileManager.defaultManager;
+    vocoProtectLong = enabled==2;
+    if (!vocoProtectLong) voco_clear_checkpoint();
     g_recovery_error = NO;
     g_recovery_dir = nil;
     if (!g_recordings) g_recordings = [NSMutableDictionary dictionary];
@@ -78,6 +96,7 @@ void voco_configure_recovery(const char *directory, int32_t enabled) {
     NSArray *files = [fm contentsOfDirectoryAtPath:path error:nil];
     if (!files) g_recovery_error = YES;
     for (NSString *key in files) {
+        if ([key isEqual:vocoCheckpointKey]) continue;
         BOOL audio = [key hasSuffix:@".wav"] && key.length == 54;
         if (!audio && ![key isEqual:kHistoryFile]) continue;
         if (!enabled) { voco_remove_file(key); continue; }

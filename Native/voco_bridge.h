@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 事件 37 单独返回 Windows 离线测试。声明设备列表和指定音色试听接口。声明本机纠错预览和候选提取入口。事件 36 用独立编号传递分段预览请求。事件 35 回传麦克风标识和显示名。同步预览开关。同步清屏和截图双击键。校验短词。删除最新记录时保留重试队列。事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 共享词库导入导出接口。声明配置目录入口。声明应用候选查询。声明收纳篮开合键。同步标注截图范围。事件 38 绑定录音应用和场景。按会话读取模型。传递应用图标、精校和聊天标记。事件 37 单独返回 Windows 离线测试。声明设备列表和指定音色试听接口。声明本机纠错预览和候选提取入口。事件 36 用独立编号传递分段预览请求。事件 35 回传麦克风标识和显示名。同步预览开关。同步清屏和截图双击键。校验短词。删除最新记录时保留重试队列。事件 34 回传 桌面更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -49,11 +49,13 @@ extern "C" {
 #define VOCO_EV_INPUT           35
 #define VOCO_EV_LIVE_POLISH     36
 #define VOCO_EV_ASR_TEST        37
+#define VOCO_EV_SCENE           38
 
 // 连续收纳单独传入，开启时优先于普通输出。
 enum { VOCO_OUTPUT_CLICK = 0, VOCO_OUTPUT_AUTO = 1 };
 
 void voco_shelf_open(void);
+int32_t voco_shelf_hotkey(const char *key);
 void voco_shelf_sync(const char *path, const char *json, int32_t change);
 
 // Local ASR wrappers (native/voco_asr.c)
@@ -89,6 +91,8 @@ void voco_install_close_to_hide(void);
 void voco_preview_sound(int32_t cue);
 void voco_preview_style(int32_t style, int32_t cue);
 int32_t voco_input_list(char *out, int32_t cap);
+enum { VOCO_SHOT_SMART, VOCO_SHOT_WINDOW, VOCO_SHOT_REGION, VOCO_SHOT_SCREEN };
+
 void voco_sync_config(
     int32_t enabled,
     const char *lang_code,
@@ -100,6 +104,7 @@ void voco_sync_config(
     int32_t annotation_hotkey, // 与 hotkey_mode 共用键码
     int32_t clear_hotkey,
     int32_t shot_hotkey,
+    int32_t shot_scope,
     int32_t hold_ms,          // 0=off, 250, 350, 500, 800
     int32_t quick_button,     // 0=side, 1=middle, 2=off
     int32_t haptics_enabled,
@@ -107,16 +112,21 @@ void voco_sync_config(
     int32_t sound_style,
     int32_t sound_level,
     int32_t mute_during_record,
-    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood, 3=windows_local_only
+    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood, 3=windows_local_only, 4=strict_sensevoice
     int32_t organize,
     int32_t learn,
     const char *learned_json,
     const char *proxy_url
 );
 void voco_writing_sync(const char *json);
+int32_t voco_session_model(int32_t sid, int32_t translation, char *out, int32_t cap);
+int32_t voco_rule_apps(char *out, int32_t cap);
+int32_t voco_application_icon(const char *app, uint8_t *rgba, int32_t cap);
 int32_t voco_pick_application(char *out, int32_t cap);
+int32_t voco_lexicon_file(const char *data, char *out, int32_t cap);
 int32_t voco_save_dictionary(const char *path, const char *json);
 void voco_configure_recovery(const char *directory, int32_t enabled);
+int32_t voco_open_config_folder(const char *path);
 int32_t voco_open_recovery_folder(void);
 int32_t voco_recovery_count(void);
 int32_t voco_recovery_error(void);
@@ -125,7 +135,8 @@ void voco_discard_latest(const char *next);
 int32_t voco_agent_text(const char *before, const char *after, char *out, int32_t cap);
 int32_t voco_valid_term(const char *word);
 void voco_clear_audio(void);
-int32_t voco_accept_draft(int32_t session_id, const char *text, int32_t proofread);
+enum { VOCO_DRAFT_PROOFREAD = 1, VOCO_DRAFT_CHAT = 2 };
+int32_t voco_accept_draft(int32_t session_id, const char *text, int32_t flags);
 void voco_export_history(const char *rows, int32_t pdf);
 void voco_sync_history_json(const char *json_lines);
 

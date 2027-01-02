@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 使用模拟工作区验证导出操作。验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，核对停顿音、标点和拒绝改写。验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -70,7 +70,12 @@ static void testCaptionReview(VocoNative *s) {
     assert(NSHeight(view.bounds)==42+8*21 && !NSIsEmptyRect(view.scrollThumb));
     assert(!NSIntersectsRect(view.microphoneRect,view.scrollTrack));
     assert([view canDragBarAt:NSMakePoint(20,NSHeight(view.bounds)-18)]);
-    assert([view canDragBarAt:NSMakePoint(184,NSHeight(view.bounds)-18)]);
+    NSPoint chip=NSMakePoint(184,NSHeight(view.bounds)-18);
+    assert(![view canDragBarAt:chip] && [view canDragBarAt:NSMakePoint(90,chip.y)]);
+    void (^picker)(void)=view.pickScene;
+    view.pickScene=nil;
+    assert([view canDragBarAt:chip]);
+    view.pickScene=picker;
     assert(NSMinY(view.scrollThumb)==NSMinY(view.scrollTrack));
     assert(![view canDragBarAt:captionCenter(view.scrollThumb)]);
     [view clickRecordingAt:captionCenter(view.scrollThumb)];
@@ -199,7 +204,32 @@ static void testRecordingHUD(void) {
     assert(!s.hud.bubble.bodyText.length);
     [s acceptCaption:@"本地临时字幕" session:s.sessionId];
     assert(!s.liveText.length && [s.hud.bubble.bodyText isEqual:@"本地临时字幕"]);
+    s.lastFrontBundleId=@"demo.chat";
+    s.recordingAppName=@"示例应用";
+    s.plan=voco_output_plan(s.lastFrontBundleId,NO);
+    VocoBubbleView *bubble=s.hud.bubble;
+    __block NSInteger opened=0;
+    bubble.pickScene=^{ opened++; };
+    bubble.microphone=@"USB Mic";
+    NSPoint scenePoint=captionCenter(bubble.sceneRect);
+    assert(![bubble canDragBarAt:scenePoint] && !NSIntersectsRect(bubble.sceneRect,bubble.microphoneRect));
+    [bubble clickRecordingAt:scenePoint];
+    assert(opened==1);
+    NSMenu *sceneMenu=[s recordingSceneChoices];
+    NSMenuItem *chat=[sceneMenu itemWithTag:1];
+    assert(chat && [sceneMenu itemWithTag:0].state==NSControlStateValueOn);
+    [s selectRecordingScene:chat];
+    assert(s.capturing && !s.finishing && bubble.scene==1 && s.plan.scene==1);
+    char bid[128],app[128]; int32_t sceneId;
+    assert(voco_poll_event(bid,128,app,128,&sceneId)==VOCO_EV_SCENE && sceneId==1);
+    assert(!strcmp(bid,"demo.chat") && !strcmp(app,"示例应用"));
+    NSMenuItem *stale=[sceneMenu itemWithTag:2];
+    stale.representedObject=@(s.sessionId+1);
+    [s selectRecordingScene:stale];
+    assert(s.plan.scene==1 && !voco_events_pending());
     testCaptionLayout(s);
+    assert(NSIsEmptyRect(bubble.sceneRect));
+    puts("OK: scene menu changes active recording only, binds original app, ignores stale choice");
     s.liveText=@"系统实时字幕";
     [s showRecordingStatus];
     [s acceptCaption:@"迟到" session:s.sessionId];
@@ -276,6 +306,17 @@ static void testInputHandoff(void) {
 }
 static void testCapture(void) {
     testInputHandoff();
+    assert(strstr(voco_input_status(11,10,0,0),"连接"));
+    assert(strstr(voco_input_status(13,10,0,0),"未收到"));
+    assert(strstr(voco_input_status(16,10,15,0),"静音"));
+    assert(strstr(voco_input_status(17,10,14,14),"中断"));
+    assert(!*voco_input_status(17,10,17,17));
+    int16_t samples[16000] = {0};
+    assert(!voco_has_samples(samples,16000));
+    samples[4000]=samples[12000]=20000;
+    samples[0]=samples[15999]=1;
+    NSData *edges = [NSData dataWithBytes:samples length:sizeof samples];
+    assert(voco_has_samples(samples,16000) && [voco_trim_silence_pcm16(edges) isEqual:edges]);
     for (NSNumber *rate in @[@16000,@44100,@48000]) {
         AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate.doubleValue channels:1];
         VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:format speech:nil];
@@ -391,7 +432,23 @@ static void testLivePolish(void) {
     assert(paragraphs.count==3 && [paragraphs[0] isEqual:@"换行是正文。"] && [paragraphs[1] isEqual:@"• 下一条是例子"]);
     assert([voco_stream_content(@{@"delta":@{@"type":@"text_delta",@"text":@"正文"}}) isEqual:@"正文"]);
     assert(!voco_stream_content(@{@"delta":@{@"type":@"thinking_delta",@"thinking":@"内部"}}));
-    assert([voco_join_partial(@"今天去哪里",@"明天") isEqual:@"今天去哪里"]);
+    assert([voco_live_words(@"嗯，呃，我觉得，嗯，那个文件可能还在") isEqual:@"我觉得，那个文件可能还在"]);
+    assert([voco_live_words(@"Um, I think, uh, maybe") isEqual:@"I think, maybe"]);
+    for (NSString *literal in @[@"嗯",@"那个，就是我要的",@"他说「嗯，没问题」",@"我觉得我觉得非常非常重要",@"周四，不对，周五"]) {
+        assert([voco_live_words(literal) isEqual:literal]);
+    }
+    NSString *raw = @"我想周四不对周五见";
+    assert([voco_live_checked(raw,@"我想周四，不对，周五见。",YES) isEqual:@"我想周四，不对，周五见。"]);
+    assert([voco_live_checked(raw,@"我想，",NO) isEqual:@"我想，周四不对周五见"]);
+    assert([voco_live_checked(raw,@"我想，",YES) isEqual:raw]);
+    for (NSString *rewrite in @[@"我想周五见",@"我想周四对周五见",@"我想周四\n不对周五见",@"我想周四不对周五见。\n• 其他",@"我想周四不对周五见面"]) {
+        assert([voco_live_checked(raw,rewrite,NO) isEqual:raw]);
+        assert([voco_live_checked(raw,rewrite,YES) isEqual:raw]);
+    }
+    assert([voco_live_checked(@"买120个",@"买1.20个",YES) isEqual:@"买120个"]);
+    assert([voco_live_checked(@"用Codex",@"用Co.dex",YES) isEqual:@"用Codex"]);
+    assert([voco_live_checked(@"v1.2 不更新",@"v12 不更新",YES) isEqual:@"v1.2 不更新"]);
+    assert([voco_live_checked(@" Hello world ",@" Hello, world! ",YES) isEqual:@" Hello, world! "]);
     VocoNative *oldNative = g_native;
     VocoNative *s = [VocoNative alloc];
     g_native = s;
@@ -438,7 +495,7 @@ static void testLivePolish(void) {
     assert([[s.polish display:s.liveText] isEqual:@"今天早晨，我们去散步。然后去看书然后回家"]);
     s.polish.part = @"今天早晨，我们去散步。\n• 然后去看书\n• 然后回家";
     [s.polish complete];
-    assert(s.hud.bubble.allLines.count==3 && [s.hud.bubble.allLines[2] isEqual:@"• 然后回家"]);
+    assert([s.hud.bubble.bodyText isEqual:s.liveText] && !s.polish.unavailable);
     s.liveText = [s.liveText stringByAppendingString:@"接着我们一起去吃饭"];
     [s showRecordingStatus];
     [s.polish tick:now+8 bundle:@"app"];
@@ -492,6 +549,14 @@ static void testLivePolish(void) {
     assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"下一条这个词是正文"));
     assert([[longForm display:more] hasSuffix:@"。下一条这个词是正文"]);
     [longForm cancel];
+    VocoLivePolish *pause = [VocoLivePolish new];
+    [pause display:@"嗯，我觉得可能不行"];
+    [pause tick:now+30 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"我觉得可能不行"));
+    pause.part = @"我觉得，可能不行。";
+    [pause complete];
+    assert([[pause display:@"嗯，我觉得可能不行还得试"] isEqual:@"我觉得，可能不行。还得试"]);
+    assert([pause.raw isEqual:@"嗯，我觉得可能不行还得试"]);
     [s.hud hide];
     g_native = oldNative;
     puts("OK: split UTF-8 SSE, hidden reasoning, incremental polish, appended speech, stale replies, fallback");
@@ -523,6 +588,14 @@ static void testRuntimeQueue(void) {
     assert(voco_valid_endpoint([NSURL URLWithString:@"http://localhost:1234/"]));
     Method m = class_getClassMethod(NSURLSessionConfiguration.class,@selector(ephemeralSessionConfiguration));
     originalConfig = method_setImplementation(m,(IMP)fakeConfig);
+    for (NSString *proto in @[@"openai", @"anthropic"]) {
+        NSDictionary *body = [proto isEqual:@"openai"]
+            ? @{@"choices":@[@{@"finish_reason":@"length", @"message":@{@"content":@"半句"}}]}
+            : @{@"stop_reason":@"max_tokens", @"content":@[@{@"text":@"半句"}]};
+        NSString *error = nil;
+        NSData *json = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        assert(!voco_extract_ai_reply(200,json,proto,&error) && [error containsString:@"长度限制"]);
+    }
     testLivePolish();
     g_ai_active_sid = 321;
     voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","");
@@ -558,6 +631,6 @@ static void testRuntime(void) {
     method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)skipFront);
     testInputMenu(); testLearningRules(); testRecordingHUD(); testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
     testAsrProtocols(); testCleanup(); testDraftBridge(); testRecovery(); testQueueAndClipboard();
-    testHistoryExport(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
+    testHistoryExport(); testExportNotice(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
     for (NSWindow *w in NSApp.windows) assert(!w.visible);
 }

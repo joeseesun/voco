@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 验证风格稿与长听写恢复。检查否定词断句与路径。验证应用建议的标识唯一且排除自身。验证系统图标、聊天终稿、历史与原文。验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -30,6 +30,13 @@ static void testCleanup(void) {
     for (NSString *text in @[@"周四不行，周五也不行",@"周四不对，周五也不对",@"如果周四不对，周五再改",@"从 1.2.0 升到 1.2.1，先别合并 PR",
         @"下午三点或下午四点都行",@"我没说不要发",@"非常非常好，哈哈",@"打开第一项，关闭第二项",
         @"他说「周四，不对，周五」",@"这不是要你删掉，不要执行。",@"先试试看，看看结果"]) checkDraft(text,text);
+    assert(voco_style_matches("麻烦看一下","请看一下"));
+    assert(!voco_style_matches("Do NOT send","Please send"));
+    assert(!voco_style_matches("明天转账五百元","今天转账五百元"));
+    assert(!voco_style_matches("今晚发版","今晚不发版"));
+    assert(voco_style_matches("预算 200 元","预算 200 元。"));
+    assert(!voco_safe_proofread(@"不要发布",@"不，要发布"));
+    assert(!voco_safe_proofread(@"保留 /tmp/test",@"保留 /tmp/test。"));
     assert(voco_safe_proofread(@"先测试别发版",@"先测试，别发版。"));
     assert(!voco_safe_proofread(@"先测试别发版",@"先测试，发版。"));
     assert(!voco_safe_proofread(@"打包 v1.2.0",@"打包 v1.2.1"));
@@ -54,6 +61,26 @@ static void testCleanup(void) {
 - (void)scheduleReadyHoverProbe {}
 @end
 static void testDraftBridge(void) {
+    uint8_t rgba[48*48*4]={0};
+    char applicationList[65536];
+    assert(!voco_rule_apps(applicationList,1));
+    int appSize=voco_rule_apps(applicationList,sizeof applicationList);
+    assert(appSize>0);
+    NSArray *apps=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:applicationList length:appSize] options:0 error:nil];
+    assert([apps isKindOfClass:NSArray.class] && apps.count<=48);
+    NSMutableSet *seen=[NSMutableSet set];
+    for (NSDictionary *row in apps) {
+        NSString *bid=row[@"app"];
+        assert(bid.length && [row[@"name"] length] && ![seen containsObject:bid] && ![bid isEqual:@"ai.qiaomu.voco"]);
+        [seen addObject:bid];
+    }
+    puts("OK: installed application suggestions, unique identifiers, local names");
+    assert(!voco_application_icon("com.apple.TextEdit",rgba,1));
+    assert(!voco_application_icon("invalid.voco.no-app",rgba,sizeof rgba));
+    assert(voco_application_icon("com.apple.TextEdit",rgba,sizeof rgba)==sizeof rgba);
+    BOOL visible=NO;
+    for (size_t i=3;i<sizeof rgba;i+=4) visible |= rgba[i]>0;
+    assert(visible);
     // 测试不发送合成粘贴按键。无原输入框时只能进入待粘贴。
     VocoNative *s = [TestDelivery alloc];
     g_native = s;
@@ -105,6 +132,19 @@ static void testDraftBridge(void) {
     assert(voco_poll_event(final,512,original,512,&value)==VOCO_EV_TRANSCRIPT);
     assert([s.pendingReadyText isEqual:layout] && [@(final) isEqual:layout] && [@(original) isEqual:spoken]);
     [s takeReadyText];
+    [s startOutputSession];
+    s.sessionId++;
+    s.finishing = YES;
+    s.plan = voco_output_plan(@"test.chat", NO);
+    [s finalizeTranscript:@"马上到。" fallback:nil];
+    checkDelivery(VOCO_EV_PREPARE,@"马上到。");
+    assert(voco_accept_draft((int32_t)s.sessionId,"马上到",VOCO_DRAFT_PROOFREAD | VOCO_DRAFT_CHAT));
+    voco_complete_ai_for_session((int32_t)s.sessionId,"马上到。",NULL);
+    pump(.05);
+    assert(voco_poll_event(final,512,original,512,&value)==VOCO_EV_TRANSCRIPT);
+    assert([s.pendingReadyText isEqual:@"马上到"] && [@(final) isEqual:@"马上到"] && [@(original) isEqual:@"马上到。"]);
+    assert(!voco_chat_period("等等。。") && !voco_chat_period("到了吗？我到了。"));
+    [s takeReadyText];
     g_native = nil;
     puts("OK: delivery matches history, unsafe AI rejected, stale response ignored, timeout fallback");
 }
@@ -115,10 +155,27 @@ static void testRecovery(void) {
     NSData *wav = voco_make_wav([NSMutableData dataWithLength:32500]);
     voco_configure_recovery(dir.UTF8String,0);
     assert(!voco_open_recovery_folder());
+    voco_checkpoint(wav);
+    assert(!vocoCheckpointKey);
     NSString *first = voco_stage_recording(wav);
     assert(![NSFileManager.defaultManager fileExistsAtPath:dir]);
     voco_configure_recovery(dir.UTF8String,1);
     assert([voco_recovery_folder_url().path isEqual:dir]);
+    voco_checkpoint(wav);
+    assert(!vocoCheckpointKey);
+    voco_configure_recovery(dir.UTF8String,2);
+    voco_checkpoint(wav);
+    NSString *partial=vocoCheckpointKey;
+    voco_checkpoint(wav);
+    assert(partial && [vocoCheckpointKey isEqual:partial]);
+    vocoCheckpointKey=nil;
+    voco_configure_recovery(dir.UTF8String,2);
+    assert([g_recordings[partial] isEqual:wav]);
+    voco_drop_recording(partial);
+    voco_checkpoint(wav);
+    NSString *temp=[dir stringByAppendingPathComponent:vocoCheckpointKey];
+    voco_configure_recovery(dir.UTF8String,1);
+    assert(![NSFileManager.defaultManager fileExistsAtPath:temp]);
     assert(!chmod(dir.fileSystemRepresentation,0755));
     assert(!voco_recovery_folder_url() && !voco_private_write(@"unsafe",wav));
     assert(voco_recovery_error());

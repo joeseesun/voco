@@ -1,9 +1,15 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 复用文件面板导入导出词库。验证并打开配置目录。依据可见窗口和 App Paths 核对本机程序。从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-static fs::path recovery;
 static bool diskError = false;
+static fs::path recovery, checkpointFile;
+static bool protectLong;
+static void discardCheckpoint() {
+    if (checkpointFile.empty()) return;
+    if (!DeleteFileW(checkpointFile.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND) diskError=true;
+    checkpointFile.clear();
+}
 static vector<string> basket;
 static vector<fs::path> failed;
 static fs::path retryPath;
@@ -72,25 +78,155 @@ void voco_set_launch_at_login(int enabled) {
 static wstring choose(bool save = false, bool pdf = false, const wchar_t* filter = nullptr) {
     wchar_t file[32768] = {};
     if (save)
-        wcscpy_s(file, pdf ? L"Voco.pdf" : L"Voco.md");
+        wcscpy_s(file, filter ? L"Voco词库.json" : pdf ? L"Voco.pdf" : L"Voco.md");
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = mainWindow;
     dialog.lpstrFile = file;
     dialog.nMaxFile = 32768;
     dialog.lpstrFilter = filter ? filter : pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
-    dialog.lpstrDefExt = filter ? nullptr : pdf ? L"pdf" : save ? L"md" : L"exe";
+    dialog.lpstrDefExt = filter ? (save ? L"json" : nullptr) : pdf ? L"pdf" : save ? L"md" : L"exe";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
         return file;
     return {};
 }
+int voco_lexicon_file(const char* data, char* out, int cap) {
+    bool save = data && *data;
+    auto path=choose(save,false,save ? L"Voco JSON\0*.json\0" : L"词库\0*.json;*.tsv;*.csv;*.txt\0");
+    if (path.empty()) return 0;
+    if (save) {
+        if (!saveFile(path,data)) return -1;
+        ShellExecuteW(nullptr,L"open",fs::path(path).parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        return 1;
+    }
+    auto bytes=readBytes(path,cap-1);
+    if (bytes.empty() || bytes.find('\0')!=string::npos) return -1;
+    return put(out,cap,bytes);
+}
 int voco_pick_executable(char* out, int cap) {
     return put(out, cap, utf(choose()));
+}
+// ==== 规则只保存进程名。缓存图标像素，不保存安装路径 ====
+static constexpr int ruleSide = 48, ruleBytes = ruleSide * ruleSide * 4;
+static fs::path ruleCache(const wstring& name) {
+    wchar_t base[MAX_PATH]{};
+    if (name.empty() || name.find_first_of(L"\\/:*?\"<>|") != wstring::npos ||
+        _wcsicmp(fs::path(name).extension().c_str(), L".exe") ||
+        FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, base)))
+        return {};
+    return fs::path(base) / L"Voco" / L"AppIcons" / (name + L".rgba");
+}
+static bool rulePixels(const fs::path& file, uint8_t* out) {
+    if (!file.is_absolute() || file.root_name().wstring().size() != 2 ||
+        GetDriveTypeW(file.root_path().c_str()) != DRIVE_FIXED ||
+        _wcsicmp(file.extension().c_str(), L".exe"))
+        return false;
+    SHFILEINFOW info{};
+    if (!SHGetFileInfoW(file.c_str(), 0, &info, sizeof info, SHGFI_ICON | SHGFI_LARGEICON))
+        return false;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    {
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmap> bitmap;
+        ComPtr<IWICBitmapScaler> scaler;
+        ComPtr<IWICFormatConverter> pixels;
+        ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(&factory))) &&
+             SUCCEEDED(factory->CreateBitmapFromHICON(info.hIcon, &bitmap)) &&
+             SUCCEEDED(factory->CreateBitmapScaler(&scaler)) &&
+             SUCCEEDED(scaler->Initialize(bitmap.Get(), ruleSide, ruleSide, WICBitmapInterpolationModeFant)) &&
+             SUCCEEDED(factory->CreateFormatConverter(&pixels)) &&
+             SUCCEEDED(pixels->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPRGBA,
+                                          WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+             SUCCEEDED(pixels->CopyPixels(nullptr, ruleSide * 4, ruleBytes, out));
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+    DestroyIcon(info.hIcon);
+    return ok;
+}
+// ==== 只在打开规则页时查看可见应用。路径仅留在本进程 ====
+static vector<fs::path> visibleRuleApps;
+static BOOL CALLBACK collectRuleWindow(HWND window, LPARAM) {
+    if (!IsWindowVisible(window) || GetWindow(window,GW_OWNER) ||
+        (GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD pid=0;
+    GetWindowThreadProcessId(window,&pid);
+    if (!pid || pid==GetCurrentProcessId()) return TRUE;
+    auto path=executable(window);
+    auto name=path.filename().wstring();
+    if (ruleCache(name).empty() || !_wcsicmp(name.c_str(),L"explorer.exe") ||
+        !_wcsicmp(name.c_str(),L"ApplicationFrameHost.exe") || !_wcsicmp(name.c_str(),L"SystemSettings.exe")) return TRUE;
+    for (const auto& seen : visibleRuleApps)
+        if (!_wcsicmp(name.c_str(),seen.filename().c_str())) return TRUE;
+    visibleRuleApps.push_back(path);
+    return visibleRuleApps.size()<48;
+}
+static fs::path registeredApp(const wstring& name) {
+    for (const auto& file : visibleRuleApps)
+        if (!_wcsicmp(file.filename().c_str(),name.c_str())) return file;
+    wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name;
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t path[32768]{};
+        DWORD bytes = sizeof path;
+        if (RegGetValueW(hive,key.c_str(),nullptr,RRF_RT_REG_SZ,nullptr,path,&bytes)==ERROR_SUCCESS &&
+            !_wcsicmp(fs::path(path).filename().c_str(),name.c_str())) return path;
+    }
+    return {};
+}
+int voco_rule_apps(char* out, int cap) {
+    visibleRuleApps.clear();
+    EnumWindows(collectRuleWindow,0);
+    const vector<pair<wstring,string>> common={
+        {L"Weixin.exe","微信"},{L"WeChat.exe","微信"},{L"Codex.exe","Codex"},{L"Feishu.exe","飞书"},
+        {L"Lark.exe","Lark"},{L"chrome.exe","Chrome"},{L"Antigravity.exe","Antigravity"},
+        {L"Code.exe","VS Code"},{L"msedge.exe","Edge"},{L"WeCom.exe","企业微信"},{L"WXWork.exe","企业微信"},
+        {L"Slack.exe","Slack"},{L"ms-teams.exe","Teams"},{L"Cursor.exe","Cursor"},{L"Notion.exe","Notion"},
+        {L"Obsidian.exe","Obsidian"},{L"WINWORD.EXE","Word"},{L"OUTLOOK.EXE","Outlook"},
+        {L"firefox.exe","Firefox"},{L"ChatGPT.exe","ChatGPT"},{L"Claude.exe","Claude"}};
+    Json apps=Json::array();
+    auto add=[&](const fs::path& path,const string& label) {
+        if (!path.is_absolute() || path.root_name().wstring().size()!=2 ||
+            GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED) return;
+        error_code ec;
+        if (!fs::is_regular_file(path,ec)) return;
+        for (const auto& app : apps)
+            if (!_wcsicmp(wide(field(app,"app")).c_str(),path.filename().c_str())) return;
+        apps.push_back({{"app",utf(path.filename().wstring())},{"name",label}});
+    };
+    for (auto& pair : common)
+        for (const auto& file : visibleRuleApps)
+            if (!_wcsicmp(file.filename().c_str(),pair.first.c_str())) add(file,pair.second);
+    for (const auto& file : visibleRuleApps) add(file,utf(file.stem().wstring()));
+    for (auto& pair : common) add(registeredApp(pair.first),pair.second);
+    return put(out,cap,apps.dump());
+}
+int voco_application_icon(const char* app, uint8_t* rgba, int cap) {
+    if (!app || !rgba || cap < ruleBytes) return 0;
+    auto name = wide(app);
+    auto cache = ruleCache(name);
+    if (cache.empty()) return 0;
+    auto data = readBytes(cache, ruleBytes);
+    if (data.size() == ruleBytes) {
+        memcpy(rgba, data.data(), ruleBytes);
+        return ruleBytes;
+    }
+    return rulePixels(registeredApp(name),rgba) ? ruleBytes : 0;
+}
+static void cacheRuleIcon(const fs::path& path) {
+    auto cache = ruleCache(path.filename().wstring());
+    uint8_t rgba[ruleBytes]{};
+    if (!cache.empty() && rulePixels(path, rgba)) {
+        error_code ec;
+        fs::create_directories(cache.parent_path(), ec);
+        if (!ec) saveFile(cache, string(reinterpret_cast<char*>(rgba), ruleBytes));
+    }
 }
 int voco_pick_application(char* out, int cap) {
     fs::path path = choose();
     if (path.empty())
         return 0;
+    cacheRuleIcon(path);
     return put(out, cap, utf(path.stem()) + "\n" + utf(path.filename()));
 }
 int voco_keychain_set(const char* account, const char* secret) {
@@ -216,6 +352,8 @@ int voco_clipboard_get(char* out, int cap) {
 }
 void voco_configure_recovery(const char* path, int enabled) {
     diskError = false;
+    protectLong=enabled==2;
+    if (!protectLong) discardCheckpoint();
     recovery.clear();
     retryPath.clear();
     transientFailure.clear();
@@ -235,6 +373,7 @@ void voco_configure_recovery(const char* path, int enabled) {
         return;
     for (fs::directory_iterator i(dir, ec), end; i != end && !ec; i.increment(ec)) {
         auto p = i->path();
+        if (p==checkpointFile) continue;
         if (p.filename().wstring().rfind(L"failed-", 0) == 0 && p.extension() == L".wav") {
             if (enabled)
                 failed.push_back(p);
@@ -246,6 +385,12 @@ void voco_configure_recovery(const char* path, int enabled) {
     if (ec)
         diskError = true;
     sort(failed.begin(), failed.end());
+}
+int voco_open_config_folder(const char* path) {
+    error_code ec;
+    auto dir = wide(path);
+    return fs::is_directory(dir, ec) &&
+           (INT_PTR)ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOW) > 32;
 }
 int voco_open_recovery_folder() {
     return !recovery.empty() &&

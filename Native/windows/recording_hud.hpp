@@ -1,11 +1,19 @@
 // [INPUT]: 读取当前会话、WinMM 端点和窗口客户区。
-// [OUTPUT]: 分开录音条拖动、切麦与滑块。松手后保存位置。超过八行后自动跟随。滚轮和拖动共用首行位置。
+// [OUTPUT]: 显示实时收音故障。录音条只绑定起录应用的场景。菜单回执核对录音编号。分开录音条拖动、切麦与滑块。松手后保存位置。超过八行后自动跟随。滚轮和拖动共用首行位置。
 // [POS]: 仅录音阶段由 desktop.hpp 转发窗口消息。正文不进入窗口标题。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static int captionLines;
 static bool choosingInput;
+static bool hasScene() {
+    return current.phase==Session::Recording && !current.mark && !current.collect && !current.translation &&
+           current.selection.empty() && !current.bundle.empty();
+}
+static RECT sceneRect(RECT box) {
+    if (!hasScene()) return {};
+    return {box.right-240,box.top,box.right-148,box.top+28};
+}
 static RECT deviceRect(RECT box) {
-    return {box.right-193,box.top,box.right,box.top+28};
+    return {box.right-(hasScene() ? 144 : 193),box.top,box.right,box.top+28};
 }
 static void followCaption(int count) {
     captionLines = count;
@@ -27,7 +35,8 @@ static RECT captionThumb(RECT box) {
 }
 static bool canDragBar(RECT box, POINT point) {
     auto device = deviceRect(box), track = captionTrack(box);
-    return !PtInRect(&device,point) && !PtInRect(&track,point);
+    auto scene=sceneRect(box);
+    return !PtInRect(&scene,point) && !PtInRect(&device,point) && !PtInRect(&track,point);
 }
 static void dragCaption(RECT box, LONG y) {
     auto track = captionTrack(box), thumb = captionThumb(box);
@@ -106,6 +115,32 @@ static void inputPopup(HWND window, RECT device) {
     else if (command > inputBase && command-inputBase <= inputs.size())
         switchRecordingInput(inputs[command-inputBase-1],id);
 }
+static void chooseScene(int id,int index) {
+    if (!hasScene() || id!=current.id || index<0 || index>3 || current.scene==index) return;
+    current.scene=index;
+    auto app=fs::path(wide(current.bundle));
+    auto path=executable(current.target);
+    if (path.filename()==app) cacheRuleIcon(path);
+    emit(VOCO_EV_SCENE,current.bundle,utf(app.stem().wstring()),index);
+    if (hud) InvalidateRect(hud,nullptr,FALSE);
+}
+static void scenePopup(HWND window,RECT rect) {
+    if (choosingInput || !hasScene()) return;
+    int id=current.id;
+    HMENU menu=CreatePopupMenu();
+    if (!menu) return;
+    auto title=fs::path(wide(current.bundle)).stem().wstring()+L" · 记住这次选择";
+    AppendMenuW(menu,MF_STRING|MF_GRAYED,0,title.c_str());
+    const wchar_t* choices[]={L"自动判断",L"聊天　短句省略句号",L"文档　保留句末标点",L"代码　跳过自动精校"};
+    for (int i=0;i<4;++i) AppendMenuW(menu,MF_STRING|(i==current.scene ? MF_CHECKED : 0),i+1,choices[i]);
+    POINT at{rect.left,rect.bottom};
+    ClientToScreen(window,&at);
+    choosingInput=true;
+    int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,at.x,at.y,0,window,nullptr);
+    DestroyMenu(menu);
+    choosingInput=false;
+    if (cmd) chooseScene(id,cmd-1);
+}
 static void recordingWheel(int amount) {
     current.wheel += amount;
     int lines = current.wheel / WHEEL_DELTA;
@@ -129,8 +164,48 @@ static int recordingText(HDC dc, RECT box, bool paint) {
     int height = min(total,8*line);
     if (paint) {
         UINT label = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-        RECT title{box.left,box.top,device.left,device.bottom};
-        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音" : wide(current.recordingTitle);
+        RECT scene=sceneRect(box);
+        RECT title{box.left,box.top,hasScene() ? scene.left-3 : device.left,device.bottom};
+        if (hasScene()) {
+            HBRUSH bg=CreateSolidBrush(RGB(57,57,60));
+            auto old=SelectObject(dc,bg);
+            auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
+            RoundRect(dc,scene.left,scene.top,scene.right,scene.bottom,12,12);
+            SelectObject(dc,pen);
+            SelectObject(dc,old);
+            DeleteObject(bg);
+            const wchar_t* names[]={L"自动",L"聊天",L"文档",L"代码"};
+            DrawTextW(dc,names[current.scene],-1,&scene,label|DT_CENTER);
+            LONG x=scene.left+15, y=scene.top+14;
+            auto stroke=CreatePen(PS_SOLID,1,GetTextColor(dc));
+            pen=SelectObject(dc,stroke);
+            old=SelectObject(dc,GetStockObject(NULL_BRUSH));
+            if (current.scene==0) {
+                for (LONG i=-1;i<=1;i++) {
+                    MoveToEx(dc,x-6,y+i*5,nullptr); LineTo(dc,x+7,y+i*5);
+                    LONG knob=x+(i ? -2 : 2);
+                    Ellipse(dc,knob-2,y+i*5-2,knob+3,y+i*5+3);
+                }
+            } else if (current.scene==1) {
+                RoundRect(dc,x-7,y-6,x+8,y+5,5,5);
+                MoveToEx(dc,x-4,y+4,nullptr); LineTo(dc,x-4,y+8); LineTo(dc,x,y+4);
+            } else if (current.scene==2) {
+                Rectangle(dc,x-5,y-7,x+6,y+8);
+                for (LONG i=-1;i<=1;i++) { MoveToEx(dc,x-3,y+i*3,nullptr); LineTo(dc,x+3,y+i*3); }
+            } else {
+                for (LONG i : {-1,1}) {
+                    POINT arm[]={{x+i*4,y-4},{x+i*8,y},{x+i*4,y+4}};
+                    Polyline(dc,arm,3);
+                }
+                MoveToEx(dc,x-2,y+7,nullptr); LineTo(dc,x+2,y-7);
+            }
+            POINT arrow[]={{scene.right-19,y-2},{scene.right-15,y+2},{scene.right-11,y-2}};
+            Polyline(dc,arrow,3);
+            SelectObject(dc,old);
+            SelectObject(dc,pen);
+            DeleteObject(stroke);
+        }
+        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音" : wide(current.health.empty() ? current.recordingTitle : current.health);
         DrawTextW(dc,message.c_str(),-1,&title,label);
         SetTextColor(dc,RGB(198,198,202));
         if (captionLines>8) {

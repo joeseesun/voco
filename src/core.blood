@@ -1,5 +1,5 @@
 // [INPUT]: 接收转写文本、应用标识和用户词表。
-// [OUTPUT]: 共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [OUTPUT]: 用标准库匹配英文和截取标题。混合术语按整词和版本匹配。识别两端聊天进程并保护多句标点。共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
 // [POS]: 纯数据逻辑。全局事件监听留给原生桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.core
@@ -19,6 +19,7 @@ pub enum DictationPhase {
 
 @derive(std.Json)
 pub struct TranscriptHistory {
+    pub routes: Vec<str> = []
     pub originals: Vec<str> = []
     pub entries: Vec<str> = []
 }
@@ -32,6 +33,7 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
     if trimmed.is_empty() { return }
     let source = if raw.is_empty() { trimmed.clone() } else { raw.clone() }
     let originals: Vec<str> = [source.clone()]
+    let routes: Vec<str> = [""]
     let kept: Vec<str> = []
     kept.push(trimmed.clone())
     for i in 0..h.entries.len() {
@@ -39,9 +41,11 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
         let original = if i < h.originals.len() { h.originals[i].clone() } else { h.entries[i].clone() }
         if h.entries[i] != trimmed || original != source {
             originals.push(move original)
+            routes.push(if i<h.routes.len() { h.routes[i].clone() } else { "" })
             kept.push(h.entries[i].clone())
         }
     }
+    h.routes = move routes
     h.originals = move originals
     h.entries = move kept
 }
@@ -49,32 +53,22 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
 pub fn TranscriptHistory.clear(mut h: TranscriptHistory) {
     h.entries.clear()
     h.originals.clear()
+    h.routes.clear()
 }
 
 pub fn history_title(text: str) -> str {
     let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim().clone()
-    let chars = 0u64
-    let i = 0u64
-    let n = flat.len()
-    let cut = n
-    while (i < n) {
-        if chars == 32 {
-            cut = i
-            break
-        }
-        let b = flat.byte(i)
-        let step = if (b & 0x80) == 0 { 1u64 }
-            else if (b & 0xE0) == 0xC0 { 2u64 }
-            else if (b & 0xF0) == 0xE0 { 3u64 }
-            else { 4u64 }
-        i = if i + step <= n { i + step } else { n }
-        chars += 1
+    short_label(flat,32)
+}
+
+// 标题按 Unicode 码点计数，保留原来的截断位置。
+pub fn short_label(text: str, limit: u64) -> str {
+    let at = 0u64
+    for _ in 0..limit {
+        if at == text.len() { return text.clone() }
+        at += std.text.decode_char(text, at).len
     }
-    if cut < n {
-        "${flat[0..cut]}…"
-    } else {
-        flat
-    }
+    if at < text.len() { "${text[0..at]}…" } else { text.clone() }
 }
 
 pub struct VocabReplacement {
@@ -116,9 +110,25 @@ pub fn apply_vocab_replacements(text: str, rules: Vec<VocabReplacement>) -> str 
     let out = text.clone()
     for i in 0..rules.len() {
         let r = rules[i]
-        if !r.wrong.is_empty() {
+        if r.wrong.is_empty() { continue }
+        if !is_spelling_word(r.wrong) {
             out = out.replace(r.wrong, r.right)
+            continue
         }
+        let result = ""
+        let start = 0u64
+        while (start < out.len()) {
+            let offset = out[start..out.len()].find(r.wrong) catch { NotFound {} => break }
+            let at = start+offset
+            let end = at+r.wrong.len()
+            result.push(out[start..at])
+            if (at==0 || !is_ascii_ident(out.byte(at-1))) && word_end(out,end) {
+                result.push(r.right)
+            } else { result.push(r.wrong) }
+            start=end
+        }
+        result.push(out[start..out.len()])
+        out = move result
     }
     out
 }
@@ -152,31 +162,7 @@ fn is_ascii_letter(b: u8) -> bool {
 }
 
 fn is_ascii_ident(b: u8) -> bool {
-    is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '.' || b == '/' || b == '-'
-}
-
-pub fn to_ascii_lower(s: str) -> str {
-    let lower = "abcdefghijklmnopqrstuvwxyz"
-    let out = ""
-    let i = 0u64
-    let n = s.len()
-    while (i < n) {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            let idx = (b - 'A').to_u64()
-            out.push(lower[idx..idx + 1])
-            i += 1
-        } else {
-            let step = if (b & 0x80) == 0 { 1u64 }
-                else if (b & 0xE0) == 0xC0 { 2u64 }
-                else if (b & 0xF0) == 0xE0 { 3u64 }
-                else { 4u64 }
-            let end = if i + step <= n { i + step } else { n }
-            out.push(s[i..end])
-            i = end
-        }
-    }
-    out
+    is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '.' || b == '/' || b == '-' || b == '+' || b == '#' || b == 92
 }
 
 fn dedupe_consecutive_chars(s: str) -> str {
@@ -196,11 +182,46 @@ fn dedupe_consecutive_chars(s: str) -> str {
 
 // ==== 词典编辑和听写共用同一套英文拼写范围 ====
 pub fn is_spelling_word(term: str) -> bool {
-    if term.len() < 2 { return false }
+    if term.len() < 2 || term.len() > 96 { return false }
+    let letter = false
     for j in 0..term.len() {
-        if !is_ascii_letter(term.byte(j)) { return false }
+        let b = term.byte(j)
+        if is_ascii_letter(b) { letter = true; continue }
+        if b >= '0' && b <= '9' { continue }
+        if j == 0 || (b != '+' && b != '#' && b != '.' && b != '-' && b != '_' && b != ' ') { return false }
+        if b == ' ' && term.byte(j-1) == ' ' { return false }
     }
-    true
+    let end = term.byte(term.len()-1)
+    letter && end != ' ' && end != '.' && end != '-'
+}
+
+fn word_end(text: str, at: u64) -> bool {
+    if at >= text.len() { return true }
+    if text.byte(at) == '.' { return at+1 == text.len() || !is_ascii_ident(text.byte(at+1)) }
+    !is_ascii_ident(text.byte(at))
+}
+
+fn exact_term(text: str, start: u64, terms: Vec<str>) -> str {
+    let best = ""
+    let ambiguous = false
+    for term in terms {
+        let end = start + term.len()
+        if end > text.len() || term.len() < best.len() || !text.is_char_boundary(end) || !word_end(text,end) { continue }
+        if !std.text.eq_ignore_ascii_case(text[start..end],term) { continue }
+        if term.len() > best.len() { best = term.clone(); ambiguous = false }
+        else if term != best { ambiguous = true }
+    }
+    if ambiguous { text[start..start+best.len()].clone() } else { best }
+}
+
+test "技术词只改完整名称，不吞掉版本、域名和路径" {
+    let terms: Vec<str> = ["iTerm2","GPT-4o","Vue.js","C++","Claude 4.5","GitHub","3D"]
+    assert(apply_local_spelling("打开iterm2 和 gpt-4O，vue.JS c++ claude 4.5 3d.",terms) == "打开iTerm2 和 GPT-4o，Vue.js C++ Claude 4.5 3D.")
+    let path = "github.com /iterm2 gpt-4o-mini _iterm2 iterm22 c+++ vue.js.map"
+    assert(apply_local_spelling(path,terms) == path)
+    let rules = parse_vocab_replacements("Item2→iTerm2")
+    assert(apply_vocab_replacements("用Item2，Item20 /Item2 Item2.com Item2.",rules)=="用iTerm2，Item20 /Item2 Item2.com iTerm2.")
+    assert(!is_spelling_word("123") && !is_spelling_word("a/b") && !is_spelling_word("中文"))
 }
 
 /// Applies safe Latin casing/single-stutter restoration from user vocabulary.
@@ -216,12 +237,12 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
     let n = text.len()
     while (i < n) {
         let b = text.byte(i)
+        if (is_ascii_letter(b) || (b >= '0' && b <= '9')) && (i == 0 || !is_ascii_ident(text.byte(i-1))) {
+            let exact = exact_term(text,i,latin)
+            if !exact.is_empty() { out.push(exact); i += exact.len(); continue }
+        }
         if !is_ascii_letter(b) {
-            let step = if (b & 0x80) == 0 { 1u64 }
-                else if (b & 0xE0) == 0xC0 { 2u64 }
-                else if (b & 0xF0) == 0xE0 { 3u64 }
-                else { 4u64 }
-            let end = if i + step <= n { i + step } else { n }
+            let end = i + std.text.decode_char(text,i).len
             out.push(text[i..end])
             i = end
             continue
@@ -229,26 +250,26 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
         let start = i
         while (i < n && is_ascii_letter(text.byte(i))) { i += 1 }
         let prev_ident = start > 0 && is_ascii_ident(text.byte(start - 1))
-        let next_ident = i < n && (is_ascii_ident(text.byte(i)) && text.byte(i) != '.')
+        let next_ident = !word_end(text,i)
         let word = text[start..i]
         if prev_ident || next_ident {
             out.push(word)
             continue
         }
-        let low = to_ascii_lower(word)
         let match_count = 0u64
         let matched = ""
         for k in 0..latin.len() {
-            if to_ascii_lower(latin[k]) == low {
+            if std.text.eq_ignore_ascii_case(latin[k], word) {
                 match_count += 1
                 matched = latin[k].clone()
             }
         }
-        if match_count == 0 && low.len() >= 6 {
+        if match_count == 0 && word.len() >= 6 {
+            let low = std.text.ascii_lower_str(word.clone())
             let squashed = dedupe_consecutive_chars(low)
             if squashed.len() + 1 == low.len() {
                 for k in 0..latin.len() {
-                    if to_ascii_lower(latin[k]) == squashed {
+                    if std.text.eq_ignore_ascii_case(latin[k], squashed) {
                         match_count += 1
                         matched = latin[k].clone()
                     }
@@ -262,6 +283,14 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
         }
     }
     out
+}
+
+test "拼写保留歧义、标识符和中英混排，标题按码点截断" {
+    let terms: Vec<str> = ["Voco","Blood","GitHub"]
+    assert(apply_local_spelling("voco和BLOOD🚀 githhub", terms) == "Voco和Blood🚀 GitHub")
+    assert(apply_local_spelling("x_voco foo@github.com /blood",terms) == "x_voco foo@github.com /blood")
+    assert(apply_local_spelling("voco",["Voco","VOCO"]) == "voco")
+    assert(short_label("中🚀文",2) == "中🚀…" && short_label("中🚀",2) == "中🚀")
 }
 
 /// Zero-latency local filler word scrubber for Chinese & English dictation.
@@ -283,7 +312,7 @@ pub fn scrub_fillers(input: str) -> str {
                 changed = true
             }
         }
-        let low = to_ascii_lower(s)
+        let low = std.text.ascii_lower_str(s)
         if low.starts_with("um, ") || low.starts_with("uh, ") {
             s = s[4..s.len()].trim().clone()
             changed = true
@@ -304,9 +333,9 @@ pub fn scrub_fillers(input: str) -> str {
     if final_s.is_empty() { orig } else { final_s }
 }
 
-/// Categorizes frontmost macOS bundle IDs into "code", "chat", or "writing".
+/// 根据应用标识或 Windows 进程名推断场景。
 pub fn app_context_category(bundle_id: str) -> str {
-    let low = to_ascii_lower(bundle_id)
+    let low = std.text.ascii_lower_str(bundle_id)
     if low == "code.exe" || low == "devenv.exe" || low == "powershell.exe" || low == "pwsh.exe" ||
        low.contains("vscode") || low.contains("cursor") || low.contains("xcode") ||
        low.contains("terminal") || low.contains("iterm") || low.contains("warp") ||
@@ -315,7 +344,9 @@ pub fn app_context_category(bundle_id: str) -> str {
        low.contains("alacritty") || low.contains("kitty") || low.contains("wezterm") {
         return "code"
     }
-    if low.contains("xinwechat") || low.contains("wechat") || low.contains("feishu") ||
+    if low == "weixin.exe" || low == "teams.exe" || low == "ms-teams.exe" || low == "wework.exe" ||
+       low.contains("com.microsoft.teams") || low.contains("com.tencent.wework") || low.contains("ichat") ||
+       low.contains("xinwechat") || low.contains("wechat") || low.contains("feishu") ||
        low.contains("lark") || low.contains("slack") || low.contains("discord") ||
        low.contains("telegram") || low.contains("mobilesms") || low.contains("whatsapp") ||
        low.contains("dingtalk") || low.contains("qq") {
@@ -329,7 +360,8 @@ pub fn apply_chat_polish(text: str) -> str {
     let t = text.trim().clone()
     if t.ends_with("。") && !t.contains("\n") && t.len() >= 6 && t.len() <= 120 {
         let head = t[0..t.len() - 3]
-        if !head.contains("。") {
+        if !head.contains("。") && !head.contains("？") && !head.contains("！") &&
+           !head.contains("?") && !head.contains("!") && !head.contains("\r") {
             return head.trim().clone()
         }
     }
@@ -339,9 +371,9 @@ pub fn apply_chat_polish(text: str) -> str {
 /// Case-insensitive substring filter returning matching history indices.
 pub fn filter_history(entries: Vec<str>, query: str) -> Vec<u64> {
     let out: Vec<u64> = []
-    let q = to_ascii_lower(query.trim())
+    let q = std.text.ascii_lower_str(query.trim())
     for i in 0..entries.len() {
-        if q.is_empty() || to_ascii_lower(entries[i]).contains(q) {
+        if q.is_empty() || std.text.ascii_lower_str(entries[i]).contains(q) {
             out.push(i)
         }
     }

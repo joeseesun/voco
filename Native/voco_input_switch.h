@@ -1,5 +1,5 @@
 // [INPUT]: 录音条选择设备。AVAudioEngine 交回音频与路由变更。
-// [OUTPUT]: 录音条显示解析后的设备名。未知时显示跟随系统。新设备首包通过转换后接续原听写。失败时只撤销候选设备。
+// [OUTPUT]: 首帧才播放开始音，弱信号与数字静音分开记录。录音条显示解析后的设备名。未知时显示跟随系统。新设备首包通过转换后接续原听写。失败时只撤销候选设备。
 // [POS]: 由 VocoNative 引入。录音编号、识别请求、输出去向均属于整句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -20,7 +20,7 @@
                 VocoNative *s = ws;
                 if (!s || s.sessionId != sid || !s.capturing || s.finishing || s.engine != note.object) return;
                 if (!s.engine.running || actual != voco_active_mic(s.engine.inputNode)) {
-                    if (s.heardSignal || s.liveText.length) [s finishListening];
+                    if (s.lastNonzero || s.heardSignal || s.liveText.length) [s finishListening];
                     else [s cancelSessionWithToast:@"麦克风已断开，请重新选择"];
                 }
             });
@@ -88,6 +88,9 @@
                 if (item) [s acceptInput:source buffer:capture item:item];
                 return;
             }
+            if (!s.lastFrame) voco_play_cue(VocoCueStart);
+            s.lastFrame = received;
+            if (rms > 0) s.lastNonzero = received;
             if (rms > 0.004) {
                 s.heardSignal = YES;
                 s.lastVoiceAt = received;

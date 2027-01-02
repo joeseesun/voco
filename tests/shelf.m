@@ -1,6 +1,7 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: 离屏验证收纳篮开合、连发、改键和关闭。离屏截图替换系统采集接口。VOCO_RECOVERY_OFFSCREEN 单测恢复目录。VOCO_RUNTIME_OFFSCREEN 分发运行时测试。离屏验证收纳篮和菜单的设置快捷键。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: VOCO_SHOT_OFFSCREEN 隔离截图测试。用模拟授权替代系统请求。只供本地测试。与签名应用分开编译。
+// 离屏检查设置窗口的标题栏与内容拖动范围。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
 #pragma clang diagnostic push
@@ -13,7 +14,22 @@ static BOOL shotAllowed, shotGrant;
 static NSUInteger shotRequests;
 #define CGPreflightScreenCaptureAccess() shotAllowed
 #define CGRequestScreenCaptureAccess() (shotRequests++, shotGrant)
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+// ==== 不向 WindowServer 请求任何屏幕像素 ====
+@interface ShotFilterStub : NSObject
+@property NSInteger kind;
+@property(readonly) float pointPixelScale;
+- (instancetype)initWithDesktopIndependentWindow:(SCWindow *)window;
+- (instancetype)initWithDisplay:(SCDisplay *)display includingWindows:(NSArray *)windows;
+- (instancetype)initWithDisplay:(SCDisplay *)display excludingWindows:(NSArray *)windows;
++ (void)captureImageWithFilter:(ShotFilterStub *)filter configuration:(SCStreamConfiguration *)config
+             completionHandler:(void (^)(CGImageRef,NSError *))done;
+@end
+#define SCContentFilter ShotFilterStub
+#define SCScreenshotManager ShotFilterStub
 #import "../Native/voco_annotations.m"
+#undef SCScreenshotManager
+#undef SCContentFilter
 #undef CGRequestScreenCaptureAccess
 #undef CGPreflightScreenCaptureAccess
 #include <assert.h>
@@ -229,6 +245,23 @@ static void testMotion(VocoShelfPanel *s, NSArray *items) {
 - (BOOL)windowShouldClose:(NSWindow *)sender { return YES; }
 @end
 
+static void testSettingsDrag(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,704,520)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:NO];
+    w.releasedWhenClosed = NO;
+    w.titlebarAppearsTransparent = YES;
+    w.titleVisibility = NSWindowTitleHidden;
+    w.movableByWindowBackground = YES;
+    assert(!w.visible && voco_find_main_window() == w);
+    voco_configure_main_window();
+    assert(!w.movableByWindowBackground && w.movable && !w.visible);
+    assert((w.styleMask & NSWindowStyleMaskTitled) && (w.styleMask & NSWindowStyleMaskResizable));
+    [w close];
+    g_settings_window_number = 0;
+    puts("OK: settings content keeps text drags, native title bar remains movable");
+}
+
 static void testSettingsDock(void) {
     [NSApp finishLaunching];
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(20,20,80,40)
@@ -293,6 +326,19 @@ static void testSettingsShortcut(void) {
     [s apply:@[@"保留这条"] change:0 saved:YES];
     CGEventFlags cmd = kCGEventFlagMaskCommand;
     assert(s.edge.isVisible && !writingKey(native,kVK_ANSI_Comma,cmd));
+    CGEventFlags opt=kCGEventFlagMaskAlternate;
+    voco_tts_hotkey("⌥ R");
+    assert(voco_shelf_hotkey("⌥ B"));
+    assert(!writingKey(native,kVK_ANSI_B,opt|cmd) && !s.expanded);
+    assert(writingKey(native,kVK_ANSI_B,opt) && s.expanded);
+    assert(writingKey(native,kVK_ANSI_B,opt) && !s.expanded);
+    assert(voco_shelf_hotkey("⌃ ⇧ K") && !voco_shelf_hotkey("⌥ R"));
+    assert(!writingKey(native,kVK_ANSI_B,opt));
+    assert(writingKey(native,kVK_ANSI_K,kCGEventFlagMaskControl|kCGEventFlagMaskShift) && s.expanded);
+    [s collapse];
+    assert(voco_shelf_hotkey("off") && !writingKey(native,kVK_ANSI_K,kCGEventFlagMaskControl|kCGEventFlagMaskShift));
+    assert(!s.expanded && !voco_events_pending());
+    puts("OK: shelf open, repeat, close, custom binding, conflict and off");
     [s open];
     assert(s.expanded && !s.panel.canBecomeKeyWindow);
     for (NSNumber *flags in @[@0,@(cmd|kCGEventFlagMaskShift),@(cmd|kCGEventFlagMaskControl),
@@ -369,7 +415,7 @@ int main(void) {
         g_sound_enabled = NO;
         if (getenv("VOCO_RECOVERY_OFFSCREEN")) { testRecovery(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_RUNTIME_OFFSCREEN")) { testRuntime(); [testBoard releaseGlobally]; return 0; }
-        if (offscreen) { testShelfOffscreen(); testShelfList(); testSettingsShortcut(); [testBoard releaseGlobally]; return 0; }
+        if (offscreen) { testShelfOffscreen(); testShelfList(); testSettingsShortcut(); testSettingsDrag(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
         // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。
         [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];

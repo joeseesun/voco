@@ -1,0 +1,101 @@
+// [INPUT]: 读取本句模型快照和全局服务凭据。使用已发现的本机引擎。
+// [OUTPUT]: 遵守仅本机处理偏好。只为指定会话提交转写和翻译。模型失效时停止，不切换服务。
+// [POS]: 只保存模型标识。地址、密钥和程序路径仍由模型设置提供。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(std.Json)
+pub struct RuleModel {
+    pub provider: str = ""
+    pub model: str = ""
+}
+
+fn copy_model(m: RuleModel) -> RuleModel {
+    RuleModel { provider:m.provider.clone(), model:m.model.clone() }
+}
+
+fn session_model(sid: i32, translation: bool) -> Option<RuleModel> needs { voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(8192,0)
+    let n = voco.bridge.VocoMac.session_model(sid,if translation { 1 } else { 0 },buf.view_of(),8192)
+    if n < 0 { return .None }
+    if n == 0 { return .Some(RuleModel {}) }
+    let raw = voco.bridge.buf_to_str(buf.view_of(),n)
+    let model = std.json.decode<RuleModel>(raw) catch { std.json.Bad { .. } => return .None }
+    if model.provider.is_empty() != model.model.is_empty() { return .None }
+    .Some(move model)
+}
+
+fn allowed_translation(cfg: voco.config.AppConfig, m: RuleModel) -> bool {
+    if voco.presets.find_llm_preset(m.provider) is .Some(p) {
+        if m.model.is_empty() { return false }
+        if voco.config.effective_provider_model(cfg,m.provider) == m.model { return true }
+        for name in p.models { if name == m.model { return true } }
+    }
+    false
+}
+
+fn dispatch_translation(mut s: AppState, sid: i32, text: str, instruction: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.cfg.local_only { voco.bridge.complete_ai_for_session(sid,"","仅本机处理，未翻译"); return }
+    let .Some(choice) = session_model(sid,true) else {
+        voco.bridge.complete_ai_for_session(sid,"","无法读取本次翻译模型")
+        return
+    }
+    if choice.provider.is_empty() {
+        if s.cfg.default_provider.starts_with("cli-") {
+            voco.bridge.complete_ai_for_session(sid,"","请到「模型与连接」选择「AI 服务」中的模型")
+        } else { dispatch_llm_async(mut s,sid,.Translate,text,"",instruction) }
+        return
+    }
+    if !allowed_translation(s.cfg,choice) {
+        voco.bridge.complete_ai_for_session(sid,"","应用指定的翻译模型不可用，请更新应用规则")
+        return
+    }
+    match prepare_ai_http(s.cfg,.Translate,text,"",instruction,choice) {
+        .Ok(req) => voco.bridge.ai_http_async(sid,req,"",20)
+        .Err(err) => voco.bridge.complete_ai_for_session(sid,"",err)
+    }
+}
+
+fn dispatch_asr(s: AppState, sid: i32, fallback: str) needs { voco.bridge.VocoMac } {
+    if s.cfg.local_only { voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"仅本机处理，未发出录音"); return }
+    let .Some(choice) = session_model(sid,false) else {
+        voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"无法读取本次转写模型")
+        return
+    }
+    let global = choice.provider.is_empty()
+    if !global && choice.provider != "local" {
+        if voco.presets.find_asr_preset(choice.provider) is .Some(p) {
+            if voco.presets.asr_model_for(p,p.id,choice.model) == choice.model {
+                start_cloud_asr(sid,p.id,choice.model)
+                return
+            }
+        }
+        voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"应用指定的转写服务不可用")
+        return
+    }
+    if global && s.cfg.asr_mode == "cloud" {
+        start_cloud_asr(sid,s.cfg.asr_provider,s.cfg.asr_model)
+        return
+    }
+    let id = if global { s.cfg.local_asr_id } else { choice.model }
+    let runner = ""
+    let eng = if global { s.cfg.local_asr_engine.clone() } else { "" }
+    let mpath = if global { s.cfg.local_asr_path.clone() } else { "" }
+    for m in s.local_asr_models {
+        if m.id != id || !m.ready { continue }
+        runner = m.runner_path.clone()
+        eng = m.engine.clone()
+        if !m.path.is_empty() { mpath = m.path.clone() }
+        break
+    }
+    if mpath.is_empty() || eng.is_empty() {
+        voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"本机模型不可用，请检查语音识别设置")
+        return
+    }
+    let words = if eng == "qwen3" && s.platform is .Windows {
+        runner = external_profile(mpath,s.cfg.asr_exe,s.cfg.asr_extra)
+        external_terms(s.cfg.asr_terms)
+    } else { s.cfg.asr_terms.clone() }
+    let local = voco.bridge.LocalEngine { engine:eng,model_path:mpath,runtime_dir:runner }
+    voco.bridge.local_asr_transcribe_async(sid,local,s.cfg.dictation_lang,words,fallback)
+}

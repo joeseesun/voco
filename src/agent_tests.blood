@@ -1,5 +1,5 @@
 // [INPUT]: 使用临时用户目录、合成听写和实际原生桥。
-// [OUTPUT]: 授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
+// [OUTPUT]: 验证本机模式拒绝历史查询和文本请求。授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
 // [POS]: 只在 Blood 测试进程中启动接口，不打开窗口或采集音频。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -23,6 +23,23 @@ test "Agent 默认为关闭，读取不授权写入，候选不保存" {
     }
 }
 
+test "仅本机处理优先于已保存的访问授权和文本模型" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let s = AppState {}
+        s.cfg.agent_access = true
+        s.cfg.agent_write = true
+        s.cfg.local_only = true
+        s.cfg.default_provider = "deepseek"
+        s.history.save("保密原文")
+        let reply = agent_dispatch(mut s,"{\"op\":\"history\"}")
+        assert(reply.contains("error") && !reply.contains("保密原文"))
+        assert(agent_dispatch(mut s,"{\"op\":\"add\",\"wrong\":\"甲\",\"right\":\"乙\"}").contains("error"))
+        assert(s.dictionary.entries.is_empty())
+        let result = prepare_ai_http(s.cfg,.Proofread,"保密原文","","")
+        assert(result is .Err(reason) && reason.contains("仅本机处理"))
+    }
+}
+
 test "Agent 进程联调" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let tmp = std.sys.Env.var_non_empty("VOCO_AGENT_TEST_HOME") ?? ""
@@ -31,7 +48,7 @@ test "Agent 进程联调" {
         assert(voco.config.config_dir().starts_with(tmp))
         let s = AppState {}
         set_agent_access(mut s, .Write)
-        assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load().agent_write)
+        assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load()?.agent_write)
         s.cfg.auto_learn = false
         s.history.save_pair("打开 Voco 设置", "打开 Voko 设置")
         s.history.save_pair("试试 Voco", "试试 Voko")
@@ -45,7 +62,7 @@ test "Agent 进程联调" {
         }
         std.sync.WaitFlag.close(move flag)
         set_agent_access(mut s, .Off)
-        assert(!s.cfg.agent_access && !s.cfg.agent_write && !voco.config.load().agent_access)
+        assert(!s.cfg.agent_access && !s.cfg.agent_write && !voco.config.load()?.agent_access)
         assert(s.terms.wrong == "草稿" && s.history.entries.len() == 3)
     }
 }

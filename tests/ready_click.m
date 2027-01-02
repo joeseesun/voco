@@ -1,5 +1,5 @@
 // [INPUT]: 模拟面板、窗口、焦点、指针与前台进程。剪贴板使用私有名称。
-// [OUTPUT]: 核对无焦点元素时的原生听写、单击粘贴、误点和剪贴板恢复。
+// [OUTPUT]: 模拟原输入框延迟显示粘贴，验证短词纠正只发一次。核对无焦点元素时的原生听写、单击粘贴、误点和剪贴板恢复。
 // [POS]: shelf.sh 单独编译。拦截辅助功能查询和所有按键投递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -26,10 +26,29 @@ static id fakeFront(id obj, SEL cmd) { return app; }
 static AXUIElementRef element(NSDictionary *node) {
     return (AXUIElementRef)CFBridgingRetain(node);
 }
+// ==== 合成输入框。粘贴后第一次读取仍为空，随后只改一处短词 ====
+static int samples;
+static NSString *const dictated=@"这个是乔母的项目";
+static AXError copySpan(AXUIElementRef el, CFStringRef key, CFTypeRef param, CFTypeRef *out) {
+    if (!focus[@"delayed"] || !CFEqual(key,kAXStringForRangeParameterizedAttribute)) return kAXErrorNoValue;
+    CFRange span;
+    assert(AXValueGetValue((AXValueRef)param,kAXValueCFRangeType,&span));
+    assert(span.location==0 && span.length==dictated.length);
+    *out=CFBridgingRetain(samples==3 ? dictated : @"这个是乔木的项目");
+    return kAXErrorSuccess;
+}
 static AXError copyAttribute(AXUIElementRef el, CFStringRef key, CFTypeRef *out) {
     NSDictionary *node = (__bridge NSDictionary *)el;
     NSString *attr = (__bridge NSString *)key;
     id value = node[attr];
+    if (node[@"delayed"]) {
+        CFIndex length = samples<2 ? 0 : (CFIndex)dictated.length;
+        if ([attr isEqual:@"AXSelectedTextRange"]) {
+            CFRange caret=CFRangeMake(length,0);
+            value=CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&caret));
+        }
+        if ([attr isEqual:@"AXNumberOfCharacters"]) { value=@(length); samples++; }
+    }
     if ([attr isEqual:@"AXFocusedWindow"]) {
         value = switchWindow && NSThread.isMainThread ? @{@"AXRole":@"AXWindow", @"other":@YES} : window;
     }
@@ -61,6 +80,7 @@ static VocoPaletteResult testPaletteRequest(NSDictionary *r) {
 #define AXUIElementSetMessagingTimeout(...) ((void)0)
 #define AXUIElementGetPid(el,p) (*(p) = 4242, kAXErrorSuccess)
 #define AXUIElementCopyElementAtPosition(sys,x,y,out) (*(out) = element(hit), kAXErrorSuccess)
+#define AXUIElementCopyParameterizedAttributeValue copySpan
 #define AXUIElementCopyAttributeValue copyAttribute
 #define AXUIElementCopyAttributeValues(...) kAXErrorNoValue
 #define AXUIElementSetAttributeValue(...) kAXErrorFailure
@@ -198,6 +218,22 @@ int main(void) {
         click(native,pt,YES,NO);
         pump(0.25);
         assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        focus = @{@"AXRole":@"AXTextArea", @"delayed":@YES};
+        verdict=VocoPaletteSubmitted;
+        voco_set_learning(YES,NULL);
+        assert(voco_paste_at_target(dictated,4242,YES,nil,paletteClock(),NULL,NO,3));
+        pump(2.8);
+        char wrong[128],right[128];
+        int32_t kind,unused;
+        int learned=0;
+        while ((kind=voco_poll_event(wrong,128,right,128,&unused))!=VOCO_EV_NONE) {
+            if (kind!=VOCO_EV_LEARN) continue;
+            assert(!strcmp(wrong,"乔母") && !strcmp(right,"乔木"));
+            learned++;
+        }
+        assert(learned==1);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        puts("OK: delayed AX paste, verified original span and one automatic correction");
         for (NSWindow *w in NSApp.windows) assert(!w.visible);
         [board releaseGlobally];
         puts("OK: window-only click, focused editor, exclusions, focus switch, cancellation, private clipboard");

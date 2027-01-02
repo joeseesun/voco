@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证应用暂停和严格模式。验证模型返回截断状态时拒收残句。验证本机应用候选的文件存在。检查收纳篮键注册冲突与浮窗切换。验证截图范围、智能裁剪和标注留白。验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -222,6 +222,10 @@ int wmain(int argc, wchar_t** argv) {
     check(wav().size() == 44 + 2 * audio.size(), "WAV round trip");
     check(reply({200, R"({"choices":[{"message":{"content":"你好"}}]})"}, "qwen-asr") == "你好",
           "JSON response");
+    check(reply({200, R"({"choices":[{"finish_reason":"length","message":{"content":"半句"}}]})"}, "openai").empty(),
+          "reject truncated completion");
+    check(reply({200, R"({"stop_reason":"max_tokens","content":[{"type":"text","text":"半句"}]})"}, "anthropic").empty(),
+          "reject truncated message");
     check(reply({403, R"({"text":"bad"})"}, "openai").empty(), "HTTP rejection");
     check(request("POST", "http://example.invalid/", "", "", 1, "").status == 0, "plaintext refused");
     char secret[64]{};
@@ -245,11 +249,69 @@ int wmain(int argc, wchar_t** argv) {
     audio = std::move(samples);
     removeRetried();
     check(voco_recovery_count() == 0, "clear completed retry");
-    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁"}]})");
+    uint8_t pixels[ruleBytes]{};
+    check(ruleCache(L"..\\other.exe").empty() && ruleCache(L"C:\\app.exe").empty(), "icon cache path");
+    check(rulePixels(executable(), pixels), "local application icon");
+    vector<char> applications(65536);
+    check(voco_rule_apps(applications.data(),65536)>0 && parse(applications.data()).is_array(), "local application list");
+    for (auto &item : parse(applications.data())) {
+        auto app=wide(field(item,"app"));
+        check(!ruleCache(app).empty() && !field(item,"name").empty() && fs::is_regular_file(registeredApp(app)), "installed apps only");
+    }
+    check(voco_application_icon("Editor.exe", pixels, 4) == 0, "icon buffer limit");
+    cfg.writing = parse(R"({"rules":[{"kind":1,"value":"Editor.exe","paused":true}]})");
+    check(appPaused("editor.EXE") && !appPaused("other.exe"),"per-app pause");
+    check(voco_chat_period("马上到。") && !voco_chat_period("可以吗？马上到。"), "chat punctuation");
+    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁",
+        "scene":"writing","asr":{"provider":"local","model":"tinyasr-zh"},
+        "translation":{"provider":"deepseek","model":"deepseek-flash"}}]})");
+    current = Session{};
+    current.id = 74;
+    current.phase = Session::Recording;
     current.target = (HWND)1;
-    current.bundle = "Editor.exe";
+    current.bundle = "editor.EXE";
+    cfg.localOnly = true;
+    bindAppRule(current);
+    check(!current.cloud && !current.offlineModel && renderInstruction().empty(), "strict local overrides app model and style");
+    cfg.localOnly = false;
+    bindAppRule(current);
+    check(current.offlineModel && !current.cloud && current.scene==2, "app defaults");
+    auto area=sceneRect(client);
+    check(!IsRectEmpty(&area) && !canDragBar(client,{area.left+1,area.top+1}), "scene excludes drag");
+    chooseScene(73,1);
+    check(current.scene==2,"ignore stale scene menu");
+    chooseScene(74,1);
+    char appId[128]{}, appName[128]{}, modelJson[256]{};
+    int sceneId=-1;
+    check(voco_poll_event(appId,128,appName,128,&sceneId)==VOCO_EV_SCENE && sceneId==1 &&
+          string(appId)=="editor.EXE" && string(appName)=="editor", "scene binds original app");
+    current.phase = Session::Decoding;
+    check(voco_session_model(73,0,modelJson,256)<0 && voco_session_model(74,0,modelJson,256)>0 &&
+          field(parse(modelJson),"model")=="tinyasr-zh", "recording retains ASR");
+    current.phase = Session::Waiting;
     current.translation = true;
+    check(voco_session_model(74,1,modelJson,256)>0 && field(parse(modelJson),"model")=="deepseek-flash",
+          "recording retains translation");
     check(renderInstruction() == "output:Translate into 日语. Style: 简洁.", "writing rule and translation");
+    cfg.writing["rules"].push_back({{"kind", 0}, {"name", "马上到"}, {"value", "仅在本机展开"}});
+    current.translation = false;
+    current.bundle = "editor.EXE";
+    current.id = 75;
+    current.phase = Session::Decoding;
+    onResult({RECOGNIZED, "马上到。", "", 75});
+    char body[512]{}, param[512]{};
+    int sid = 0;
+    check(voco_poll_event(body, 512, param, 512, &sid) == VOCO_EV_PREPARE && sid == 75 &&
+          string(body) == "马上到。", "style does not send local phrase expansion");
+    check(!voco_accept_draft(75, "马上到", VOCO_DRAFT_CHAT) && current.chat, "chat style request");
+    check(voco_poll_event(body, 512, param, 512, &sid) == VOCO_EV_RENDER &&
+          string(body) == "马上到" && string(param) == "output:Keep the original language. Style: 简洁.", "local before style");
+    current.target = nullptr;
+    current.collect = true;
+    voco_complete_ai_for_session(75, "马上到。", "");
+    check(voco_poll_event(body, 512, param, 512, &sid) == VOCO_EV_TRANSCRIPT &&
+          string(body) == "马上到" && string(param) == "马上到。", "chat after style");
+    check(voco_poll_event(body, 512, param, 512, &sid) == VOCO_EV_SHELF_ADD, "isolated chat delivery");
     current = Session{};
     current.id = 77;
     current.phase = Session::Decoding;
@@ -296,6 +358,12 @@ int wmain(int argc, wchar_t** argv) {
     mainWindow = CreateWindowExW(0, L"STATIC", L"Voco 测试", WS_POPUP, 0, 0, 20, 20, nullptr, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
     voco_tts_hotkey("Alt + R");
+    check(voco_shelf_hotkey("F18") && !voco_shelf_hotkey("Alt + R"), "shelf binding and reading conflict");
+    check(!bindChord("F18",48), "failed replacement retains previous shortcut");
+    handleWindow(mainWindow,WM_HOTKEY,shelfKeyId,0,0,0);
+    check(shelf.open, "global shelf open");
+    handleWindow(mainWindow,WM_HOTKEY,shelfKeyId,0,0,0);
+    check(!shelf.open && voco_shelf_hotkey("off"), "global shelf close and off");
     check(voco_record_read_key(1) && captureKey(VK_F19, 0), "custom reading key");
     check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_READ_KEY && value == 1 &&
               string(a) == "F19",
@@ -355,6 +423,20 @@ int wmain(int argc, wchar_t** argv) {
     annotate("Voko");
     check(notes.size() == 1 && notes.begin()->second.arrow, "anchored annotation");
     auto note = notes.begin()->first;
+    // 不采集真实屏幕，不改变剪贴板。模拟无可识别窗口的桌面落点。
+    vector<RECT> displays{{0, 0, 1200, 800}};
+    ShotPlan smart, strict, region, screen;
+    cfg.shotScope = VOCO_SHOT_SMART;
+    check(planShot(smart, displays) && smart.windows.empty() && smart.crops.size() == 1 &&
+          smart.crops[0].right == 200 && smart.crops[0].bottom == 160 &&
+          smart.labels.size() == 1 && smart.area.right >= smart.labels[0].box.right, "smart detail and label");
+    cfg.shotScope = VOCO_SHOT_WINDOW;
+    check(!planShot(strict, displays), "no desktop in window mode");
+    cfg.shotScope = VOCO_SHOT_REGION;
+    check(planShot(region, displays) && region.area.right < 1200 && region.area.bottom < 800, "mark region");
+    cfg.shotScope = VOCO_SHOT_SCREEN;
+    check(planShot(screen, displays) && EqualRect(&screen.area, &displays.front()), "explicit display");
+    cfg.shotScope = VOCO_SHOT_SMART;
     editNote(note, true, {});
     check(editor != nullptr, "annotation editing");
     SetWindowTextW(editor, L"Voco");

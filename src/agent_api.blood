@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机授权、最近输入、词典和原生短词匹配结果。
-// [OUTPUT]: 只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
+// [OUTPUT]: 遵守仅本机处理偏好。只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
 // [POS]: 主线程是词典唯一写入者。请求不借用编辑草稿，不改变历史保留策略。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -73,13 +73,14 @@ fn set_agent_access(mut s: AppState, permission: AgentPermission) needs { voco.b
     let was = s.cfg.agent_access
     let wrote = s.cfg.agent_write
     s.agent_error = ""
+    if s.cfg.local_only && read { s.agent_error = "仅本机处理期间不开放访问"; return }
     if read && voco.bridge.VocoMac.agent_enable(1) == 0 {
         s.agent_error = "无法启动本机接口，请检查是否有其他 Voco 正在运行。"
         return
     }
     s.cfg.agent_access = read
     s.cfg.agent_write = permission is .Write
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         s.cfg.agent_access = was
         s.cfg.agent_write = wrote
         s.agent_error = "保存失败，已恢复原授权。"
@@ -143,7 +144,7 @@ fn agent_change(mut s: AppState, req: AgentRequest) -> str needs { voco.bridge.V
 }
 
 fn agent_dispatch(mut s: AppState, data: str) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
-    if !s.cfg.agent_access { return agent_error("本机访问已关闭。") }
+    if s.cfg.local_only || !s.cfg.agent_access { return agent_error("本机访问已关闭。") }
     let req = std.json.decode<AgentRequest>(data) catch { std.json.Bad { .. } => return agent_error("请求格式错误。") }
     if req.op == "status" {
         return std.json.encode(AgentStatus { history_count: s.history.entries.len(), pair_count: s.dictionary.entries.len(),

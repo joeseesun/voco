@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、窗口资源和平台服务。
-// [OUTPUT]: Windows 启动时恢复外部识别配置。保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 遵守仅本机处理偏好。图标只上传正文与弱化两组明暗版本。启动时区分缺失和损坏配置。退出时合并听写计数。进入规则页时刷新本机候选。初始化收纳篮快捷键。Windows 默认 Alt + B。应用规则变化时同步当前窗口的图标。Windows 启动时恢复外部识别配置。保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -72,15 +72,11 @@ fn upload_icon_variants(mut sh: ui.Window, path: str) -> IconVariants needs { ui
     let bd = tint_premul_rgba(buf.view_of(), px, 0xEDEDEDu32)
     let bml = tint_premul_rgba(buf.view_of(), px, 0x525252u32)
     let bmd = tint_premul_rgba(buf.view_of(), px, 0xAAAAAAu32)
-    let bal = tint_premul_rgba(buf.view_of(), px, 0x101010u32)
-    let bad = tint_premul_rgba(buf.view_of(), px, 0xFFFFFFu32)
     IconVariants {
         light: sh.upload_image(bl.view_of(), w, h)
         dark: sh.upload_image(bd.view_of(), w, h)
         muted_l: sh.upload_image(bml.view_of(), w, h)
         muted_d: sh.upload_image(bmd.view_of(), w, h)
-        accent_l: sh.upload_image(bal.view_of(), w, h)
-        accent_d: sh.upload_image(bad.view_of(), w, h)
     }
 }
 
@@ -242,6 +238,7 @@ fn windows_settings(mut cfg: voco.config.AppConfig) {
     if cfg.clear_hotkey == "left_option" { cfg.clear_hotkey = "left_control" }
     if cfg.shot_hotkey == "right_option" { cfg.shot_hotkey = "right_control" }
     normalize_keys(mut cfg,.Windows)
+    if cfg.shelf_hotkey.contains("⌥") || cfg.shelf_hotkey.is_empty() { cfg.shelf_hotkey = "Alt + B" }
     if cfg.read_hotkey.contains("⌥") || cfg.read_hotkey.is_empty() { cfg.read_hotkey = "Alt + R" }
     if !cfg.tts_confirmed || cfg.tts_engine == "neutts" || cfg.tts_engine == "pokka" {
         cfg.tts_engine = "windows"
@@ -280,8 +277,9 @@ pub fn start_hidden(existing: bool, args: Vec<str>) -> bool {
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
-        let cfg = voco.config.load()
-        let existing = std.sys.Fs.exists(voco.config.config_path()) catch { std.sys.IoError { .. } => true }
+        let (cfg, config_source) = voco.config.load_checked()
+        let existing = !(config_source is .Missing)
+        let first_save_failed = false
         let guide = start_guide(!existing, std.os.args())
         let eff_theme = initial_theme_from_args(cfg.theme)
         cfg.theme = eff_theme.clone()
@@ -308,7 +306,7 @@ pub fn main() -> u8 {
             let defaults = voco.config.default_config()
             if windows { windows_settings(mut defaults) }
             else { select_bundled_voice(mut defaults, has_neutts) }
-            let _ = voco.config.save(defaults)
+            first_save_failed = !voco.config.save(defaults, config_source)
         }
         let imgs = VocoImages {
             icon_default: upload_png(mut sh, "${res_dir}/assets/voco-icon-default-256.png")
@@ -335,6 +333,7 @@ pub fn main() -> u8 {
             model_tab: start_model_tab
             provider_view_mode: start_pv
             expanded_agent_idx: start_exp_ag
+            config_source
             cfg: move cfg
             imgs
             icons: move icons
@@ -400,13 +399,19 @@ pub fn main() -> u8 {
 
         voco.bridge.VocoMac.init_runtime(sh.host_handle())
         voco.bridge.VocoMac.set_window_theme(if init_dark { 1 } else { 0 })
+        if config_source is .Unreadable {
+            voco.bridge.VocoMac.hud_toast(c"配置读取失败，已暂停保存。请在通用设置中查看。")
+        } else if first_save_failed {
+            voco.bridge.VocoMac.hud_toast(c"初始设置保存失败，请检查配置目录权限")
+        }
         load_writing(mut state)
         match read_dictionary() {
             .Some(book) => state.dictionary = move book
             .None => state.dictionary_readable = false
         }
         sync_native(state)
-        if state.cfg.agent_access && voco.bridge.VocoMac.agent_enable(1) == 0 {
+        init_shelf_key(mut state)
+        if !state.cfg.local_only && state.cfg.agent_access && voco.bridge.VocoMac.agent_enable(1) == 0 {
             state.agent_error = "无法启动本机接口，请检查是否有其他 Voco 正在运行。"
         }
         if state.cfg.keep_recent {
@@ -435,9 +440,20 @@ pub fn main() -> u8 {
         ui.dispatch_with(mut scene, mut state, .Tick, voco.ui_views.draw, |mut s, move m, move cmds| {
             on_msg(mut s, move m, move cmds)
         })
+        let host = sh.core.host_handle()
+        if state.tab is .Rules { state.tools.candidates = discover_rule_apps() }
+        sync_rule_icons(mut state,host)
         sh.run_with(mut scene, mut state, 120u64, voco.ui_views.draw, |mut s, move m, move cmds| {
-            on_msg(mut s, move m, move cmds)
+            if m is .SelectTab(.Rules) { s.tools.candidates = discover_rule_apps() }
+            let revision = s.tools.revision
+            let refresh = m is .SelectTab(.Rules) | .Write(.PickApp) | .Write(.Page(_)) | .Write(.Remove(_)) | .Write(.Save) | .Write(.Edit(_))
+            let next = on_msg(mut s, move m, move cmds)
+            if refresh || revision != s.tools.revision { sync_rule_icons(mut s,host) }
+            move next
         })
+        if state.pending_count && !voco.config.flush_count(state.cfg.dictation_count) {
+            std.sys.Stdio.eprintln("Voco 未能保存本次听写计数")
+        }
         let _ = voco.bridge.VocoMac.agent_enable(0)
         voco.bridge.VocoMac.shutdown_runtime()
         0u8

@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
+// [OUTPUT]: 遵守仅本机处理偏好。配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -32,13 +32,18 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let mut_st = st_muted(p, mut v)
     let ok_st = st_ok(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
-    let fld_st = st_field(p, mut v)
     let is_dark = s.cfg.theme == "dark"
 
     v.col("basic", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         v.row("feedback",ui.Box { w:.Fill,align:.Center,gap:10.0 }) { mut v =>
             ghost_btn(p,mut v,"sounds","提示音与录音反馈",.SelectTab(.Sounds))
             ghost_btn(p,mut v,"format","文字整理",.SelectTab(.Format))
+        }
+        if s.config_source is .Unreadable {
+            v.col("config_error", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.text("warning", "无法读取配置，已暂停保存。修复或移走 config.json 后重启 Voco。", mut_st)
+                ghost_btn(p, mut v, "open_config", "打开配置目录", .OpenConfigFolder)
+            }
         }
         // Appearance & System
         v.col("sys_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -56,7 +61,7 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.col("px_col", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
                     v.text("px_lbl", "网络代理（留空使用系统设置）", lbl_st)
                     v.row("px_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.field("proxy_fld", "例如 http://127.0.0.1:7890", s.edit_proxy, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
+                        v.field("proxy_fld", "例如 http://127.0.0.1:7890", s.edit_proxy, field_spec(p, mut v, s.edit_proxy, 32.0)) { move val =>
                             .EditField { field: .Proxy, value: move val }
                         }
                         primary_btn(p, mut v, "save_proxy", "保存", .SaveProxy)
@@ -270,7 +275,7 @@ fn draw_preferences(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
         v.col("format",ui.Box { w:.Fill,style:group }) { mut v =>
             toggle_row(p,mut v,"fil_row","自动整理口述内容","去掉重复和口头禅，改口时以最后说的为准",s.cfg.filler_scrub,.ToggleFillerScrub)
             divider(p,mut v,"line")
-            toggle_row(p,mut v,"aa_row","根据应用调整文字","聊天、写文档或写代码时，使用不同的标点和润色方式",s.cfg.app_aware,.ToggleAppAware)
+            toggle_row(p,mut v,"aa_row","自动匹配应用场景","手动选过的场景优先。代码编辑器默认跳过自动精校",s.cfg.app_aware,.ToggleAppAware)
         }
         group_label(p,mut v,"ai_title","AI 排版")
         v.col("ai",ui.Box { w:.Fill,style:group }) { mut v =>
@@ -281,7 +286,13 @@ fn draw_preferences(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
     } else if s.tab is .Privacy {
         group_label(p,mut v,"title","本机存储")
         v.col("storage",ui.Box { w:.Fill,style:group }) { mut v =>
+            toggle_row(p,mut v,"local_only","仅本机处理","听写固定用 SenseVoice，停用联网润色、翻译、云朗读和 AI 访问",s.cfg.local_only,.ToggleLocalOnly)
+            divider(p,mut v,"local_line")
             recovery_row(p,s,mut v)
+            if s.cfg.keep_recent {
+                divider(p,mut v,"checkpoint_line")
+                toggle_row(p,mut v,"checkpoint","保护长听写","每 30 秒在恢复目录暂存普通听写 WAV，成功或取消后清除",s.cfg.checkpoint_audio,.ToggleCheckpoint)
+            }
             divider(p,mut v,"line")
             caption(p,mut v,"hint","主动收纳的内容和词典单独保存。")
             ghost_btn(p,mut v,"shelf","查看收纳篮",.SelectTab(.Shelf))

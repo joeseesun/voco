@@ -1,5 +1,5 @@
 // [INPUT]: 使用最小设置窗口、FakeShell 和合成输入。
-// [OUTPUT]: 验证 Agent 开关与连接按钮。检查两平台的批量输入、历史选词、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
+// [OUTPUT]: 验证从选词返回历史与来源筛选。验证 Agent 开关与连接按钮。检查两平台的批量输入、拖选填词、单行替换、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
 // [POS]: 分发实际选择消息。截获导出消息，不打开系统面板。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -97,9 +97,19 @@ test "两平台最小窗口从侧栏查看、搜索、编辑和移除词对" {
         let _ = scene.step_with(s, mut shell, text, draw)
         assert(scene.rect_of(ui.key("root").child("sidebar").child("tab_terms")) is .Some(_))
         assert(scene.rect_of(base.child("empty")) is .Some(_))
-        s.dictionary.entries.push(voco.LearnedTerm { wrong: "乔母", right: "乔木" })
+        s.dictionary.entries.push(voco.LearnedTerm { wrong: "乔母", right: "乔木", manual:true })
         s.dictionary.entries.push(voco.LearnedTerm { wrong: "维可", right: "Voco" })
-        s.terms.search = "vo"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        for source in ["manual","learned"] {
+            let .Some(filter) = scene.rect_of(tools.child("sources").child(source)) else { assert(false); return }
+            let tap = shelf_click(filter)
+            let _ = tap.run_with(mut scene,mut s,mut shell,text,draw,history_event)
+            assert((scene.rect_of(base.child("pairs").child("pair_0")) is .Some(_)) == (source == "manual"))
+            assert((scene.rect_of(base.child("pairs").child("pair_1")) is .Some(_)) == (source == "learned"))
+        }
+        voco.update_term_draft(mut s,.Search("vo"))
+        assert(s.terms.source is .Learned)
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, text, draw)
         assert(scene.rect_of(tools.child("search").child("query")) is .Some(_))
@@ -164,6 +174,17 @@ test "两平台从空词典批量粘贴和从最近输入选择中文错词" {
         assert(s.terms.wrong == "维可" && s.history.entries[0] == "打开维可设置")
         let .Some(commit) = scene.rect_of(tools.child("actions").child("commit")) else { assert(false); return }
         assert(commit.x + commit.w <= 680.0 && commit.y + commit.h <= 520.0)
+        let .Some(back) = scene.rect_of(pane.child("topbar").child("back_history")) else { assert(false); return }
+        let tap = shelf_click(back)
+        let _ = tap.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+        assert(s.tab is .History && !s.terms.adding && s.history.entries[0] == "打开维可设置")
+        s.edit_history_search = "打开"
+        voco.update_term_draft(mut s,.FromHistory(0))
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let cancel = ui.Tape { steps: [ui.Input.Key { key: .Escape }] }
+        let _ = cancel.run_with(mut scene,mut s,mut shell,text,draw,history_event)
+        assert(s.tab is .History && s.edit_history_search == "打开" && !s.terms.from_history())
     }
 }
 
@@ -200,5 +221,54 @@ test "最小窗口的本机授权与连接按钮不遮挡词对" {
             let .Some(r) = scene.rect_of(row.child("actions").child("edit")) else { assert(false); return }
             assert(r.y + r.h <= 520.0)
         }
+    }
+}
+
+test "两端拖选历史错词自动填到左栏，单行拖选可直接替换" {
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let s = voco.AppState { platform }
+        s.history.save("open codeex now")
+        voco.update_term_draft(mut s, .FromHistory(0))
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText { advance: 10.0, line: 16.0, ascent: 12.0, cap: 9.0 }
+        let tools = ui.key("root").child("pane").child("term_tools")
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let .Some(pad) = scene.rect_of(tools.child("pad")) else { assert(false); return }
+        let .Some(left) = scene.rect_of(tools.child("edit").child("wrong")) else { assert(false); return }
+        let .Some(right) = scene.rect_of(tools.child("edit").child("right")) else { assert(false); return }
+        let .Some(title) = scene.rect_of(tools.child("labels").child("right")) else { assert(false); return }
+        assert(title.x == right.x && title.y + title.h <= right.y)
+        // 固定每字 10 点。反向拖选中间的 codeex，无需复制。
+        let x = pad.x + 60.0
+        let y = pad.y + 14.0
+        let drag = ui.Tape { steps: [
+            ui.Input.Move { x: x + 60.0, y }, ui.Input.Down { x: x + 60.0, y },
+            ui.Input.Move { x: x + 30.0, y }, ui.Input.Move { x, y }, ui.Input.Up { x, y }
+        ] }
+        let _ = drag.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+        assert(s.terms.wrong == "codeex" && s.terms.right.is_empty())
+        let change = ui.Tape { steps: [
+            ui.Input.Down { x: left.x + 40.0, y: left.y + 17.0 },
+            ui.Input.Move { x: left.x + 60.0, y: left.y + 17.0 },
+            ui.Input.Up { x: left.x + 60.0, y: left.y + 17.0 },
+            ui.Input.Commit { text: "e" }
+        ] }
+        let _ = change.run_with(mut scene, mut s, mut shell, text, draw, history_event)
+        assert(s.terms.wrong == "codex")
+        scene.input_with(mut s, .Focus(tools.child("edit").child("right")), draw, history_event)
+        scene.input_with(mut s, .Commit { text: "Codex" }, draw, history_event)
+        assert(s.terms.right == "Codex" && s.history.entries[0] == "open codeex now")
+        let key = tools.child("pad")
+        scene.input_with(mut s, .Focus(key), draw, history_event)
+        for end in [4u64, 5u64] {
+            assert(scene.edit_field_with(mut s, key, ui.FieldChange {
+                operation: .Select, basis: .Some(0), selection: ui.doc.Selection { anchor: 4, caret: end }
+            }, draw, history_event))
+            assert(s.terms.wrong == "codex" && s.terms.right == "Codex")
+        }
+        scene.input_with(mut s, .Commit { text: "输入" }, draw, history_event)
+        let .Some(source) = s.terms.pad else { assert(false); return }
+        assert(source.doc.text() == "open codeex now" && s.history.entries[0] == source.doc.text())
     }
 }

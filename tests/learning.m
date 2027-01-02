@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成的输入框片段与测试标注的双击编辑事件。
-// [OUTPUT]: 验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
+// [OUTPUT]: 验证延迟粘贴确认和改词停顿。验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
 // [POS]: 复用 shelf.m 的测试进程。只访问临时词典与测试窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void checkLearned(NSString *a, NSString *b, NSString *old, NSString *word) {
@@ -18,6 +18,7 @@ static VocoCorrectionProbe *syntheticProbe(void) {
     VocoCorrectionProbe *p=[VocoCorrectionProbe new];
     p.token=++g_probe_id;
     p.spoken=@"请打开维可设置。";
+    p.confirmUntil=1.2;
     p.deadline=20;
     return p;
 }
@@ -43,6 +44,23 @@ static void testLearningRules(void) {
     voco_set_learning(YES,NULL);
     VocoCorrectionProbe *p=syntheticProbe();
     assert(![p observe:@"错误输入框" at:.1]);
+    p=syntheticProbe();
+    assert(![p observe:nil at:.14]);
+    p=syntheticProbe();
+    assert([p observe:@"" at:.14]);
+    assert(![p observe:p.spoken at:1.3]);
+    p=syntheticProbe();
+    assert([p observe:@"" at:.14]);
+    assert([p observe:p.spoken at:.42]);
+    assert([p observe:@"请打开Vo设置。" at:.8]);
+    assert([p observe:@"请打开Vo设置。" at:2]);
+    assert([p observe:@"请打开Vo设置。" at:2.4]);
+    checkDelivery(VOCO_EV_NONE,nil);
+    assert([p observe:@"请打开Voco设置。" at:3]);
+    assert(![p observe:@"请打开Voco设置。" at:4.1]);
+    checkTermEvent();
+    voco_learn_edit(@"打开维可设置",@"打开Voco设置");
+    checkTermEvent();
     p=syntheticProbe();
     assert([p observe:p.spoken at:.1]);
     assert([p observe:@"请打开Vo设置。" at:.3]);

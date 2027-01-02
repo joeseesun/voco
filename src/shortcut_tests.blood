@@ -1,5 +1,5 @@
 // [INPUT]: 使用两端实际布局、配置编解码、FakeShell 和合成点击。
-// [OUTPUT]: 验证所有物理键的分流、冲突、关闭与默认值。
+// [OUTPUT]: 核对截图范围和配置回读。验证所有物理键的分流、冲突、关闭与默认值。
 // [POS]: 无头测试不写用户配置，不向系统发送按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -28,7 +28,7 @@ test "同键单按和双击共存，重复绑定与双击听写冲突" {
         cfg.annotation_hotkey = cfg.hotkey_trigger.clone()
         voco.normalize_keys(mut cfg,platform)
         assert(cfg.shot_hotkey == "off" && cfg.annotation_hotkey == "off")
-        let parsed = voco.config.decode_json(voco.config.encode_json(cfg))
+        let parsed = voco.config.decode_json(voco.config.encode_json(cfg))?
         assert(parsed.shot_hotkey == "off" && parsed.clear_hotkey == "left_shift")
     }
 }
@@ -117,6 +117,61 @@ test "两端三个选择器分别发送自己的按键，再次点标题收起�
             })
             assert(s.key_notice == "left_shift" && s.input_panel is .Closed)
             s.key_notice = ""
+        }
+    }
+}
+
+test "两端截图范围默认智能，四项可点击，配置回读不改变快捷键" {
+    let old = voco.config.decode_json("{\"shot_hotkey\":\"right_command\"}")?
+    assert(old.shot_scope == 0 && old.shot_hotkey == "right_command")
+    assert(voco.config.decode_json("{\"shot_scope\":99}")?.shot_scope == 0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab:.Annotate, has_mic:true, has_ax:true }
+    let base = ui.key("root").child("pane").child(tab_name(.Annotate)).child("body_inner").child("input")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        s.platform = platform
+        for theme in ["light","dark"] {
+            s.cfg.theme = theme.clone()
+            let target = 0u64
+            for name in ["smart","window","region","screen"] {
+                s.cfg.shot_scope = 9
+                scene.invalidate()
+                let _ = scene.step_with(s,mut shell,text,draw)
+                let .Some(r) = scene.rect_of(base.child("options").child(name)) else { assert(false); return }
+                assert(r.w >= 92.0 && r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+                let x = r.x+r.w*0.5
+                let y = r.y+r.h*0.5
+                let tape = ui.Tape { steps:[ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+                let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                    if msg is .SetShotScope(scope) { state.cfg.shot_scope = scope }
+                    move cmds
+                })
+                assert(s.cfg.shot_scope == target)
+                voco.reset_input_keys(mut s.cfg,platform)
+                assert(voco.config.decode_json(voco.config.encode_json(s.cfg))?.shot_scope == target)
+                target += 1
+            }
+        }
+    }
+}
+
+test "截图范围离屏预览" {
+    provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
+        let dir = std.sys.Env.var_non_empty("VOCO_SCOPE_SHOTS") ?? ""
+        if dir.is_empty() { return }
+        for dark in [false,true] {
+            let theme = if dark { "dark" } else { "light" }
+            let sh = ui.Window.open(704.0,520.0,"Voco",if dark { .Dark } else { .Light },.Headless {})
+            defer sh.close()
+            let s = voco.AppState { tab:.Annotate, icons:voco.load_voco_icons(mut sh,voco.bridge.resource_dir()), has_mic:true, has_ax:true, sv_ready:true }
+            s.cfg.theme = theme.clone()
+            if dark { s.platform = .Windows; voco.reset_input_keys(mut s.cfg,.Windows); s.cfg.shot_scope = 1 }
+            let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+            let k = scene.step_host_with(s,mut sh,draw)
+            let _ = sh.present_offscreen(mut scene,k,false)
+            assert(sh.screenshot("${dir}/${theme}.png"))
         }
     }
 }

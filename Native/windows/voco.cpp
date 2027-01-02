@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [OUTPUT]: 记录访问模式和处理来源。按会话保存首帧与信号状态。同步标注截图范围。接收后台截图结果。保存起录时的应用模型和场景。按会话保存写作风格请求与聊天标点偏好。接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -95,8 +95,9 @@ static HWND mainWindow, hud;
 static bool quit, trayVisible, comActive;
 static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
-    int key = 4, mark = 7, clearKey = 7, shotKey = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
+    int key = 4, mark = 7, clearKey = 7, shotKey = 7, shotScope = VOCO_SHOT_SMART, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
+    bool localOnly = false;
     bool learn = false, mute = false, hide = true, offlineModel = false;
     string lang, proxy;
     Json writing, dictionary;
@@ -128,9 +129,10 @@ static void cancel();
 static void recognize();
 static void showShelf();
 static void refreshShelf();
-static void finish(const string& text);
+static void finish(string text);
 static void fail(const string& reason);
 static void annotate(const string& text);
+static bool locateMark();
 static void previewTranslation(const string& text);
 static void audioTick();
 static string selected();
@@ -149,12 +151,20 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
-    bool preview = false, offlineModel = false;
+    bool preview = false, offlineModel = false, chat = false;
+    string styleInstruction, styleSource;
+    Json rule;
+    int scene = 0;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
+    HWND markWindow = nullptr;
     ULONGLONG began = 0, deadline = 0;
     string raw, draft, selection, bundle;
+    size_t nextCheckpoint = 30*16000;
+    int route = 0;
     string recordingTitle, caption, captionPrefix;
+    string health = "正在连接麦克风…";
+    double frameAt = 0, nonzeroAt = 0;
     size_t nextCaption = 16000, lastVoice = 0, captionOffset = 0;
     shared_ptr<atomic<bool>> externalCancel;
     bool draggingScroll = false, reviewing = false;
@@ -191,7 +201,10 @@ int voco_poll_event(char* a, int ca, char* b, int cb, int* value) {
             events.pop_front();
         }
         if (e.kind >= 100) {
-            if (e.kind == PLAY_END) {
+            if (e.kind == SHOT_END) {
+                takingShot = false;
+                if (current.phase == Session::Idle) toast(e.a);
+            } else if (e.kind == PLAY_END) {
                 if (e.id == speechID) {
                     speaking = false;
                     if (hud)
@@ -217,7 +230,7 @@ int voco_apple_silicon() {
     return 0;
 }
 void voco_sync_config(int enabled, const char* lang, int output, int collect, int hide, int key, int single,
-                      int mark, int clearKey, int shotKey, int hold, int mouse, int, int sound, int style, int volume, int mute,
+                      int mark, int clearKey, int shotKey, int shotScope, int hold, int mouse, int, int sound, int style, int volume, int mute,
                       int backend, int, int learn, const char* learned, const char* proxy) {
     bool changed = cfg.hide != bool(hide) || cfg.collect != bool(collect);
     cfg.hide = hide;
@@ -238,6 +251,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     }
     cfg.clearKey = clearKey;
     cfg.shotKey = shotKey;
+    cfg.shotScope = shotScope;
     cfg.key = key;
     cfg.single = single;
     cfg.mark = mark;
@@ -246,6 +260,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.sound = sound;
     cfg.soundStyle = clamp(style, 0, 4);
     cfg.volume = clamp(volume, 0, 2);
+    cfg.localOnly = backend == 4;
     cfg.cloud = backend == 2;
     cfg.offlineModel = backend == 3;
     if (!enabled || !learn)

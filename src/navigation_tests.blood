@@ -1,5 +1,5 @@
 // [INPUT]: 使用共享导航和两平台的合成设置。
-// [OUTPUT]: 验证菜单顺序、二级入口、暂停恢复和最小窗口布局。
+// [OUTPUT]: 验证标注不挤压历史页面。验证菜单顺序、二级入口、暂停恢复和最小窗口布局。
 // [POS]: 不注册系统热键，不启动录音，不修改本机偏好。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -23,8 +23,18 @@ test "设置导航在两平台最小窗口内，暂停不遮挡恢复入口" {
         assert(bottom <= 520.0 && scene.rect_of(sidebar.child("enabled")) is .None)
         let resume = pane.child("paused").child("resume")
         assert(scene.rect_of(resume) is .None)
+        s.tab = .History
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let .Some(before) = scene.rect_of(pane.child("pages")) else { assert(false); return }
+        s.phase = .Listening
+        s.annotating = true
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let .Some(after) = scene.rect_of(pane.child("pages")) else { assert(false); return }
+        assert(scene.rect_of(pane.child("activity")) is .None && after.y == before.y)
         s.cfg.enabled = false
-        for tab in [voco.AppTab.Dictate,.Writing,.Corrections,.Shelf,.Basic,.Models,.Annotate,.MoreApps] {
+        for tab in [voco.AppTab.Dictate,.Writing,.Corrections,.History,.Basic,.Models,.Annotate,.MoreApps] {
             s.tab = tab
             scene.invalidate()
             let _ = scene.step_with(s,mut shell,text,draw)

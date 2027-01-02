@@ -1,6 +1,7 @@
-// [INPUT]: 使用原生设备列表和两端合成配置。
-// [OUTPUT]: 验证设备数据格式。按需生成两端的设置页离屏画面。
+// [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
+// [OUTPUT]: 验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
+// 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
@@ -38,14 +39,25 @@ test "设置导航离屏画面仅使用合成数据" {
                     s.input_panel = .DictionaryPreview
                     s.dictionary_sample = "我想了解苹果的新品。"
                 }
-                if tab is .Rules { s.tools.draft.kind = 1 }
+                if tab is .Rules {
+                    s.tools.candidates = [
+                        AppChoice { app:if win { "Weixin.exe" } else { "com.tencent.xinWeChat" },name:"微信" },
+                        AppChoice { app:if win { "Codex.exe" } else { "com.openai.codex" },name:"Codex" },
+                        AppChoice { app:if win { "Feishu.exe" } else { "com.electron.lark" },name:"飞书" },
+                        AppChoice { app:if win { "chrome.exe" } else { "com.google.Chrome" },name:"Chrome" },
+                        AppChoice { app:if win { "Antigravity.exe" } else { "com.google.antigravity" },name:"Antigravity" },
+                        AppChoice { app:if win { "Code.exe" } else { "com.microsoft.VSCode" },name:"VS Code" }
+                    ]
+                    s.tools.draft = WritingRule { kind:1,name:if win { "Weixin" } else { "WeChat" },value:if win { "Weixin.exe" } else { "com.tencent.xinWeChat" } }
+                }
                 if tab is .Annotate { s.input_panel = .Annotation }
                 if tab is .Translation { s.input_panel = .Translate }
                 s.model_tab = .Access
                 s.cfg.agent_access = true
                 s.dictionary.entries.push(LearnedTerm { wrong:"维可",right:"Voco",manual:true })
                 s.writing.rules.push(WritingRule { kind:2,name:"科技写作",value:"苹果=>Apple, GitHub" })
-                s.writing.rules.push(WritingRule { kind:1,name:if win { "Word" } else { "Pages" },value:"sample",project:"科技写作" })
+                s.writing.rules.push(WritingRule { kind:1,name:if win { "Word" } else { "文本编辑" },value:if win { "WINWORD.EXE" } else { "com.apple.TextEdit" },scene:"writing",project:"科技写作" })
+                sync_rule_icons(mut s, sh.core.host_handle())
                 s.cfg.local_asr_id = "sensevoice-builtin"
                 for j in 0..3u64 {
                     s.local_asr_models.push(voco.local_asr.LocalAsrModel {
@@ -55,11 +67,83 @@ test "设置导航离屏画面仅使用合成数据" {
                         source:"Voco",note:"本地识别",installed:j < 2,downloadable:j == 2,ready:j < 2
                     })
                 }
+                if tab is .History {
+                    s.phase = .Listening
+                    s.annotating = true
+                    s.history.save("帮我打开 codeex，再检查一下设置。")
+                    s.last_text = s.history.entries[0].clone()
+                }
+                if tab is .Corrections {
+                    s.dictionary.entries.push(LearnedTerm { wrong:"乔母",right:"乔木" })
+                    let scene = ui.Scene.new<Msg>(w,h)
+                    s.history.save("帮我打开 codeex，再检查一下设置。")
+                    update_term_draft(mut s, .FromHistory(0))
+                    let frame = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                    let _ = sh.present_offscreen(mut scene,frame,false)
+                    assert(sh.screenshot("${dir}/${os}-correction.png"))
+                    let key = ui.key("root").child("pane").child("term_tools").child("pad")
+                    let .Some(r) = scene.rect_of(key) else { assert(false); return }
+                    // 合成文本的前四个汉字后是 codeex。使用离屏宿主的字形命中测试。
+                    let x = r.x + 63.0
+                    let y = r.y + 14.0
+                    for event in [ui.Input.Move { x, y }, ui.Input.Down { x, y },
+                        ui.Input.Move { x: x + 42.0, y }, ui.Input.Up { x: x + 42.0, y }] {
+                        scene.input_with(mut s, event, voco.ui_views.draw, |mut state, move msg, move cmds| {
+                            if msg is .Terms(action) { update_term_draft(mut state, action.clone()) }
+                            move cmds
+                        })
+                        let selected = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                        let _ = sh.present_offscreen(mut scene,selected,false)
+                    }
+                    assert(sh.screenshot("${dir}/${os}-selected.png"))
+                    assert(s.terms.wrong == "codeex" && s.terms.right.is_empty())
+                    update_term_draft(mut s, .Cancel)
+                    assert(s.tab is .History)
+                    s.tab = .Corrections
+                }
                 let scene = ui.Scene.new<Msg>(w,h)
                 let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
                 let _ = sh.present_offscreen(mut scene,k,false)
                 assert(sh.screenshot("${dir}/${os}-${i}.png"))
+                if tab is .Rules {
+                    s.tools.draft.scene = "chat"
+                    s.tools.draft.asr = RuleModel { provider:"local",model:"sensevoice-builtin" }
+                    s.tools.draft.translation = RuleModel { provider:"deepseek",model:"deepseek-flash" }
+                    s.configured_llm_ids = ["deepseek","openai"]
+                    s.tools.asr_ids = ["groq"]
+                    s.writing.rules.push(copy_rule(s.tools.draft))
+                    s.tools.editing = s.writing.rules.len()-1
+                    s.writing.rules.push(WritingRule { kind:1,name:"Terminal",value:if win { "WindowsTerminal.exe" } else { "com.apple.Terminal" },scene:"code" })
+                    sync_rule_icons(mut s,sh.core.host_handle())
+                    for panel in ["edit","verbatim","asr","translation","list","empty"] {
+                        s.tools.draft.verbatim = panel=="verbatim"
+                        if panel == "list" { s.tools.draft=WritingRule { kind:1 } }
+                        if panel == "empty" { s.writing.rules=[]; sync_rule_icons(mut s,sh.core.host_handle()) }
+                        s.tools.panel=if panel=="asr" || panel=="translation" { panel.clone() } else { "" }
+                        scene.invalidate()
+                        let frame=scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                        let _ = sh.present_offscreen(mut scene,frame,false)
+                        assert(sh.screenshot("${dir}/${os}-${panel}.png"))
+                    }
+                }
             }
         }
+    }
+}
+
+test "本机应用快速添加离屏预览" {
+    provide { ui.WindowHost,voco.bridge.VocoMac,std.sys.Host } {
+        let dir = std.sys.Env.var_non_empty("VOCO_LOCAL_APPS_SHOT") ?? ""
+        if dir.is_empty() { return }
+        let sh = ui.Window.open(760.0,660.0,"Voco",.Light,.Headless { scale:.Scale1x })
+        defer sh.close()
+        let s = AppState { tab:.Rules,icons:load_voco_icons(mut sh,"."),has_mic:true,has_ax:true }
+        s.tools.candidates = discover_rule_apps()
+        sync_rule_icons(mut s,sh.core.host_handle())
+        assert(!s.tools.suggested.is_empty() && s.tools.suggested.len()<=5)
+        let scene = ui.Scene.new<Msg>(760.0,660.0)
+        let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
+        let _ = sh.present_offscreen(mut scene,k,false)
+        assert(sh.screenshot("${dir}/local-apps.png"))
     }
 }

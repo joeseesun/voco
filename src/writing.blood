@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 同步暂停录音与原话偏好。支持翻译输入选择 Option 侧键。校验混合技术词。快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -11,6 +11,11 @@ pub struct WritingRule {
     pub value: str = ""
     pub target: str = ""
     pub style: str = ""
+    pub scene: str = ""
+    pub verbatim: bool = false
+    pub paused: bool = false
+    pub asr: RuleModel = RuleModel {}
+    pub translation: RuleModel = RuleModel {}
     pub project: str = ""
 }
 
@@ -18,6 +23,7 @@ pub struct WritingRule {
 pub struct Writing {
     pub target: str = "英语"
     pub voice: bool = true
+    pub translation_option: str = "right"
     pub selection: bool = false
     pub paste: bool = true
     pub edit: bool = false
@@ -32,12 +38,20 @@ pub struct WritingEditor {
     pub editing: u64 = 99999
     pub removing: u64 = 99999
     pub unavailable: bool = false
+    pub panel: str = ""
+    pub asr_ids: Vec<str> = []
+    pub revision: u64 = 0
+    pub icons: Vec<RuleIcon> = []
+    pub candidates: Vec<AppChoice> = []
+    pub suggested: Vec<AppChoice> = []
 }
 
 pub enum WritingAction {
+    Transfer(bool)
     Page(u64)
     Toggle(u64)
     Target(str)
+    TranslationOption(str)
     Project(str)
     Name(str)
     Value(str)
@@ -46,6 +60,12 @@ pub enum WritingAction {
     AddCorrection
     RemoveCorrection(u64)
     PickApp
+    ChooseApp(str,str)
+    Panel(str)
+    Model(str,str,str)
+    PauseApp
+    Verbatim
+    Scene(str)
     AppLanguage(str)
     Style(str)
     Link(str)
@@ -79,12 +99,12 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
 }
 
 fn copy_rule(r: WritingRule) -> WritingRule {
-    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), project: r.project.clone() }
+    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), verbatim:r.verbatim, paused:r.paused, asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
 }
 
 fn copy_writing(w: Writing) -> Writing {
     let next = Writing {
-        target: w.target.clone(), voice: w.voice, selection: w.selection
+        target: w.target.clone(), voice: w.voice, translation_option: w.translation_option.clone(), selection: w.selection
         paste: w.paste, edit: w.edit, project: w.project.clone()
     }
     for i in 0..w.rules.len() { next.rules.push(copy_rule(w.rules[i])) }
@@ -92,11 +112,12 @@ fn copy_writing(w: Writing) -> Writing {
 }
 
 fn same_rule(a: WritingRule, b: WritingRule) -> bool {
-    a.kind == b.kind && (if a.kind == 1 { a.value == b.value } else { a.name == b.name })
+    a.kind == b.kind && (if a.kind == 1 { same_app(a.value,b.value) } else { a.name == b.name })
 }
 
 // ==== 只有编辑草稿分栏。保存时保留纠错顺序，沿用原格式。 ====
 fn edit_rule(mut editor: WritingEditor, rule: WritingRule, index: u64) {
+    editor.panel = ""
     editor.editing = index
     editor.draft = copy_rule(rule)
     editor.corrections = []
@@ -128,7 +149,7 @@ fn project_value(mut rule: WritingRule, pairs: Vec<voco.core.VocabReplacement>, 
             let saved = for j in 0..previous.len() {
                 if previous[j].trim() == word { break true }
             } else { false }
-            if !saved { return "英文拼写请填 2 至 96 个字母，中文请用纠错栏" }
+            if !saved { return "请填含字母的技术词（2 至 96 字符），中文请用纠错栏" }
         }
         entries.push(word.clone())
     }
@@ -158,8 +179,46 @@ fn rule_error(r: WritingRule) -> str {
     if r.name.trim().is_empty() || r.value.trim().is_empty() { return "请填写说出的短语和要输入的内容" }
     if r.kind == 2 && r.value.replace("，",",").split(",").len() > 60 { return "纠错和英文拼写合计最多 60 条" }
     if r.name.len() > 90 || r.value.len() > 12000 { return "内容过长，请缩短后再保存" }
-    if r.kind == 1 && r.target.is_empty() && r.style.is_empty() && r.project.is_empty() { return "请选择语言、写作风格或场景词典" }
+    if r.kind == 1 && !r.scene.is_empty() && !known_scene(r.scene) { return "请选择有效的应用场景" }
     ""
+}
+
+pub fn translation_key(w: Writing) -> str {
+    match w.translation_option {
+        "left" => "⇧ + 左 Option"
+        "both" => "⇧ + 任一 Option"
+        _ => "⇧ + 右 Option"
+    }
+}
+
+fn writing_chord(platform: DesktopPlatform, i: u64) -> str {
+    if platform is .Windows {
+        return match i { 0 => "Ctrl + Alt + T", 1 => "Ctrl + Alt + Y", 2 => "Ctrl + Alt + V", _ => "Ctrl + Alt + E" }
+    }
+    match i { 1 => "⌥ T", 2 => "⌃ ⌥ V", _ => "" }
+}
+
+fn writing_enabled(w: Writing, i: u64) -> bool {
+    match i { 0 => w.voice, 1 => w.selection, 2 => w.paste, _ => w.edit }
+}
+
+pub fn writing_key_owner(s: AppState, key: str) -> str {
+    if key.is_empty() { return "" }
+    if s.cfg.read_hotkey == key { return "朗读" }
+    if !s.shelf_key_blocked && s.cfg.shelf_hotkey == key { return "收纳篮" }
+    ""
+}
+
+fn choose_rule_app(mut s: AppState, name: str, app: str) {
+    if name.trim().is_empty() || app.is_empty() { return }
+    for i in 0..s.writing.rules.len() {
+        let r = s.writing.rules[i]
+        if r.kind == 1 && same_app(r.value,app) {
+            edit_rule(mut s.tools,r,i)
+            return
+        }
+    }
+    edit_rule(mut s.tools,WritingRule { kind:1,name:name.clone(),value:app.clone() },99999)
 }
 
 fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.Env, voco.bridge.VocoMac } {
@@ -169,11 +228,16 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
     s.tools.status = ""
     if s.tools.unavailable { return }
     let next = Writing {}
-    if action is .Target(_) | .Project(_) | .Toggle(_) | .Remove(_) | .Save {
+    if action is .Target(_) | .TranslationOption(_) | .Project(_) | .Toggle(_) | .Remove(_) | .Save {
         next = copy_writing(s.writing)
     }
     let reset = false
     match move action {
+        .Transfer(save) => {
+            let message = exchange_scenes(mut s,save)
+            s.tools.status = move message
+            return
+        }
         .Page(i) => { edit_rule(mut s.tools, WritingRule { kind: i }, 99999); return }
         .Name(v) => { s.tools.draft.name = move v; return }
         .Value(v) => { s.tools.draft.value = move v; return }
@@ -189,39 +253,56 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             }
             return
         }
+        .ChooseApp(name,app) => { choose_rule_app(mut s,name,app); return }
         .PickApp => {
             let buf: Vec<u8> = Vec.filled(2048, 0)
             let n = voco.bridge.VocoMac.pick_application(buf.view_of(), 2048)
             if n > 0 {
                 let data = voco.bridge.buf_to_str(buf.view_of(), n)
                 let parts = data.split("\n")
-                if parts.len() == 2 {
-                    s.tools.editing = 99999
-                    s.tools.draft = WritingRule { kind: 1, name: parts[0].clone(), value: parts[1].clone() }
-                    for i in 0..s.writing.rules.len() {
-                        if same_rule(s.tools.draft,s.writing.rules[i]) { edit_rule(mut s.tools, s.writing.rules[i], i) }
-                    }
-                }
+                if parts.len() == 2 { choose_rule_app(mut s,parts[0],parts[1]) }
             }
             return
         }
-        .AppLanguage(v) => { s.tools.draft.target = move v; return }
+        .PauseApp => { s.tools.draft.paused = !s.tools.draft.paused; return }
+        .Verbatim => { s.tools.draft.verbatim = !s.tools.draft.verbatim; return }
+        .Scene(v) => { s.tools.draft.scene = move v; return }
+        .Panel(id) => {
+            if id == "asr" {
+                s.tools.asr_ids = []
+                for p in voco.presets.asr_presets() { if cloud_ready(p.id) { s.tools.asr_ids.push(p.id.clone()) } }
+            }
+            s.tools.panel = if s.tools.panel == id { "" } else { id.clone() }
+            return
+        }
+        .Model(key,provider,model) => {
+            let choice = RuleModel { provider,model }
+            if key == "asr" { s.tools.draft.asr = move choice }
+            else { s.tools.draft.translation = move choice }
+            s.tools.panel = ""
+            return
+        }
+        .AppLanguage(v) => { s.tools.panel = ""; s.tools.draft.target = move v; return }
         .Style(v) => { s.tools.draft.style = move v; return }
-        .Link(v) => { s.tools.draft.project = move v; return }
+        .Link(v) => { s.tools.panel = ""; s.tools.draft.project = move v; return }
         .Edit(i) => {
             if i < s.writing.rules.len() { edit_rule(mut s.tools, s.writing.rules[i], i) }
             return
         }
         .Target(v) => next.target = move v
+        .TranslationOption(v) => {
+            if s.platform is .Windows || (v != "left" && v != "right" && v != "both") { return }
+            next.translation_option = move v
+        }
         .Project(v) => next.project = move v
         .Toggle(i) => {
             if i == 3 && !(s.platform is .Windows) { return }
-            if i == 0 { next.voice = !next.voice }
-            let win = ["Ctrl + Alt + T", "Ctrl + Alt + Y", "Ctrl + Alt + V", "Ctrl + Alt + E"]
-            if (s.platform is .Windows && i < 4 && s.cfg.read_hotkey == win[i]) || (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") {
-                s.tools.status = "这个快捷键已用于朗读，请先到「朗读」更换快捷键"
+            let owner = writing_key_owner(s,writing_chord(s.platform,i))
+            if !owner.is_empty() && !writing_enabled(next,i) {
+                s.tools.status = "这个快捷键已用于${owner}，请先更换快捷键"
                 return
             }
+            if i == 0 { next.voice = !next.voice }
             if i == 1 { next.selection = !next.selection }
             if i == 2 { next.paste = !next.paste }
             if i == 3 { next.edit = !next.edit }
@@ -272,6 +353,11 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             reset = true
         }
     }
+    if !store_writing(mut s,move next) { return }
+    if reset { edit_rule(mut s.tools, WritingRule { kind: t }, 99999) }
+}
+
+fn store_writing(mut s: AppState, move next: Writing) -> bool needs { std.sys.Env, voco.bridge.VocoMac } {
     let json = std.json.encode_pretty(next)
     let ok = false
     voco.bridge.with_cstr(writing_path()) { pc =>
@@ -280,16 +366,17 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             if ok { voco.bridge.VocoMac.writing_sync(jc) }
         }
     }
-    if !ok { s.tools.status = "保存失败，仍使用原设置"; return }
+    if !ok { s.tools.status = "保存失败，仍使用原设置"; return false }
     s.writing = move next
-    if reset { edit_rule(mut s.tools, WritingRule { kind: t }, 99999) }
+    s.tools.revision += 1
+    true
 }
 
 fn project_terms(w: Writing, bid: str) -> str {
     let active = w.project.clone()
     for i in 0..w.rules.len() {
         let r = w.rules[i]
-        if r.kind == 1 && r.value == bid && !r.project.is_empty() { active = r.project.clone() }
+        if r.kind == 1 && same_app(r.value,bid) && !r.project.is_empty() { active = r.project.clone() }
     }
     if !active.is_empty() {
         for i in 0..w.rules.len() {
@@ -308,7 +395,8 @@ pub fn scene_preview(w: Writing, bid: str, text: str) -> str {
 }
 
 test "写作默认与应用场景覆盖不改变全局词典" {
-    let w = Writing {}
+    let w = std.json.decode<Writing>("{}") catch { std.json.Bad { .. } => { assert(false); Writing {} } }
+    assert(w.translation_option == "right")
     assert(w.voice && !w.selection && !w.edit && w.paste && w.target == "英语")
     w.project = "日常"
     w.rules.push(WritingRule { kind: 2, name: "日常", value: "维可=>维克" })
@@ -325,7 +413,7 @@ test "写作默认与应用场景覆盖不改变全局词典" {
     let terms = project_terms(decoded,"test.editor")
     assert(voco.core.apply_vocab_replacements("维可",voco.core.parse_vocab_replacements(terms)) == "Voco")
     assert(project_terms(decoded,"test.browser") == "维可=>维克")
-    assert(!rule_error(WritingRule { kind: 1, name: "测试", value: "test.app" }).is_empty())
+    assert(rule_error(WritingRule { kind: 1, name: "测试", value: "test.app" }).is_empty())
     assert(rule_error(WritingRule { name: "我的邮箱", value: "hello@example.org" }).is_empty())
 }
 
@@ -369,4 +457,12 @@ test "词典允许单独纠错或设置大小写，拒绝半组、跨行和空�
     words.value = "术语"
     assert(!project_value(mut words,[],"").is_empty())
     assert(project_value(mut words,[],"术语").is_empty())
+}
+
+test "暂停和忠实原话独立保存，修改场景时保留两个选项" {
+    let w=Writing { rules:[WritingRule { kind:1,value:"X.exe",name:"编辑器",paused:true,verbatim:true }] }
+    let next=copy_writing(w)
+    let _=bind_scene(mut next,"x.EXE","编辑器","chat")
+    let restored=std.json.decode<Writing>(std.json.encode(next))?
+    assert(restored.rules.len()==1 && restored.rules[0].paused && restored.rules[0].verbatim)
 }

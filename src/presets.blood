@@ -59,38 +59,6 @@ pub fn DictationLang.label(l: DictationLang) -> str {
     }
 }
 
-pub fn DictationLang.locale(l: DictationLang) -> str {
-    match l {
-        .Mandarin => "zh-CN"
-        .English => "en-US"
-        .Japanese => "ja-JP"
-        .Korean => "ko-KR"
-        .Spanish => "es-ES"
-        .French => "fr-FR"
-        .German => "de-DE"
-        .Italian => "it-IT"
-        .Portuguese => "pt-BR"
-    }
-}
-
-pub fn DictationLang.supports_sensevoice(l: DictationLang) -> bool {
-    l is .Mandarin || l is .English || l is .Japanese || l is .Korean
-}
-
-pub fn lang_from_code(code: str) -> DictationLang {
-    match code {
-        "en" | "English" => .English
-        "ja" | "Japanese" => .Japanese
-        "ko" | "Korean" => .Korean
-        "es" | "Spanish" => .Spanish
-        "fr" | "French" => .French
-        "de" | "German" => .German
-        "it" | "Italian" => .Italian
-        "pt" | "Portuguese" => .Portuguese
-        _ => .Mandarin
-    }
-}
-
 pub struct ProviderPreset {
     pub id: str
     pub name: str

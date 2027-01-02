@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 托盘可暂停和恢复听写与标注。录音时分开处理浮窗移动与字幕滚动。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 开始提示音交由首帧触发。全局按键切换收纳浮窗。退出时注销。标注落点和截图共用窗口定位。在起录和翻译选区时绑定应用，分发独立的场景点击。托盘可暂停和恢复听写与标注。录音时分开处理浮窗移动与字幕滚动。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -106,8 +106,11 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         static bool devicePressed;
+        static int scenePressed = -1;
         if (msg==WM_LBUTTONDOWN) {
             devicePressed=false;
+            scenePressed=-1;
+            auto scene=sceneRect(box);
             auto track=captionTrack(box);
             if (PtInRect(&track,p)) {
                 auto thumb=captionThumb(box);
@@ -116,7 +119,8 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 current.thumbOffset=p.y>=thumb.top && p.y<thumb.bottom ? p.y-thumb.top : (thumb.bottom-thumb.top)/2;
                 SetCapture(w);
                 dragCaption(box,p.y);
-            } else if (canDragBar(box,p)) {
+            } else if (PtInRect(&scene,p)) scenePressed=current.id;
+            else if (canDragBar(box,p)) {
                 barPosition.offset=p;
                 ClientToScreen(w,&p);
                 barPosition.press=p;
@@ -136,9 +140,11 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (msg==WM_LBUTTONUP) {
-            auto device=deviceRect(box);
+            auto device=deviceRect(box), scene=sceneRect(box);
             if (current.draggingScroll || barPosition.tracking) endBarDrag(true);
+            else if (scenePressed==current.id && PtInRect(&scene,p)) scenePopup(w,scene);
             else if (devicePressed && PtInRect(&device,p)) inputPopup(w,device);
+            scenePressed=-1;
             devicePressed=false;
             return 0;
         }
@@ -197,7 +203,12 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         auto dc = BeginPaint(w, &ps);
         RECT r;
         GetClientRect(w, &r);
-        auto brush = CreateSolidBrush(notes.count(w) ? notes.at(w).color : RGB(26, 27, 30));
+        if (notes.count(w)) {
+            drawNote(dc, r, windowText(w), notes.at(w).color, uiFont);
+            EndPaint(w, &ps);
+            return 0;
+        }
+        auto brush = CreateSolidBrush(RGB(26, 27, 30));
         FillRect(dc, &r, brush);
         DeleteObject(brush);
         SetBkMode(dc, TRANSPARENT);
@@ -268,7 +279,7 @@ static void annotate(const string& text) {
     HWND w = panel();
     if (!w)
         return;
-    notes.emplace(w, Note{current.point});
+    notes.emplace(w, Note{current.point, current.markWindow});
     displayPanel(w, text, {current.point.x + 32, current.point.y + 26});
     updateArrow(w);
 }
@@ -327,14 +338,23 @@ static void installTray() {
     wcscpy_s(tray.szTip, L"Voco · 语音输入");
     trayVisible = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
 }
+static bool appPaused(const string& bundle) {
+    if (bundle.empty() || !cfg.writing.contains("rules")) return false;
+    for (const auto& r:cfg.writing["rules"])
+        if (r.contains("kind") && r["kind"]==1 && r.contains("paused") && r["paused"]==true &&
+            !_wcsicmp(wide(field(r,"value")).c_str(),wide(bundle).c_str())) return true;
+    return false;
+}
 static void beginRecording(bool mark, bool locked, bool rewrite = false, bool translation = false) {
     if (!cfg.enabled || current.phase != Session::Idle)
         return;
+    if (cfg.localOnly && (rewrite || translation)) { toast("仅本机处理，未调用文本服务"); return; }
     Session start;
     start.id = ++generation;
     start.target = GetForegroundWindow();
     start.focus = focusOf(start.target);
     start.bundle = utf(executable(start.target).filename());
+    if (appPaused(start.bundle)) return;
     if (rewrite) {
         start.selection = selected();
         if (start.selection.empty()) {
@@ -346,8 +366,7 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.locked = locked;
     start.collect = cfg.collect && !mark && !rewrite;
     start.translation = translation;
-    start.cloud = cfg.cloud;
-    start.offlineModel = cfg.offlineModel;
+    bindAppRule(start);
     voco_tts_stop();
     retryPath.clear();
     if (!startMic()) {
@@ -363,7 +382,7 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.phase = Session::Recording;
     start.began = GetTickCount64();
     current = move(start);
-    voco_preview_sound(0);
+
     current.recordingTitle = mark ? "正在标注 · 再按一次定位"
           : rewrite     ? "说出改写要求 · 再按一次结束"
           : translation ? "翻译输入 · 再按一次结束"
@@ -371,6 +390,7 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     toast(current.recordingTitle, 0);
 }
 static void translateSelection() {
+    if (cfg.localOnly) { toast("仅本机处理，未翻译"); return; }
     if (current.phase != Session::Idle)
         return;
     Session s;
@@ -384,6 +404,7 @@ static void translateSelection() {
     }
     s.translation = true;
     s.preview = true;
+    bindAppRule(s);
     s.phase = Session::Waiting;
     s.id = ++generation;
     s.began = GetTickCount64();
@@ -409,7 +430,11 @@ static void previewTranslation(const string& text) {
     current = {};
 }
 #include "mark_shot.hpp"
-static bool locateMark() { return GetCursorPos(&current.point) != FALSE; }
+static bool locateMark() {
+    if (!GetCursorPos(&current.point)) return false;
+    current.markWindow = shotWindowAt(current.point);
+    return true;
+}
 #include "modifier_keys.hpp"
 #include "modifier_input.hpp"
 struct Gesture {
@@ -487,6 +512,7 @@ static void tick() {
                 emit(VOCO_EV_SHELF_ADD, lastFinal);
                 current = Session{};
             } else {
+                discardCheckpoint();
                 current.collect = true;
                 current.selection.clear();
                 if (current.phase == Session::Recording)
@@ -548,7 +574,7 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
         voco_hide_main_window();
         return 0;
     }
-    if (msg == WM_HOTKEY && editor)
+    if (msg == WM_HOTKEY && (editor || capturingKey))
         return 0;
     if (msg == WM_TIMER && wp == 8652) {
         tick();
@@ -563,6 +589,13 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
             voco_show_main_window();
         if (lp == WM_RBUTTONUP)
             trayMenu();
+        return 0;
+    }
+    if (msg == WM_HOTKEY && wp == shelfKeyId) {
+        modifiers.interrupt();
+        if (!shelf.busy && shelf.hit < 0) {
+            if (shelf.open) closeShelf(); else showShelf();
+        }
         return 0;
     }
     if (msg == WM_HOTKEY && wp >= 42 && wp <= 46) {
@@ -630,7 +663,7 @@ static void shutdownDesktop() {
     if (mainWindow) {
         registerModifiers(nullptr);
         KillTimer(mainWindow, 8652);
-        for (int i = 42; i <= 46; i++)
+        for (int i = 42; i <= shelfKeyId; i++)
             UnregisterHotKey(mainWindow, i);
         RemoveWindowSubclass(mainWindow, handleWindow, 1);
     }

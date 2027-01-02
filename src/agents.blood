@@ -1,5 +1,5 @@
 // [INPUT]: 读取工具预设、程序路径、SavedProvider 和提示词。
-// [OUTPUT]: Windows 仅查找绝对路径 EXE。仅扫描路径。版本由模型页异步查询。解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
+// [OUTPUT]: 版本标题复用码点截断。Windows 仅查找绝对路径 EXE。仅扫描路径。版本由模型页异步查询。解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
 // [POS]: 为 AI 模型页检测工具。由运行时调用已选工具。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.agents
@@ -94,28 +94,7 @@ pub fn clean_version(raw: str) -> str {
         let paren = line.find("(")?
         line[0..paren].trim()
     } catch { NotFound {} => line }
-    let chars = 0u64
-    let i = 0u64
-    let n = trimmed.len()
-    let cut = n
-    while (i < n) {
-        if chars == 28 {
-            cut = i
-            break
-        }
-        let b = trimmed.byte(i)
-        let step = if (b & 0x80) == 0 { 1u64 }
-            else if (b & 0xE0) == 0xC0 { 2u64 }
-            else if (b & 0xF0) == 0xE0 { 3u64 }
-            else { 4u64 }
-        i = if i + step <= n { i + step } else { n }
-        chars += 1
-    }
-    if cut < n {
-        "${trimmed[0..cut]}…"
-    } else {
-        trimmed.clone()
-    }
+    voco.core.short_label(trimmed,28)
 }
 
 pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std.sys.Env, std.sys.Fs } {

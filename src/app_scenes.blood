@@ -1,0 +1,254 @@
+// [INPUT]: 读取应用标识、规则、全局开关和系统图标。
+// [OUTPUT]: 跨进程复核应用规则保留翻译按键。按应用标识去重，排除已有规则，保留五个候选。录音条仅改起录应用的场景。跨进程验证场景存取。保留模型和其他规则。解析单个应用的整理场景。按窗口缓存原色图标。
+// [POS]: 设置与听写共用解析器。图标只在规则页按需读取。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+pub fn same_app(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.len() != b.len() || a.len() < 4 { return false }
+    let lower = std.text.ascii_lower_str(a)
+    lower.ends_with(".exe") && lower == std.text.ascii_lower_str(b)
+}
+
+fn bind_scene(mut w: Writing, bid: str, name: str, scene: str) -> u64 {
+    for i in 0..w.rules.len() {
+        if w.rules[i].kind == 1 && same_app(w.rules[i].value,bid) {
+            w.rules[i].scene = scene.clone()
+            return i
+        }
+    }
+    w.rules.push(WritingRule { kind:1,name:name.clone(),value:bid.clone(),scene:scene.clone() })
+    w.rules.len()-1
+}
+
+fn remember_scene(mut s: AppState, bid: str, name: str, id: i32) needs { std.sys.Env, voco.bridge.VocoMac } {
+    if s.tools.unavailable || id < 0 || id > 3 || bid.is_empty() { return }
+    let scene = match id { 1 => "chat", 2 => "writing", 3 => "code", _ => "" }
+    let w = copy_writing(s.writing)
+    let i = bind_scene(mut w,bid,if name.is_empty() { bid } else { name },scene)
+    if !store_writing(mut s,move w) { return }
+    if s.tools.draft.kind == 1 && same_app(s.tools.draft.value,bid) {
+        s.tools.draft.scene = scene.clone()
+        s.tools.editing = i
+    }
+}
+
+fn known_scene(scene: str) -> bool {
+    scene == "chat" || scene == "writing" || scene == "code"
+}
+
+pub fn rule_scene(r: WritingRule) -> str {
+    if known_scene(r.scene) { r.scene.clone() } else { voco.core.app_context_category(r.value) }
+}
+
+fn app_scene(w: Writing, bid: str, enabled: bool) -> str {
+    if !bid.is_empty() {
+        for r in w.rules {
+            if r.kind == 1 && same_app(r.value,bid) && known_scene(r.scene) { return r.scene.clone() }
+        }
+    }
+    // 全局关闭时仍保留原有的编程工具自动精校保护。
+    let detected = voco.core.app_context_category(bid)
+    if !enabled && detected == "chat" { "writing" } else { detected }
+}
+
+// ==== 位值与 voco_bridge.h 中 VOCO_DRAFT_* 相同 ====
+fn draft_flags(ai: bool, scene: str) -> i32 {
+    let flags = if ai { 1i32 } else { 0i32 }
+    if scene == "chat" { flags + 2 } else { flags }
+}
+
+@derive(std.Json)
+pub struct AppChoice {
+    pub app: str
+    pub name: str
+}
+
+fn discover_rule_apps() -> Vec<AppChoice> needs { voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(65536,0)
+    let n = voco.bridge.VocoMac.rule_apps(buf.view_of(),65536)
+    if n <= 0 || n >= 65536 { return [] }
+    let raw = voco.bridge.buf_to_str(buf.view_of(),n)
+    std.json.decode<Vec<AppChoice>>(raw) catch { std.json.Bad { .. } => [] }
+}
+
+fn quick_apps(w: Writing, candidates: Vec<AppChoice>) -> Vec<AppChoice> {
+    let result: Vec<AppChoice> = []
+    for item in candidates {
+        if item.name.trim().is_empty() || item.name.len()>90 || item.app.is_empty() { continue }
+        let saved = for r in w.rules { if r.kind==1 && same_app(r.value,item.app) { break true } } else { false }
+        let duplicate = for r in result { if same_app(r.app,item.app) { break true } } else { false }
+        if saved || duplicate { continue }
+        result.push(AppChoice { name:item.name.clone(),app:item.app.clone() })
+        if result.len()==5 { break }
+    }
+    move result
+}
+
+pub struct RuleIcon {
+    pub app: str
+    pub image: ui.ImageId
+}
+
+pub fn rule_icon(s: AppState, app: str) -> ui.ImageId {
+    for icon in s.tools.icons {
+        if same_app(app,icon.app) && !icon.image.is_none() { return icon.image }
+    }
+    s.icons.grid.muted(s.cfg.theme == "dark")
+}
+
+fn sync_rule_icons(mut s: AppState, host: u64) needs { ui.WindowHost, voco.bridge.VocoMac } {
+    if !(s.tab is .Rules) || host == 0 { return }
+    let keep: Vec<RuleIcon> = []
+    s.tools.suggested = quick_apps(s.writing,s.tools.candidates)
+    let ids: Vec<str> = []
+    for r in s.writing.rules { if r.kind==1 { ids.push(r.value.clone()) } }
+    if s.tools.draft.kind==1 { ids.push(s.tools.draft.value.clone()) }
+    for a in s.tools.suggested { ids.push(a.app.clone()) }
+    for app in ids {
+        if app.is_empty() { continue }
+        let duplicate = for icon in keep { if same_app(app,icon.app) { break true } } else { false }
+        if duplicate { continue }
+        let img = for icon in s.tools.icons {
+            if same_app(app,icon.app) && !icon.image.is_none() { break icon.image }
+        } else {
+            let pixels: Vec<u8> = Vec.filled(48*48*4,0)
+            let n = 0i32
+            voco.bridge.with_cstr(app) { cs =>
+                n = voco.bridge.VocoMac.application_icon(cs,pixels.view_of(),pixels.len().to_i32())
+            }
+            if n == pixels.len().to_i32() {
+                ui.ImageId { raw:ui.WindowHost.image(host,0,pixels.view_of(),48,48).to_u32() }
+            } else { ui.ImageId.none() }
+        }
+        keep.push(RuleIcon { app:app.clone(),image:img })
+    }
+    for old in s.tools.icons {
+        if old.image.is_none() { continue }
+        let used = for icon in keep { if icon.image == old.image { break true } } else { false }
+        if !used { let _ = ui.WindowHost.release_image(host, old.image.raw.to_u64()) }
+    }
+    s.tools.icons = move keep
+}
+
+test "旧应用规则可读取，聊天和文档可逐应用覆盖并恢复自动" {
+    let raw = "{\"rules\":[{\"kind\":1,\"name\":\"微信\",\"value\":\"Weixin.exe\",\"style\":\"简洁\",\"target\":\"\",\"project\":\"团队\"}]}"
+    let w = std.json.decode<Writing>(raw) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(w.rules[0].scene.is_empty() && app_scene(w,"WEIXIN.EXE",true) == "chat")
+    w.rules[0].scene = "writing"
+    w.rules.push(WritingRule { kind:1,name:"浏览器",value:"my.browser",scene:"chat" })
+    w.rules.push(WritingRule { kind:1,name:"编辑器",value:"editor.exe",scene:"code" })
+    assert(rule_error(w.rules[1]).is_empty())
+    let data = std.json.encode_pretty(copy_writing(w))
+    let saved = std.json.decode<Writing>(data) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(app_scene(saved,"weixin.exe",true) == "writing")
+    assert(saved.rules[0].style == "简洁" && saved.rules[0].project == "团队")
+    assert(app_scene(saved,"EDITOR.exe",true) == "code")
+    assert(app_scene(saved,"my.browser",true) == "chat")
+    assert(app_scene(saved,"my.browser",false) == "chat")
+    assert(app_scene(saved,"com.tencent.xinWeChat",false) == "writing")
+    assert(app_scene(saved,"other.browser",true) == "writing")
+    saved.rules[0].scene = ""
+    assert(app_scene(saved,"Weixin.exe",true) == "chat")
+    assert(app_scene(saved,"com.tencent.xinWeChat",true) == "chat")
+    assert(app_scene(saved,"com.microsoft.VSCode",false) == "code")
+}
+
+test "聊天只去掉短消息末尾一个中文句号，保留多句和问句" {
+    let cfg = voco.config.AppConfig { filler_scrub:false }
+    assert(local_draft(cfg,"马上到。","chat") == "马上到")
+    assert(local_draft(cfg,"收到。","writing") == "收到。")
+    assert(local_draft(cfg,"收到。","code") == "收到。")
+    for text in ["好！","到了吗？","你好。再见。","可以吗？可以。","你好\n再见。","等等。。","v1.2.3","OK.","这是超过四十个汉字的长消息，应该保留末尾的中文句号，避免把文档或长段文字当成一条短消息来处理。"] {
+        assert(local_draft(cfg,text,"chat") == text)
+    }
+    cfg.app_aware = false
+    assert(local_draft(cfg,"收到。",app_scene(Writing {},"Weixin.exe",cfg.app_aware)) == "收到。")
+    assert(draft_flags(true,"chat") == 3 && draft_flags(false,"chat") == 2)
+    assert(draft_flags(true,"writing") == 1 && draft_flags(false,"") == 0)
+}
+
+test "录音条只更新起录应用的场景，跨应用往返和重启保留模型与词典" {
+    let w = Writing {}
+    let i = bind_scene(mut w,"Talk.exe","聊天软件","chat")
+    w.rules[i].target = "英语"
+    w.rules[i].project = "团队"
+    w.rules[i].style = "简洁"
+    w.rules[i].asr = RuleModel { provider:"local",model:"tinyasr-zh" }
+    w.rules[i].translation = RuleModel { provider:"deepseek",model:"deepseek-v4-pro" }
+    let _ = bind_scene(mut w,"com.example.mail","邮件","writing")
+    assert(app_scene(w,"talk.EXE",true) == "chat")
+    assert(bind_scene(mut w,"TALK.EXE","Talk","code") == i)
+    let raw = std.json.encode_pretty(copy_writing(w))
+    let saved = std.json.decode<Writing>(raw) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(saved.rules.len() == 2)
+    assert(app_scene(saved,"talk.exe",true) == "code")
+    assert(app_scene(saved,"com.example.mail",true) == "writing")
+    let _ = bind_scene(mut saved,"talk.exe","Talk","")
+    assert(app_scene(saved,"Talk.exe",true) == "writing")
+    let r = saved.rules[i]
+    assert(r.name == "聊天软件" && r.target == "英语" && r.project == "团队" && r.style == "简洁")
+    assert(r.asr.provider == "local" && r.asr.model == "tinyasr-zh")
+    assert(r.translation.provider == "deepseek" && r.translation.model == "deepseek-v4-pro")
+    let cfg = voco.config.AppConfig {}
+    assert(allowed_translation(cfg,r.translation))
+    assert(!allowed_translation(cfg,RuleModel { provider:"cli-opencode",model:"x" }))
+    assert(!allowed_translation(cfg,RuleModel { provider:"deepseek",model:"unknown" }))
+}
+
+test "应用场景跨进程持久化，编辑中的模型与其他应用互不覆盖" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let tmp = std.sys.Env.var_non_empty("VOCO_RULE_TEST_HOME") ?? ""
+        if tmp.is_empty() { return }
+        assert(tmp.starts_with("/tmp/voco-scene-") && tmp == (std.sys.Env.var_non_empty("HOME") ?? ""))
+        assert(voco.config.config_dir().starts_with("${tmp}/"))
+        let s = AppState {}
+        load_writing(mut s)
+        if (std.sys.Env.var_non_empty("VOCO_RULE_TEST_PHASE") ?? "") == "save" {
+            assert(translation_key(s.writing)=="⇧ + 右 Option")
+            update_writing(mut s,.TranslationOption("left"))
+            assert(translation_key(s.writing)=="⇧ + 左 Option")
+            update_writing(mut s,.TranslationOption("both"))
+            s.tab = .Shelf
+            save_shortcut(mut s,"⌃ ⇧ K")
+            assert(s.cfg.shelf_hotkey=="⌃ ⇧ K")
+            save_shortcut(mut s,s.cfg.read_hotkey.clone())
+            assert(!s.shortcut_status.is_empty() && s.cfg.shelf_hotkey=="⌃ ⇧ K")
+            remember_scene(mut s,"demo.talk","对话",1)
+            update_writing(mut s,.Edit(0))
+            update_writing(mut s,.Model("asr","local","tinyasr-zh"))
+            update_writing(mut s,.Model("translation","deepseek","deepseek-flash"))
+            remember_scene(mut s,"demo.mail","邮件",2)
+            assert(s.tools.draft.scene == "chat")
+            remember_scene(mut s,"demo.talk","对话",3)
+            assert(s.tools.draft.scene == "code")
+            update_writing(mut s,.Save)
+        }
+        assert(s.writing.translation_option=="both" && translation_key(s.writing)=="⇧ + 任一 Option")
+        assert(voco.config.load()?.shelf_hotkey=="⌃ ⇧ K")
+        assert(!s.tools.unavailable && s.writing.rules.len() == 2)
+        assert(app_scene(s.writing,"demo.talk",true) == "code")
+        assert(app_scene(s.writing,"demo.mail",true) == "writing")
+        assert(s.writing.rules[0].asr.model == "tinyasr-zh")
+        assert(s.writing.rules[0].translation.model == "deepseek-flash")
+        assert(s.writing.rules[1].asr.model.is_empty())
+    }
+}
+
+test "快速添加跟随本机候选，跳过重复及已有规则，点选只修改草稿" {
+    let s = AppState {}
+    s.writing.rules.push(WritingRule { kind:1,name:"聊天",value:"talk.exe",style:"正式",scene:"writing" })
+    let apps: Vec<AppChoice> = [AppChoice { app:"TALK.EXE",name:"聊天" },AppChoice { app:"Codex.exe",name:"Codex" },
+        AppChoice { app:"codex.EXE",name:"重复" },AppChoice { app:"mail",name:"邮件" },
+        AppChoice { app:"browser",name:"浏览器" },AppChoice { app:"notes",name:"笔记" },
+        AppChoice { app:"editor",name:"编辑器" },AppChoice { app:"other",name:"其他" }]
+    let choices = quick_apps(s.writing,apps)
+    assert(choices.len()==5 && choices[0].app=="Codex.exe" && choices[4].app=="editor")
+    choose_rule_app(mut s,choices[0].name,choices[0].app)
+    assert(s.tools.draft.value=="Codex.exe" && s.tools.draft.scene.is_empty())
+    assert(s.writing.rules.len()==1 && s.tools.editing==99999)
+    choose_rule_app(mut s,"聊天","TALK.EXE")
+    assert(s.tools.editing==0 && s.tools.draft.style=="正式" && s.tools.draft.scene=="writing")
+    assert(quick_apps(s.writing,[]).is_empty())
+}

@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实标注视图、合成按键、虚拟屏幕和私有剪贴板。
-// [OUTPUT]: 检查自定义修饰键、授权与设置跳转、两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
+// [OUTPUT]: 验证窗口命中、跨窗裁剪与画布留白。检查自定义修饰键、授权与设置跳转、两侧 Option 分流、截图像素、屏幕选择和异步复制冲突。
 // [POS]: shelf.m 的独立离屏进程。禁止显示窗口和请求屏幕权限。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface ShotKeys : AnnotationDictation
@@ -157,7 +157,7 @@ static void checkShotPermission(void) {
     IMP original = method_setImplementation(open,(IMP)shotOpenSettings);
     NSInteger revision = testBoard.changeCount;
     __block NSString *message = nil;
-    captureMarkedScreens(@[],^(NSString *value){ message=value; });
+    captureMarkedScreens(@[],VOCO_SHOT_SMART,^(NSString *value){ message=value; });
     assert([message containsString:@"没有标注"] && !shotRequests && !shotOpens);
     shotAllowed=YES;
     assert(!shotPermissionHint() && !shotRequests && !shotOpens);
@@ -177,7 +177,130 @@ static void checkShotPermission(void) {
     puts("OK: no marks, granted, first grant, denied, recording settings link, fallback and capture errors");
 }
 
+static NSDictionary *shotFixture(CGWindowID number, CGRect frame, int pid, NSInteger layer) {
+    return @{(__bridge id)kCGWindowNumber:@(number), (__bridge id)kCGWindowOwnerPID:@(pid),
+        (__bridge id)kCGWindowLayer:@(layer), (__bridge id)kCGWindowAlpha:@1,
+        (__bridge id)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(frame))};
+}
+
+// ==== 模拟系统返回窗口、显示器和 Retina 图像 ====
+@interface ShotContentStub : NSObject
+@property NSRect frame;
+@property CGDirectDisplayID displayID;
+@property(copy) NSArray *displays;
+@end
+@implementation ShotContentStub
+@end
+
+static int shotFailure;
+static NSMutableArray *shotCalls;
+@implementation ShotFilterStub
+- (float)pointPixelScale { return 2; }
+- (instancetype)initWithDesktopIndependentWindow:(SCWindow *)window {
+    if ((self = [super init])) _kind = 1;
+    return self;
+}
+- (instancetype)initWithDisplay:(SCDisplay *)display includingWindows:(NSArray *)windows {
+    if ((self = [super init])) _kind = 2;
+    return self;
+}
+- (instancetype)initWithDisplay:(SCDisplay *)display excludingWindows:(NSArray *)windows {
+    if ((self = [super init])) _kind = 3;
+    return self;
+}
++ (void)captureImageWithFilter:(ShotFilterStub *)filter configuration:(SCStreamConfiguration *)config
+             completionHandler:(void (^)(CGImageRef,NSError *))done {
+    assert(!config.showsCursor);
+    [shotCalls addObject:@(filter.kind)];
+    if (filter.kind == 1 && shotFailure) {
+        done(NULL,[NSError errorWithDomain:SCStreamErrorDomain code:shotFailure userInfo:nil]);
+        return;
+    }
+    if (filter.kind == 3) assert(NSEqualRects(config.sourceRect,NSMakeRect(100,80,240,160)));
+    VocoShotLayer *base = shotBackground(NSMakeRect(0,0,config.width,config.height),1,NSColor.whiteColor);
+    done(base.bitmap.CGImage,nil);
+}
+@end
+
+static void checkShotRouting(void) {
+    ShotContentStub *desktop = [ShotContentStub new], *window = [ShotContentStub new];
+    desktop.frame = NSMakeRect(0,0,1000,700);
+    desktop.displayID = 1;
+    desktop.displays = @[desktop];
+    window.frame = NSMakeRect(30,60,400,300);
+    NSRect crop = NSMakeRect(100,460,240,160);
+    NSDictionary *details = @{@1:@[[NSValue valueWithRect:crop]]};
+    for (int path=0; path<5; path++) {
+        shotCalls = [NSMutableArray array];
+        shotFailure = path == 3 ? -1 : path == 4 ? SCStreamErrorUserDeclined : 0;
+        NSArray *targets = path == 1 ? @[window,window] : path == 2 ? @[] : @[window];
+        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+        shotBackgrounds((id)desktop,targets,@[],[NSSet setWithObject:@1],details,crop,700,VOCO_SHOT_SMART,
+            ^(NSArray<VocoShotLayer *> *layers, BOOL denied) {
+            assert(denied == (path == 4));
+            if (!denied) {
+                assert(layers.count == 1 && layers.firstObject.bitmap);
+                assert(layers.firstObject.bitmap.pixelsWide == (path == 0 ? 800 : 480));
+            }
+            dispatch_semaphore_signal(ready);
+        });
+        assert(!dispatch_semaphore_wait(ready,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC)));
+        NSArray *expected = @[@[@1],@[@2],@[@3],@[@1,@3],@[@1]][path];
+        assert([shotCalls isEqual:expected]);
+    }
+    puts("OK: independent window, filtered multi-window crop, unknown window, one retry, denial stops capture");
+}
+
+static void checkShotScopes(void) {
+    NSRect screen = NSMakeRect(-1200,-200,1200,900);
+    NSRect first = NSMakeRect(-790,150,380,420);
+    NSRect second = NSMakeRect(-1150,200,800,450);
+    NSDictionary *front = shotFixture(10,first,753,0);
+    NSDictionary *back = shotFixture(11,second,754,0);
+    NSDictionary *panel = shotFixture(12,first,getpid(),10);
+    NSArray *stack = @[panel,front,back];
+    VocoAnnotation *a = [VocoAnnotation new], *b = [VocoAnnotation new];
+    a.anchor = NSMakePoint(-620,460);
+    b.anchor = NSMakePoint(-570,440);
+    [a setFrame:NSMakeRect(-590,415,80,35) display:NO];
+    [b setFrame:NSMakeRect(-530,360,80,35) display:NO];
+    a.shotWindow = b.shotWindow = 10;
+    assert(shotWindowAt(a.anchor,stack,800)==10);
+    assert(shotWindowAt(a.anchor,@[shotFixture(15,first,555,5),front],800)==0);
+    assert(shotTargets(@[a,b],stack,800).count==1);
+    assert(!shotTargets(@[a,b],@[back],800).count);
+    b.anchor = NSMakePoint(-900,340);
+    b.shotWindow = 11;
+    assert(shotTargets(@[a,b],stack,800).count==2);
+    NSRect region = shotRegion(@[a,b]);
+    assert(NSContainsRect(region,a.frame) && NSContainsRect(region,b.frame));
+    assert(NSPointInRect(a.anchor,region) && NSPointInRect(b.anchor,region));
+    NSRect frame = shotAppKitFrame(first,800);
+    assert(NSEqualRects(frame,NSMakeRect(-790,230,380,420)));
+    assert(NSEqualRects(shotSourceRect(screen,frame),NSMakeRect(410,50,380,420)));
+    assert(NSEqualRects(shotCrop(VOCO_SHOT_SMART,screen,frame,region),region));
+    assert(NSEqualRects(shotCrop(VOCO_SHOT_WINDOW,screen,frame,region),frame));
+    assert(NSEqualRects(shotCrop(VOCO_SHOT_REGION,screen,frame,region),region));
+    assert(NSEqualRects(shotCrop(VOCO_SHOT_SCREEN,screen,frame,region),screen));
+    assert(NSEqualRects(shotDetail(a.anchor,screen),NSMakeRect(-740,380,240,160)));
+    assert(NSIsEmptyRect(shotDetail(NSMakePoint(20,20),screen)));
+    assert(NSEqualRects(shotDetail(NSMakePoint(-1199,-199),screen),NSMakeRect(-1200,-200,121,81)));
+    VocoShotLayer *base = shotBackground(NSMakeRect(-80,0,100,80),2,NSColor.blackColor);
+    VocoShotLayer *outside = shotBackground(NSMakeRect(35,20,60,24),1,NSColor.redColor);
+    NSBitmapImageRep *result = [NSBitmapImageRep imageRepWithData:markedPNG(@[base],@[outside],YES)];
+    assert(result.pixelsWide == 350 && result.pixelsHigh == 160);
+    assert([result colorAtX:10 y:70].redComponent<.1);
+    assert([result colorAtX:209 y:90].greenComponent>.95);
+    assert(shotRed(result,NSMakeRect(235,80,45,20)) == 900);
+    VocoShotLayer *far = shotBackground(NSMakeRect(800,0,100,80),1,NSColor.blackColor);
+    NSBitmapImageRep *separate = [NSBitmapImageRep imageRepWithData:markedPNG(@[base,far],@[outside],YES)];
+    assert([separate colorAtX:900 y:70].greenComponent>.95);
+    puts("OK: window stacking, stale targets, smart detail, crop, negative origin, Retina padding and separate patches");
+}
+
 static void testAnnotationShot(void) {
+    checkShotScopes();
+    checkShotRouting();
     checkShotPermission();
     g_haptics_enabled = NO;
     g_sound_enabled = NO;
@@ -198,7 +321,7 @@ static void testAnnotationShot(void) {
     arrow.frame = NSOffsetRect(arrow.frame,shift.x,shift.y);
     VocoShotLayer *left = shotBackground(NSMakeRect(-180,0,180,160),1,NSColor.whiteColor);
     VocoShotLayer *right = shotBackground(NSMakeRect(0,-20,180,160),2,NSColor.lightGrayColor);
-    NSData *png = markedPNG(@[left,right],@[arrow,label]);
+    NSData *png = markedPNG(@[left,right],@[arrow,label],NO);
     if (getenv("VOCO_SHOT_SAMPLE")) assert([png writeToFile:@(getenv("VOCO_SHOT_SAMPLE")) atomically:YES]);
     NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:png];
     assert(bitmap.pixelsWide==720 && bitmap.pixelsHigh==360);
@@ -206,9 +329,9 @@ static void testAnnotationShot(void) {
     assert(shotRed(bitmap,NSMakeRect(294,80,275,85))>120);
     assert(shotRed(bitmap,NSMakeRect(360,80,208,85))>50);
     assert([bitmap colorAtX:5 y:355].alphaComponent==0 && [bitmap colorAtX:5 y:5].redComponent>.95);
-    NSBitmapImageRep *noArrow = [NSBitmapImageRep imageRepWithData:markedPNG(@[left,right],@[label])];
+    NSBitmapImageRep *noArrow = [NSBitmapImageRep imageRepWithData:markedPNG(@[left,right],@[label],NO)];
     assert(!shotRed(noArrow,NSMakeRect(228,187,29,26)));
-    assert(!markedPNG(@[left,[VocoShotLayer new]],@[label]));
+    assert(!markedPNG(@[left,[VocoShotLayer new]],@[label],NO));
     NSInteger before = testBoard.changeCount;
     copyMarkedPNG(nil,testBoard,before);
     assert(testBoard.changeCount==before);

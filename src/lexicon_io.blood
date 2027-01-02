@@ -1,0 +1,153 @@
+// [INPUT]: 原生面板提供 UTF-8 文件，读取已保存的词对和场景词典。
+// [OUTPUT]: 保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
+// [POS]: 复用 save_terms 和 store_writing，不迁移应用路径和服务。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(std.Json)
+struct SceneEntry { name: str, value: str }
+
+@derive(std.Json)
+struct SceneBook { items: Vec<SceneEntry> = [] }
+
+fn lexicon_file(data: str) -> Option<str> needs { voco.bridge.VocoMac } {
+    if data.len() >= 1048576 { return .Some("") }
+    let cap = if data.is_empty() { 1048576u64 } else { 1u64 }
+    let buf: Vec<u8> = Vec.filled(cap,0)
+    let n = 0i32
+    voco.bridge.with_cstr(data) { cs =>
+        n = voco.bridge.VocoMac.lexicon_file(cs,buf.view_of(),cap.to_i32())
+    }
+    if n == 0 { return .None }
+    if n < 0 { return .Some("") }
+    if !data.is_empty() { return .Some("已导出") }
+    let raw = voco.bridge.buf_to_str(buf.view_of(),n)
+    if raw.starts_with("﻿") { return .Some(raw[3..raw.len()].clone()) }
+    .Some(move raw)
+}
+
+fn parse_pairs(raw: str) -> Option<Dictionary> {
+    if raw.trim().starts_with("{") {
+        let book = std.json.decode<Dictionary>(raw) catch { std.json.Bad { .. } => return .None }
+        return .Some(move book)
+    }
+    let book = Dictionary {}
+    for line in raw.lines() {
+        if line.trim().is_empty() { continue }
+        if line.contains("\"") { return .None }
+        let cols = line.replace("\t","→").replace(",","→")
+        let .Some((wrong,right)) = voco.core.split_vocab_arrow(cols) else { return .None }
+        book.entries.push(LearnedTerm { wrong, right, manual:true })
+        if book.entries.len()>256 { return .None }
+    }
+    .Some(move book)
+}
+
+fn merge_pairs(mut book: Dictionary, incoming: Dictionary, terms: str) -> str {
+    let rules = voco.core.parse_vocab_replacements(terms)
+    if incoming.entries.is_empty() || incoming.entries.len()>512 { return "词对为空或过多" }
+    let manual = 0u64
+    for pair in book.entries { if pair.manual { manual += 1 } }
+    for pair in incoming.entries {
+        let a = pair.wrong.trim()
+        let b = pair.right.trim()
+        if !valid_manual_word(a) || !valid_manual_word(b) || a==b { return "存在无效词对，未导入" }
+        let duplicate = for old in book.entries {
+            if a==old.wrong && b==old.right { break true }
+            if a==old.wrong || a==old.right || b==old.wrong { return "「$a」与其他词对冲突，未导入" }
+        } else { false }
+        if duplicate { continue }
+        if manual_wins(rules,a,b) { return "「$a」与常用词冲突，未导入" }
+        if pair.manual { manual += 1 }
+        book.entries.push(LearnedTerm { wrong:a.clone(),right:b.clone(),manual:pair.manual })
+        if manual>256 || book.entries.len()-manual>256 { return "超过手动或自动词对上限，未导入" }
+    }
+    ""
+}
+
+fn exchange_pairs(mut s: AppState, save: bool) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
+    if save && s.dictionary.entries.is_empty() { return "还没有词对" }
+    let stored = std.json.encode_pretty(s.dictionary)
+    let .Some(data) = lexicon_file(if save { stored } else { "" }) else { return "" }
+    if data.is_empty() { return "读写失败，请检查文件和大小（小于 1 MB）" }
+    if save { return data }
+    let .Some(items) = parse_pairs(data) else { return "请使用词对 JSON 或 UTF-8 两列文本" }
+    let book = std.json.decode<Dictionary>(stored) catch { std.json.Bad { .. } => return "无法读取原词对" }
+    let err = merge_pairs(mut book,items,s.cfg.asr_terms)
+    if !err.is_empty() { return err }
+    let n = book.entries.len()-s.dictionary.entries.len()
+    if n==0 { return "已有相同词对" }
+    save_terms(mut s,move book)
+    if s.dictionary_write_failed { "保存失败" } else { "已导入 $n 组词对" }
+}
+
+fn scene_backup(w: Writing) -> str {
+    let book = SceneBook {}
+    for r in w.rules {
+        if r.kind==2 { book.items.push(SceneEntry { name:r.name.clone(),value:r.value.clone() }) }
+    }
+    if book.items.is_empty() { "" } else { std.json.encode_pretty(book) }
+}
+
+fn merge_scenes(mut next: Writing, raw: str) -> str {
+    let book = std.json.decode<SceneBook>(raw) catch { std.json.Bad { .. } => return "请使用场景词典 JSON" }
+    if book.items.is_empty() || book.items.len()>256 { return "场景词典为空或过多" }
+    for item in book.items {
+        let rule = WritingRule { kind:2,name:item.name.clone(),value:item.value.clone() }
+        if !rule_error(rule).is_empty() { return "词典名称或内容无效" }
+        let exists = false
+        for old in next.rules {
+            if !same_rule(old,rule) { continue }
+            if old.value != rule.value { return "同名词典内容不同，未导入" }
+            exists=true
+        }
+        if exists { continue }
+        let editor = WritingEditor {}
+        edit_rule(mut editor,rule,99999)
+        // 旧版词典允许独立中文词。按编辑旧词典的规则校验，保留原始顺序和分隔符。
+        let err = project_value(mut editor.draft,editor.corrections,rule.value)
+        if !err.is_empty() { return err }
+        if !rule_error(editor.draft).is_empty() { return "词典条目过多或过长，未导入" }
+        next.rules.push(move rule)
+    }
+    ""
+}
+
+fn exchange_scenes(mut s: AppState, save: bool) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
+    let content = if save { scene_backup(s.writing) } else { "" }
+    if save && content.is_empty() { return "还没有场景词典" }
+    let .Some(data) = lexicon_file(content) else { return "" }
+    if data.is_empty() { return "读写失败，请检查文件和大小（小于 1 MB）" }
+    if save { return data }
+    let next = copy_writing(s.writing)
+    let err = merge_scenes(mut next,data)
+    if !err.is_empty() { return err }
+    let n = next.rules.len()-s.writing.rules.len()
+    if n==0 { return "已有相同词典" }
+    if store_writing(mut s,move next) { "已导入 $n 个词典" } else { "保存失败" }
+}
+
+test "旧版中文热词、纠错和英文混排能重复迁移，不替换同名词典" {
+    let old = Writing { rules:[WritingRule { kind:2,name:"旧词表",value:"乔母→乔木，术语，iTerm2" }] }
+    let data = scene_backup(old)
+    let restored = Writing {}
+    assert(merge_scenes(mut restored,data).is_empty() && scene_backup(restored)==data)
+    assert(merge_scenes(mut restored,data).is_empty() && restored.rules.len()==1)
+    assert(!merge_scenes(mut restored,data.replace("iTerm2","C++")).is_empty())
+    assert(scene_backup(restored)==data)
+}
+
+test "词对去重并拒绝冲突，场景备份排除应用与快捷短语" {
+    assert(parse_pairs("\"错误\",Word") is .None)
+    let .Some(items) = parse_pairs("维可\tVoco\n乔母,乔木") else { assert(false); return }
+    let b = Dictionary {}
+    assert(merge_pairs(mut b,items,"").is_empty())
+    assert(merge_pairs(mut b,items,"").is_empty() && b.entries.len()==2)
+    assert(!merge_pairs(mut b,Dictionary { entries:[LearnedTerm { wrong:"维可",right:"其他" }] },"").is_empty())
+    let w = Writing { rules:[WritingRule { kind:2,name:"开发",value:"iTerm2" },WritingRule { name:"私密",value:"邮箱" }] }
+    let raw = scene_backup(w)
+    assert(!raw.contains("邮箱"))
+    let next = Writing {}
+    assert(merge_scenes(mut next,raw).is_empty() && next.rules.len()==1)
+    assert(merge_scenes(mut next,raw).is_empty() && next.rules.len()==1)
+}

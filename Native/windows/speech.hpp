@@ -1,8 +1,9 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 按需写入长听写快照，核对风格稿。首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
+#include "../voco_signal.h"
 
 struct Block {
     WAVEHDR h{};
@@ -127,6 +128,7 @@ static void checkNewInput() {
     emit(VOCO_EV_INPUT,requestedInput.uid,requestedInput.name);
     toast(current.recordingTitle,0);
 }
+static void saveCheckpoint();
 static void audioTick() {
     checkNewInput();
     if (current.inputErrorUntil && GetTickCount64() >= current.inputErrorUntil) {
@@ -141,6 +143,9 @@ static void audioTick() {
         int peak = 0;
         for (size_t i = 0; i < n; i++)
             peak = max(peak, abs(int(b.samples[i])));
+        if (n && !current.frameAt) voco_preview_sound(0);
+        if (n) current.frameAt = GetTickCount64()/1000.0;
+        if (peak) current.nonzeroAt = current.frameAt;
         level = min(100, peak / 150);
         audio.insert(audio.end(), b.samples, b.samples + n);
         if (peak >= 250)
@@ -155,6 +160,19 @@ static void audioTick() {
         if (audio.size() >= 16000 * 300) {
             submit();
             break;
+        }
+    }
+    if (mic) {
+        string status = voco_input_status(GetTickCount64()/1000.0,current.began/1000.0,current.frameAt,current.nonzeroAt);
+        if (status.empty() && audio.size()>=270*16000)
+            status=to_string(300-audio.size()/16000)+" 秒后自动结束";
+        if (protectLong && audio.size()>=current.nextCheckpoint) {
+            current.nextCheckpoint=audio.size()+30*16000;
+            saveCheckpoint();
+        }
+        if (status != current.health) {
+            current.health = status;
+            if (hud) InvalidateRect(hud,nullptr,FALSE);
         }
     }
 }
@@ -205,12 +223,24 @@ static string wav() {
         bytes.append((char*)audio.data(), len);
     return bytes;
 }
+static void saveCheckpoint() {
+    if (!protectLong || recovery.empty() || current.mark || current.translation ||
+        !current.selection.empty() || current.collect || !current.nonzeroAt) return;
+    if (checkpointFile.empty()) {
+        FILETIME t;
+        GetSystemTimeAsFileTime(&t);
+        auto stamp=(uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;
+        checkpointFile=recovery/(L"failed-"+to_wstring(stamp)+L".wav");
+    }
+    if (!saveFile(checkpointFile,wav())) diskError=true;
+}
 int voco_has_last_wav() {
     return !audio.empty() && !mic;
 }
 void voco_clear_audio() {
     if (mic)
         return;
+    discardCheckpoint();
     audio.clear();
     lastFinal.clear();
     transientFailure.clear();
@@ -444,6 +474,7 @@ void voco_retry_failed(int index) {
     voco_retry_last_audio();
 }
 static void cancel() {
+    discardCheckpoint();
     if (current.externalCancel) *current.externalCancel = true;
     endMic();
     if (current.phase != Session::Ready && !current.preview)
@@ -454,18 +485,35 @@ static void cancel() {
 }
 static void fail(const string& msg) {
     if (current.externalCancel) *current.externalCancel = true;
-    if (!current.preview)
+    if (!current.preview) {
         saveFailed();
+        if (!retryPath.empty() || recovery.empty()) discardCheckpoint();
+        else if (!checkpointFile.empty()) {
+            failed.push_back(checkpointFile);
+            checkpointFile.clear();
+        }
+    }
     current = Session{};
     toast(msg);
 }
 static void submit(bool markLocated) {
     if (current.phase != Session::Recording)
         return;
-    if (!markLocated)
-        GetCursorPos(&current.point);
+    if (!markLocated) {
+        if (current.mark) locateMark();
+        else GetCursorPos(&current.point);
+    }
     endMic();
     voco_preview_sound(1);
+    if (!voco_has_samples(audio.data(),audio.size())) {
+        discardCheckpoint();
+        current = Session{};
+        toast("未检测到语音");
+        return;
+    }
+    if (!checkpointFile.empty()) {
+        if (current.collect) discardCheckpoint(); else saveCheckpoint();
+    }
     recognize();
 }
 static string applyDictionary(const string& text);
@@ -508,14 +556,24 @@ static string applyDictionary(const string& text) {
     out.append(text, cursor, string::npos);
     return out;
 }
-static void finish(const string& text) {
+static void finish(string text) {
+    if (current.chat) {
+        auto end = text.find_last_not_of(" \t\r\n");
+        if (end != string::npos) text.resize(end + 1);
+    }
+    if (current.chat && voco_chat_period(text.c_str())) {
+        text.resize(text.size() - 3);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
+    }
     if (text.empty()) {
         fail("没有可用文字");
         return;
     }
     lastFinal = text;
     removeRetried();
-    emit(VOCO_EV_TRANSCRIPT, text, current.raw, int(GetTickCount64() - current.began));
+    discardCheckpoint();
+    int route=current.route | (cfg.localOnly ? 1 : (current.cloud || current.offlineModel) ? 3 : 2);
+    emit(VOCO_EV_TRANSCRIPT, text, current.raw, int(min<ULONGLONG>(60000,GetTickCount64()-current.began)) | (route<<16));
     if (current.mark) {
         annotate(text);
         ShowWindow(hud, SW_HIDE);
@@ -533,11 +591,18 @@ static void finish(const string& text) {
         ShowWindow(hud, SW_HIDE);
     current = Session{};
 }
-int voco_accept_draft(int id, const char* text, int proofread) {
+int voco_accept_draft(int id, const char* text, int flags) {
     if (id != current.id || current.phase != Session::Draft)
         return 0;
+    current.chat = (flags & VOCO_DRAFT_CHAT) && !current.collect && !current.mark;
+    if (!current.styleInstruction.empty()) {
+        current.phase = Session::Waiting;
+        current.styleSource = text;
+        emit(VOCO_EV_RENDER, text, current.styleInstruction, id);
+        return 0;
+    }
     current.draft = text;
-    if (proofread && !current.collect && !current.mark && wide(current.draft).size()<=3000) {
+    if ((flags & VOCO_DRAFT_PROOFREAD) && !current.collect && !current.mark && wide(current.draft).size()<=3000) {
         current.phase = Session::Waiting;
         return 1;
     }
@@ -550,6 +615,10 @@ void voco_complete_ai_for_session(int id, const char* text, const char* error) {
     if (!current.draft.empty()) {
         bool safe = (!error || !*error) && voco_layout_matches(current.draft.c_str(), text);
         finish(safe ? string(text) : current.draft);
+        return;
+    }
+    if (!current.styleSource.empty() && !voco_style_matches(current.styleSource.c_str(), text)) {
+        finish(current.styleSource);
         return;
     }
     if (current.preview) {
@@ -572,21 +641,44 @@ void voco_complete_ai(const char* text, const char* err) {
 void voco_complete_cloud_asr(int id, const char* text, const char* err) {
     emit(CLOUD, text, err, id);
 }
-static string renderInstruction() {
-    if (current.mark || current.collect || !current.target)
-        return {};
-    string target = current.translation ? field(cfg.writing, "target") : "", style;
-    if (cfg.writing.contains("rules"))
-        for (auto& row : cfg.writing["rules"]) {
-            if (row.contains("kind") && row["kind"] == 1 && field(row, "value") == current.bundle) {
-                if (!current.translation)
-                    target = field(row, "target");
-                style = field(row, "style");
-                break;
+static void bindAppRule(Session& s) {
+    s.cloud=!cfg.localOnly && cfg.cloud;
+    s.offlineModel=!cfg.localOnly && cfg.offlineModel;
+    if (s.mark || s.bundle.empty() || !cfg.writing.contains("rules")) return;
+    for (const auto& row : cfg.writing["rules"]) {
+        if (!row.contains("kind") || row["kind"]!=1 ||
+            _wcsicmp(wide(field(row,"value")).c_str(),wide(s.bundle).c_str())) continue;
+        s.rule=row;
+        auto scene=field(row,"scene");
+        s.scene=scene=="chat" ? 1 : scene=="writing" ? 2 : scene=="code" ? 3 : 0;
+        if (!cfg.localOnly && row.contains("asr")) {
+            const auto& asr=row["asr"];
+            auto provider=field(asr,"provider");
+            if (!provider.empty()) {
+                s.cloud=provider!="local";
+                s.offlineModel=!s.cloud && field(asr,"model")!="sensevoice-builtin";
             }
         }
+        break;
+    }
+}
+int voco_session_model(int id, int translation, char* out, int cap) {
+    if (current.id!=id || current.phase!=(translation ? Session::Waiting : Session::Decoding)) return -1;
+    if (cfg.localOnly) return 0;
+    const char* key=translation ? "translation" : "asr";
+    if (!current.rule.contains(key) || (translation && !current.styleInstruction.empty())) return 0;
+    auto n=put(out,cap,current.rule[key].dump());
+    return n ? n : -1;
+}
+static string renderInstruction(bool* styleOnly = nullptr) {
+    if (cfg.localOnly || current.mark || current.collect || !current.target)
+        return {};
+    string target = current.translation ? field(cfg.writing, "target") : "", style;
+    if (!current.translation) target=field(current.rule,"target");
+    style=field(current.rule,"style");
     if (target.empty() && style.empty())
         return {};
+    if (styleOnly) *styleOnly = target.empty();
     return "output:" + (target.empty() ? "Keep the original language" : "Translate into " + target) +
            ". Style: " + (style.empty() ? "natural" : style) + ".";
 }
@@ -616,16 +708,24 @@ static void onResult(Event e) {
         return;
     }
     current.raw = e.a;
+    if (!current.mark && !current.collect && !current.translation && current.selection.empty() &&
+        current.rule.contains("verbatim") && current.rule["verbatim"] == true) {
+        finish(e.a);
+        return;
+    }
     current.deadline = GetTickCount64() + 45000;
-    auto instruction = renderInstruction();
+    bool styleOnly = false;
+    auto instruction = renderInstruction(&styleOnly);
     if (!current.selection.empty()) {
         current.phase = Session::Waiting;
         emit(VOCO_EV_AI_REQUEST, e.a, current.selection, e.id);
-    } else if (!instruction.empty()) {
+    } else if (!instruction.empty() && !styleOnly) {
         current.phase = Session::Waiting;
         emit(VOCO_EV_RENDER, e.a, instruction, e.id);
     } else {
+        current.styleInstruction = instruction;
         current.phase = Session::Draft;
-        emit(VOCO_EV_PREPARE, applyRules(e.a), current.bundle, e.id);
+        // 风格改写不展开本机快捷短语，避免把短语内容带到外部服务。
+        emit(VOCO_EV_PREPARE, styleOnly ? applyDictionary(e.a) : applyRules(e.a), current.bundle, e.id);
     }
 }

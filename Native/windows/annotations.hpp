@@ -1,9 +1,10 @@
 // [INPUT]: 听写定位点、编辑文本和标注菜单动作。
-// [OUTPUT]: 在标签原位改字，保存时提取词对。箭头独立穿透点击，拖动后保持锚点。
+// [OUTPUT]: 标注与截图共用文字绘制。保存落点窗口。在标签原位改字，保存时提取词对。箭头独立穿透点击，拖动后保持锚点。
 // [POS]: 仅保留会话窗口。清除标注不改录音、最近输入和收纳篮。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Note {
     POINT anchor;
+    HWND target = nullptr;
     HWND arrow = nullptr;
     bool visible = true;
     COLORREF color = RGB(255, 242, 177);
@@ -15,6 +16,17 @@ static wstring windowText(HWND w) {
     wstring text(GetWindowTextLengthW(w) + 1, 0);
     text.resize(GetWindowTextW(w, text.data(), int(text.size())));
     return text;
+}
+static void drawNote(HDC dc, RECT box, const wstring& text, COLORREF color, HFONT font) {
+    auto brush = CreateSolidBrush(color);
+    FillRect(dc, &box, brush);
+    DeleteObject(brush);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(31, 31, 31));
+    auto old = SelectObject(dc, font);
+    InflateRect(&box, -12, -8);
+    DrawTextW(dc, text.c_str(), -1, &box, DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL);
+    SelectObject(dc, old);
 }
 static void updateArrow(HWND w) {
     if (!notes.count(w))
