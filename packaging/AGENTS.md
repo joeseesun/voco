@@ -1,9 +1,9 @@
 # packaging/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
-- linux.sh 校验编译器、推理库和模型。生成 deb 与便携包。
-- windows-public.pem 发布者的 RSA 公钥。构建时编入 Windows 客户端。
-- sign-windows.py 在发布机复核两个安装包，再签署更新清单。私钥在用户目录。
+- linux.sh 安装启动器与公钥。校验编译器、推理库和模型。生成 deb 与便携包。
+- windows-public.pem 发布者的 RSA 公钥。Windows 与 Linux 按平台验签。
+- sign-windows.py --linux 单独签署 Linux 清单。在发布机复核两个安装包，再签署更新清单。私钥在用户目录。
 - windows.iss 升级时移除已改名的旧许可文件。增量包复用已校验的识别模型与词表。完整包将 x64 应用、动态库与模型封装为当前用户的安装包。
 - windows.ps1 纯测试使用 Blood VM。原生测试使用构建目录中的 DLL。静态链接本机传输库，随包提供 voco-cli.exe。校验 Blood、Sherpa ONNX 和 zlib。构建 TinyASR DLL。用已发布的 1.1.4 核验增量还原。隔离测试目录和安装目录。生成 Windows 安装包与摘要。
 - background.swift 用 AppKit 绘制灰阶纸雕、文字和声波。

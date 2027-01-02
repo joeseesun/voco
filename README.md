@@ -6,6 +6,8 @@ Mac 默认按一下右 Option 开始听写，再按一下结束。Windows 使用
 
 ## Linux · Ubuntu 24.04 x86_64
 
+Linux 1.1.5 需手动升级一次。后续 DEB 与便携版默认自动检查并下载签名更新，重启生效。
+
 [安装与使用](Native/linux/README.md) · [DEB 和便携版](https://github.com/joeseesun/voco/releases/tag/linux-v1.1.5)
 
 首版内置 SenseVoice，支持离线听写、词典纠错和最近输入。X11 用 Ctrl + Alt + 空格开始和结束，Wayland 用系统快捷键绑定 `voco --toggle`，听写后手动复制。暂不含在线 AI、标注、翻译和朗读。
