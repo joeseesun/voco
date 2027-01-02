@@ -4,7 +4,7 @@
 
 ## 安装
 
-- 在下载目录执行 `sudo apt install ./Voco-1.1.5-linux-x64.deb`，从应用菜单打开 Voco。
+- 在下载目录执行 `sudo apt install ./Voco-1.1.6-linux-x64.deb`，从应用菜单打开 Voco。
 - 使用便携版时，先运行 `sudo apt install python3 curl openssl ca-certificates libgtk-3-0t64 libxtst6 libsecret-1-0 libcurl4t64 libxcb-randr0 libxkbcommon0 libwayland-client0 libvulkan1 mesa-vulkan-drivers pulseaudio-utils fonts-noto-cjk espeak-ng`。将整个压缩包解压到可执行的目录，进入 voco 目录后运行 `./voco`。保留同目录的库、字体配置和模型。
 
 ## 第一次听写

@@ -8,13 +8,13 @@ Mac 默认按一下右 Option 开始听写，再按一下结束。Windows 使用
 
 Linux 与 Mac、Windows 共用 Blood 设置界面。DEB 与便携版默认自动检查并下载签名更新，重启生效。
 
-[安装与使用](Native/linux/README.md) · [DEB 和便携版](https://github.com/joeseesun/voco/releases/tag/linux-v1.1.5)
+[安装与使用](Native/linux/README.md) · [DEB 和便携版](https://github.com/joeseesun/voco/releases/tag/linux-v1.1.6)
 
 首版内置 SenseVoice，支持离线听写、词典纠错和最近输入。X11 用 Ctrl + Alt + 空格开始和结束，Wayland 用系统快捷键绑定 `voco --toggle`，听写后手动复制。X11 用 Ctrl + Alt + M 标注。朗读使用本机 eSpeak NG。翻译与 AI 学词需要配置文本服务。
 
 ## Windows 10 / 11 x64
 
-1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.5 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
+1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.6 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
 2. 安装后允许桌面应用访问麦克风。打开记事本，按住 **右 Ctrl** 说话，松开后检查文字。也可以短按开始，再按一次结束。Esc 取消。
 3. 关闭设置窗口后，Voco 留在系统托盘。单击 V 图标回到设置，右键可以暂停、打开收纳篮或退出。
 
@@ -53,11 +53,11 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
 
-**在线更新**　1.1.1 请先退出托盘中的 Voco，下载 [1.1.5 增量包](https://github.com/joeseesun/voco/releases/download/v1.1.5/Voco-1.1.5-windows-x64-patch.exe) 安装到原目录。首次安装或模型有变请用完整包。1.1.2 起默认启动时和每 6 小时检查官网，验证 GitHub 上的签名清单后下载。优先复用完整的模型和词表，增量包下载或校验失败会改下完整包。托盘退出时安装。关闭设置窗口不会退出。在「关于」可关闭自动下载、主动检查、取消、跳过或重启更新。检查更新不提交听写内容。
+**在线更新**　1.1.1 请先退出托盘中的 Voco，下载 [1.1.6 增量包](https://github.com/joeseesun/voco/releases/download/v1.1.6/Voco-1.1.6-windows-x64-patch.exe) 安装到原目录。首次安装或模型有变请用完整包。1.1.2 起默认启动时和每 6 小时检查官网，验证 GitHub 上的签名清单后下载。优先复用完整的模型和词表，增量包下载或校验失败会改下完整包。托盘退出时安装。关闭设置窗口不会退出。在「关于」可关闭自动下载、主动检查、取消、跳过或重启更新。检查更新不提交听写内容。
 
 **从源码构建**　在 Windows x64 安装 PowerShell 7、Git、Rust MSVC、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
 
-## 选择麦克风与实时预览（开发版）
+## 选择麦克风与实时预览
 
 打开「语音输入 → 录音与预览」，直接点选麦克风。也可以点 Mac 菜单栏或 Windows 托盘的 Voco 图标，打开「麦克风」。菜单会刷新设备列表，「跟随系统」旁显示默认设备。单独为 Voco 选麦克风后，下次录音生效，其他应用的输入设备不变。指定设备未连接时，请重新接入或改选「跟随系统」。
 
@@ -83,7 +83,7 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 2. 打开 DMG，把 Voco 拖到「应用程序」，再从该目录启动。
 3. 按提示授权麦克风、语音识别和辅助功能。在备忘录里点一下，单按右 Option 说「周四下午三点，不对，周五三点」，再按一次右 Option，核对结果。
 
-**Voco Palette 原生输入（下个 Mac 版本）**　Voco 启动时自动安装签名面板到当前用户的 `~/Library/Input Methods`，并请求启用。若 macOS 要求确认，请按系统提示授权。它与当前键盘同时工作。菜单栏 V →「原生输入 · Voco Palette」可停用或重新启用。停用后重启仍保持关闭。
+**Voco Palette 原生输入**　Voco 启动时自动安装签名面板到当前用户的 `~/Library/Input Methods`，并请求启用。若 macOS 要求确认，请按系统提示授权。它与当前键盘同时工作。菜单栏 V →「原生输入 · Voco Palette」可停用或重新启用。停用后重启仍保持关闭。
 
 **终端自动粘贴**　在「语音识别 → 听写结束后」选择「自动粘贴」。Mac 支持终端、iTerm2、Ghostty、Warp、cmux、Herdr，以及能识别焦点的 VS Code 和 Cursor 内嵌终端。Windows Terminal 与 Herdr 使用 Ctrl + Shift + V，经典控制台使用 Ctrl + V。Voco 只发送粘贴键，不按回车。终端内容有换行或控制字符时，请从最近输入核对并自行粘贴。听写时请留在原窗口和分栏。应用只暴露窗口时，Voco 无法区分同一窗口里的多个终端。
 
@@ -93,7 +93,7 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 
 如果按右 Option 时微信也开始听音，请在「微信 → 设置 → 快捷键」检查「语音输入文字」。若两个应用使用同一个键，给其中一个换键。
 
-**在线更新**　Mac 1.1.0 及更早版本需要先手动安装一次。升级前请保存要保留的临时记录，再退出 Voco。1.1.3 起，标准版默认每 6 小时检查更新，后台下载，退出时安装。点菜单栏的 V 或进入「关于 Voco」，可检查更新或关闭自动下载。听写和朗读期间会推迟更新重启。
+**在线更新**　Mac 1.1.0 及更早版本需要先手动安装一次。升级前请保存要保留的临时记录，再退出 Voco。1.1.3 起的标准版及 1.1.6 起的 NeuTTS 定制版默认每 6 小时检查更新，后台下载，退出时安装。点菜单栏的 V 或进入「关于 Voco」，可检查更新或关闭自动下载。听写和朗读期间会推迟更新重启。
 
 两种 Mac 架构分别读取签名清单。存在匹配差分时优先下载差分，还原失败时使用完整包。更新检查不发送听写内容。旧版 NeuTTS 定制包没有更新器，需要先覆盖安装一次带更新器的定制包。
 
@@ -190,7 +190,7 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 - 点「＋」，分别填入错词和正确写法。点「更多 → 批量添加」可粘贴两列表格，或每行写一组，例如 `维可 → Voco`、`乔母=>乔木`。每列最多 48 个字符。发现格式错误或手动词冲突时整批不写入。
 - 从侧栏进入「记录与收纳」默认打开「最近输入」。点一条记录旁的「纠错」，拖选原句里的错词，左栏会自动填入。也可以直接编辑左栏。在右栏输入正确写法，再点「添加」。保存成功、点「返回最近输入」、取消或按 Esc 都会返回最近输入，保留搜索条件和原记录。
 
-## CLI 和 MCP（开发版）
+## CLI 和 MCP
 
 在「模型与连接 → CLI 与 MCP」检查访问权限，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再保存，下一次听写生效。
 
@@ -334,7 +334,7 @@ Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他
 
 ## English
 
-Development builds include a [local CLI and stdio MCP server](docs/agent.md). New installs allow programs under your account to read raw and final dictations and edit manual correction pairs. Change access under Models & Connections → CLI & MCP or use `mcp --read-only` for a single connection. Connected assistants receive the results of their queries.
+Voco includes a [local CLI and stdio MCP server](docs/agent.md). New installs allow programs under your account to read raw and final dictations and edit manual correction pairs. Change access under Models & Connections → CLI & MCP or use `mcp --read-only` for a single connection. Connected assistants receive the results of their queries.
 
 Voco runs on Windows 10/11 x64 and macOS 15 or later. On Windows, install the x64 EXE, enable microphone access and hold right Ctrl in an editor. The installer bundles SenseVoice for offline recognition. On Mac, use the menu bar icon to open settings. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
 
