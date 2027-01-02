@@ -38,7 +38,7 @@ test "代理保存失败保留生效值和草稿，成功才切换" {
 }
 
 fn toggle_local_only(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
-    if (voco.bridge.VocoMac.get_status_code() & 40) != 0 || s.manual.ticket != 0 || s.speaking {
+    if (voco.bridge.VocoMac.get_status_code() & 56) != 0 || s.manual.ticket != 0 || s.speaking {
         voco.bridge.VocoMac.hud_toast(c"请在听写、文字处理或朗读结束后切换")
         return
     }
@@ -48,8 +48,10 @@ fn toggle_local_only(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, 
         voco.bridge.VocoMac.hud_toast(c"保存失败，模式未改变")
         return
     }
+    s.agent_error = ""
     if s.cfg.agent_access {
-        let _ = voco.bridge.VocoMac.agent_enable(if s.cfg.local_only { 0 } else { 1 })
+        let ok = voco.bridge.VocoMac.agent_enable(if s.cfg.local_only { 0 } else { 1 })
+        if !s.cfg.local_only && ok==0 { s.agent_error = "本机接口未恢复，请检查其他 Voco 进程。" }
     }
     sync_native(s)
 }

@@ -21,6 +21,7 @@ fn read_frontmost_app_ctx(w: Writing) -> str needs { voco.bridge.VocoMac } {
 }
 
 fn prepare_ai_http(cfg: voco.config.AppConfig, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str, override: RuleModel = RuleModel {}) -> Result<voco.bridge.AiHttpRequest, str> needs { voco.bridge.VocoMac } {
+    if cfg.local_only { return .Err("仅本机处理，未创建文本请求") }
     let pid = if override.provider.is_empty() { cfg.default_provider } else { override.provider }
     let proto = voco.config.effective_provider_protocol(cfg, pid)
     let base = voco.config.effective_provider_base_url(cfg, pid)

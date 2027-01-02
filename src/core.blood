@@ -110,9 +110,25 @@ pub fn apply_vocab_replacements(text: str, rules: Vec<VocabReplacement>) -> str 
     let out = text.clone()
     for i in 0..rules.len() {
         let r = rules[i]
-        if !r.wrong.is_empty() {
+        if r.wrong.is_empty() { continue }
+        if !is_spelling_word(r.wrong) {
             out = out.replace(r.wrong, r.right)
+            continue
         }
+        let result = ""
+        let start = 0u64
+        while (start < out.len()) {
+            let offset = out[start..out.len()].find(r.wrong) catch { NotFound {} => break }
+            let at = start+offset
+            let end = at+r.wrong.len()
+            result.push(out[start..at])
+            if (at==0 || !is_ascii_ident(out.byte(at-1))) && word_end(out,end) {
+                result.push(r.right)
+            } else { result.push(r.wrong) }
+            start=end
+        }
+        result.push(out[start..out.len()])
+        out = move result
     }
     out
 }
@@ -203,6 +219,8 @@ test "技术词只改完整名称，不吞掉版本、域名和路径" {
     assert(apply_local_spelling("打开iterm2 和 gpt-4O，vue.JS c++ claude 4.5 3d.",terms) == "打开iTerm2 和 GPT-4o，Vue.js C++ Claude 4.5 3D.")
     let path = "github.com /iterm2 gpt-4o-mini _iterm2 iterm22 c+++ vue.js.map"
     assert(apply_local_spelling(path,terms) == path)
+    let rules = parse_vocab_replacements("Item2→iTerm2")
+    assert(apply_vocab_replacements("用Item2，Item20 /Item2 Item2.com Item2.",rules)=="用iTerm2，Item20 /Item2 Item2.com iTerm2.")
     assert(!is_spelling_word("123") && !is_spelling_word("a/b") && !is_spelling_word("中文"))
 }
 

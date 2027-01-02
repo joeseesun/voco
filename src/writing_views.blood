@@ -134,14 +134,10 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             let open = s.input_panel is .DictionaryPreview
             ghost_btn(p,mut v,"try",if open { "收起预览" } else { "试一下" },.OpenInputPanel(if open { .Closed } else { .DictionaryPreview }))
         }
-        v.row("files",ui.Box { w:.Fill,align:.Center,gap:6.0 }) { mut v =>
-            ghost_btn(p,mut v,"import","导入场景词典",.Write(.Transfer(false)))
-            ghost_btn(p,mut v,"export","导出场景词典",.Write(.Transfer(true)))
-        }
         if s.input_panel is .DictionaryPreview {
             v.col("preview",ui.Box { w:.Fill,gap:8.0,style:group }) { mut v =>
                 v.row("source",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>
-                    v.text("title","用听写键试说，或选最近一次原文",note)
+                    v.text("title","正常听写后，查看原文命中了哪些词典",note)
                     if !s.history.originals.is_empty() {
                         ghost_btn(p,mut v,"last","用最近原文",.EditField { field:.DictionarySample,value:s.history.originals[0].clone() })
                     }
@@ -185,6 +181,12 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 ghost_btn(p,mut v,"reset","取消",.Write(.Page(page)))
             }
             primary_btn(p,mut v,"save",if exists { "更新" } else if page == 2 { "保存词典" } else { "添加" },.Write(.Save))
+        }
+    }
+    if page == 2 {
+        v.row("files",ui.Box { w:.Fill,align:.Center,gap:6.0 }) { mut v =>
+            ghost_btn(p,mut v,"import","导入场景词典",.Write(.Transfer(false)))
+            ghost_btn(p,mut v,"export","导出场景词典",.Write(.Transfer(true)))
         }
     }
     if count == 0 { return }

@@ -270,6 +270,10 @@ int wmain(int argc, wchar_t** argv) {
     current.phase = Session::Recording;
     current.target = (HWND)1;
     current.bundle = "editor.EXE";
+    cfg.localOnly = true;
+    bindAppRule(current);
+    check(!current.cloud && !current.offlineModel && renderInstruction().empty(), "strict local overrides app model and style");
+    cfg.localOnly = false;
     bindAppRule(current);
     check(current.offlineModel && !current.cloud && current.scene==2, "app defaults");
     auto area=sceneRect(client);

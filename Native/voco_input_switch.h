@@ -20,7 +20,7 @@
                 VocoNative *s = ws;
                 if (!s || s.sessionId != sid || !s.capturing || s.finishing || s.engine != note.object) return;
                 if (!s.engine.running || actual != voco_active_mic(s.engine.inputNode)) {
-                    if (s.heardSignal || s.liveText.length) [s finishListening];
+                    if (s.lastNonzero || s.heardSignal || s.liveText.length) [s finishListening];
                     else [s cancelSessionWithToast:@"麦克风已断开，请重新选择"];
                 }
             });

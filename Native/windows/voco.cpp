@@ -129,7 +129,7 @@ static void cancel();
 static void recognize();
 static void showShelf();
 static void refreshShelf();
-static void finish(const string& text);
+static void finish(string text);
 static void fail(const string& reason);
 static void annotate(const string& text);
 static bool locateMark();
@@ -152,7 +152,7 @@ struct Session {
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
     bool preview = false, offlineModel = false, chat = false;
-    string styleInstruction;
+    string styleInstruction, styleSource;
     Json rule;
     int scene = 0;
     HWND target = nullptr, focus = nullptr;

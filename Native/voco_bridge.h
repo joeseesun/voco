@@ -112,7 +112,7 @@ void voco_sync_config(
     int32_t sound_style,
     int32_t sound_level,
     int32_t mute_during_record,
-    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood, 3=windows_local_only
+    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood, 3=windows_local_only, 4=strict_sensevoice
     int32_t organize,
     int32_t learn,
     const char *learned_json,

@@ -597,6 +597,7 @@ int voco_accept_draft(int id, const char* text, int flags) {
     current.chat = (flags & VOCO_DRAFT_CHAT) && !current.collect && !current.mark;
     if (!current.styleInstruction.empty()) {
         current.phase = Session::Waiting;
+        current.styleSource = text;
         emit(VOCO_EV_RENDER, text, current.styleInstruction, id);
         return 0;
     }
@@ -614,6 +615,10 @@ void voco_complete_ai_for_session(int id, const char* text, const char* error) {
     if (!current.draft.empty()) {
         bool safe = (!error || !*error) && voco_layout_matches(current.draft.c_str(), text);
         finish(safe ? string(text) : current.draft);
+        return;
+    }
+    if (!current.styleSource.empty() && !voco_style_matches(current.styleSource.c_str(), text)) {
+        finish(current.styleSource);
         return;
     }
     if (current.preview) {
@@ -637,8 +642,8 @@ void voco_complete_cloud_asr(int id, const char* text, const char* err) {
     emit(CLOUD, text, err, id);
 }
 static void bindAppRule(Session& s) {
-    s.cloud=cfg.cloud;
-    s.offlineModel=cfg.offlineModel;
+    s.cloud=!cfg.localOnly && cfg.cloud;
+    s.offlineModel=!cfg.localOnly && cfg.offlineModel;
     if (s.mark || s.bundle.empty() || !cfg.writing.contains("rules")) return;
     for (const auto& row : cfg.writing["rules"]) {
         if (!row.contains("kind") || row["kind"]!=1 ||
@@ -659,6 +664,7 @@ static void bindAppRule(Session& s) {
 }
 int voco_session_model(int id, int translation, char* out, int cap) {
     if (current.id!=id || current.phase!=(translation ? Session::Waiting : Session::Decoding)) return -1;
+    if (cfg.localOnly) return 0;
     const char* key=translation ? "translation" : "asr";
     if (!current.rule.contains(key) || (translation && !current.styleInstruction.empty())) return 0;
     auto n=put(out,cap,current.rule[key].dump());

@@ -109,6 +109,11 @@ fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 }
 
 fn agent_permissions(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    if s.cfg.local_only {
+        caption(p,mut v,"agent_paused",if s.cfg.agent_access { "仅本机处理期间暂停 CLI 和 MCP 访问。关闭后恢复原授权。" } else { "仅本机处理期间不开放 CLI 和 MCP 访问。" })
+        ghost_btn(p,mut v,"terms","管理纠错词对",.SelectTab(.Corrections))
+        return
+    }
     let card = st_card_grouped(p,mut v)
     v.col("agent_access",ui.Box { w:.Fill,style:card,gap:8.0 }) { mut v =>
         toggle_row(p,mut v,"agent","允许 CLI 和 MCP 访问","本机同一用户的程序可以读取最近输入和纠错词对。",s.cfg.agent_access,.ToggleAgentAccess)

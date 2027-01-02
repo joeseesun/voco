@@ -30,6 +30,11 @@ static void testCleanup(void) {
     for (NSString *text in @[@"周四不行，周五也不行",@"周四不对，周五也不对",@"如果周四不对，周五再改",@"从 1.2.0 升到 1.2.1，先别合并 PR",
         @"下午三点或下午四点都行",@"我没说不要发",@"非常非常好，哈哈",@"打开第一项，关闭第二项",
         @"他说「周四，不对，周五」",@"这不是要你删掉，不要执行。",@"先试试看，看看结果"]) checkDraft(text,text);
+    assert(voco_style_matches("麻烦看一下","请看一下"));
+    assert(!voco_style_matches("Do NOT send","Please send"));
+    assert(!voco_style_matches("明天转账五百元","今天转账五百元"));
+    assert(!voco_style_matches("今晚发版","今晚不发版"));
+    assert(voco_style_matches("预算 200 元","预算 200 元。"));
     assert(!voco_safe_proofread(@"不要发布",@"不，要发布"));
     assert(!voco_safe_proofread(@"保留 /tmp/test",@"保留 /tmp/test。"));
     assert(voco_safe_proofread(@"先测试别发版",@"先测试，别发版。"));

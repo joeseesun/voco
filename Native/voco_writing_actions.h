@@ -143,11 +143,17 @@
 
 - (void)finishOutput:(NSString *)value error:(NSString *)error {
     NSString *result=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (result.length && !error.length && self.plan.style.length && !self.plan.target.length &&
+        !self.plan.preview && !self.plan.translating && self.plan.input.length &&
+        !voco_style_matches(self.plan.input.UTF8String,result.UTF8String)) {
+        [self deliverFinalText:self.plan.input fallback:@"已保留本地稿"];
+        return;
+    }
     if (!result.length || error.length) {
         if (!self.plan.preview) {
             NSString *raw=self.rawDraft ?: self.plan.input;
             if (self.collectSession) [self sendToShelf:raw elapsed:0];
-            else voco_push_event(VOCO_EV_TRANSCRIPT,raw.UTF8String,NULL,0);
+            else voco_push_event(VOCO_EV_TRANSCRIPT,raw.UTF8String,NULL,self.route<<16);
             [self confirmAudioWithText:raw];
         }
         self.audioKey=self.rawDraft=self.localDraft=nil;

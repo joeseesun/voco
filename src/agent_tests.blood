@@ -23,6 +23,23 @@ test "Agent 默认为关闭，读取不授权写入，候选不保存" {
     }
 }
 
+test "仅本机处理优先于已保存的访问授权和文本模型" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let s = AppState {}
+        s.cfg.agent_access = true
+        s.cfg.agent_write = true
+        s.cfg.local_only = true
+        s.cfg.default_provider = "deepseek"
+        s.history.save("保密原文")
+        let reply = agent_dispatch(mut s,"{\"op\":\"history\"}")
+        assert(reply.contains("error") && !reply.contains("保密原文"))
+        assert(agent_dispatch(mut s,"{\"op\":\"add\",\"wrong\":\"甲\",\"right\":\"乙\"}").contains("error"))
+        assert(s.dictionary.entries.is_empty())
+        let result = prepare_ai_http(s.cfg,.Proofread,"保密原文","","")
+        assert(result is .Err(reason) && reason.contains("仅本机处理"))
+    }
+}
+
 test "Agent 进程联调" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let tmp = std.sys.Env.var_non_empty("VOCO_AGENT_TEST_HOME") ?? ""

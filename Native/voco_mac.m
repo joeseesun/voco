@@ -1742,7 +1742,8 @@ static void voco_restore_output_mute(VocoNative *s) {
         voco_input_paused()) {
         [self markHotkeyChorded];
         [self disarmHold];
-        self.hotkeyDown=self.modifierHeld=self.translationArmed=self.rightOptionDown=NO;
+        self.hotkeyDown=self.modifierHeld=self.translationArmed=NO;
+        self.translationPrefix=0;
         return YES;
     }
     if (type == kCGEventFlagsChanged) {
