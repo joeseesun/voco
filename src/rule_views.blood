@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
-// [OUTPUT]: 配置按应用暂停。按应用控制原话保留。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [OUTPUT]: 场景下方先选忠实原话，再设置写作风格。配置按应用暂停。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
 // [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -107,6 +107,7 @@ fn scene_icon(mut v: ui.View<voco.Msg>, scene: str, ink: ui.Color) {
 fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let r = s.tools.draft
     let auto = scene_name(voco.rule_scene(r))
+    let small = v.height() < 580.0
     v.row("scene",ui.Box { w:.Fill,gap:9.0 }) { mut v =>
         for id in ["","chat","writing","code"] {
             let active = r.scene == id
@@ -119,7 +120,7 @@ fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             })
             let label = rule_font(mut v,ink,13.0)
             let name = scene_name(id)
-            v.col("scene_${id}",ui.Box { w:.Fill,h:.Fixed(73.0),align:.Center,justify:.Center,gap:7.0,style:tile }) { mut v =>
+            v.col("scene_${id}",ui.Box { w:.Fill,h:.Fixed(if small { 58.0 } else { 73.0 }),align:.Center,justify:.Center,gap:if small { 4.0 } else { 7.0 },style:tile }) { mut v =>
                 scene_icon(mut v,id,ink)
                 v.text("name",name,label)
             }
@@ -127,6 +128,10 @@ fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.describe_label(name)
             v.describe_radio(active)
         }
+    }
+    if r.verbatim {
+        caption(p,mut v,"effect","普通听写直接输出识别原文。关闭后恢复原有设置。")
+        return
     }
     let hint = match voco.rule_scene(r) {
         "chat" => "保留语气和重复表达，短句省略末尾句号。"
@@ -142,7 +147,7 @@ fn rule_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, ic
     let text = st_body(p,mut v)
     let note = st_secondary(p,mut v)
     let summary = rule_fit(mut v,value,280.0,12.0)
-    v.row(key,ui.Box { w:.Fill,h:.Fixed(if s.platform is .Windows { 38.0 } else { 42.0 }),gap:9.0,align:.Center,style:hover,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
+    v.row(key,ui.Box { w:.Fill,h:.Fixed(if v.height()<580.0 || s.platform is .Windows { 38.0 } else { 42.0 }),gap:9.0,align:.Center,style:hover,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
         draw_icon(mut v,"icon",icon,15.0)
         v.text("label",label,text)
         v.spacer("fill",.Fill,.Fixed(1.0))
@@ -325,7 +330,20 @@ fn draw_rules(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     scene_choices(p,s,mut v)
     let group = st_card_grouped(p,mut v)
     v.col("writing",ui.Box { w:.Fill,style:group }) { mut v =>
-        v.row("style",ui.Box { w:.Fill,h:.Fixed(49.0),gap:8.0,align:.Center,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
+        let compact = v.height()<580.0
+        let hover = v.style(ui.Style { hover_bg:.Some(p.surface_hover),pressed_bg:.Some(p.surface_press),radius:7.0 })
+        v.row("raw",ui.Box { w:.Fill,h:.Fixed(if compact { 38.0 } else { 46.0 }),gap:8.0,align:.Center,pad:ui.Insets.xy(4.0,0.0),style:hover }) { mut v =>
+            draw_icon(mut v,"icon",s.icons.mic.muted(dark),15.0)
+            v.text("label","忠实原话",st_label(p,mut v))
+            v.text("hint","跳过词典、整理和自动翻译",st_muted(p,mut v))
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            toggle_switch_visual(p,mut v,"switch",r.verbatim)
+        }
+        v.on_click(.Write(.Verbatim))
+        v.describe_label("忠实原话，跳过词典、整理和自动翻译")
+        v.describe_switch(r.verbatim)
+        divider(p,mut v,"rawline")
+        v.row("style",ui.Box { w:.Fill,h:.Fixed(if compact { 39.0 } else { 49.0 }),gap:8.0,align:.Center,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
             draw_icon(mut v,"icon",s.icons.feather.pick(dark),15.0)
             v.text("label","写作风格",st_body(p,mut v))
             v.spacer("fill",.Fill,.Fixed(1.0))
@@ -348,12 +366,39 @@ fn draw_rules(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         rule_row(p,s,mut v,"translation",s.icons.cpu.muted(dark),"翻译模型",model_label(s,r.translation))
         divider(p,mut v,"pause_line")
         toggle_row(p,mut v,"pause_app","在此应用中暂停语音输入","只阻止新录音，已开始的听写仍可结束",r.paused,.Write(.PauseApp))
-        divider(p,mut v,"rawline")
-        toggle_row(p,mut v,"raw","忠实原话","普通听写直接使用转写原文，跳过词典、整理和自动翻译",r.verbatim,.Write(.Verbatim))
     }
     if s.tools.editing < s.writing.rules.len() {
         let i = s.tools.editing
         quiet_btn(p,mut v,"delete",if s.tools.removing==i { "确认删除这条规则" } else { "删除规则" },.Write(.Remove(i)))
+    }
+}
+
+test "两平台小窗口首屏可切换忠实原话，保留场景、词典和写作风格" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let form = ui.key("root").child("pane").child("rule_").child("body_inner")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let s = voco.AppState { tab:.Rules,platform:platform }
+        s.tools.draft = voco.WritingRule { kind:1,name:"示例",value:"demo",scene:"chat",project:"工作",style:"简洁" }
+        for expected in [true,false] {
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let group = form.child("writing")
+            let .Some(raw) = scene.rect_of(group.child("raw")) else { assert(false); return }
+            let .Some(style) = scene.rect_of(group.child("style")) else { assert(false); return }
+            let .Some(choices) = scene.rect_of(form.child("scene")) else { assert(false); return }
+            assert(choices.y+choices.h<=raw.y && raw.y+raw.h<=style.y && raw.y+raw.h<=520.0)
+            let x = if expected { raw.x+raw.w-22.0 } else { raw.x+45.0 }
+            let y = raw.y+raw.h*0.5
+            let click = ui.Tape { steps:[ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+            let _ = click.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                if msg is .Write(.Verbatim) { state.tools.draft.verbatim = !state.tools.draft.verbatim }
+                move cmds
+            })
+            assert(s.tools.draft.verbatim==expected && s.tools.draft.scene=="chat")
+            assert(s.tools.draft.project=="工作" && s.tools.draft.style=="简洁")
+        }
     }
 }
 

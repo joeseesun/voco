@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
-// [OUTPUT]: 可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -106,7 +106,8 @@ test "设置导航离屏画面仅使用合成数据" {
                     s.tools.editing = s.writing.rules.len()-1
                     s.writing.rules.push(WritingRule { kind:1,name:"Terminal",value:if win { "WindowsTerminal.exe" } else { "com.apple.Terminal" },scene:"code" })
                     sync_rule_icons(mut s,sh.core.host_handle())
-                    for panel in ["edit","asr","translation","list","empty"] {
+                    for panel in ["edit","verbatim","asr","translation","list","empty"] {
+                        s.tools.draft.verbatim = panel=="verbatim"
                         if panel == "list" { s.tools.draft=WritingRule { kind:1 } }
                         if panel == "empty" { s.writing.rules=[]; sync_rule_icons(mut s,sh.core.host_handle()) }
                         s.tools.panel=if panel=="asr" || panel=="translation" { panel.clone() } else { "" }
