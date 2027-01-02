@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 提供更多应用入口。矮窗口压缩侧栏行高。固定最近输入的搜索与选择工具栏。教程打开时以播放器替换设置视图。侧栏顶部只绘制 Voco 字标。顶栏显示识别模型进度。提供写作与输入设置导航、听写状态、权限与收纳篮入口。
+// [OUTPUT]: 在最近输入下方提供纠错词对入口。提供更多应用入口。矮窗口压缩侧栏行高。固定最近输入的搜索与选择工具栏。教程打开时以播放器替换设置视图。侧栏顶部只绘制 Voco 字标。顶栏显示识别模型进度。提供写作与输入设置导航、听写状态、权限与收纳篮入口。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -13,14 +13,15 @@ fn tab_name(tab: voco.AppTab) -> str {
         .Models => "AI 模型"
         .ReadAloud => "朗读"
         .History => "最近输入"
+        .Corrections => "纠错词对"
         .About => "关于 Voco"
         .MoreApps => "更多应用"
     }
 }
 
 fn sidebar_row_height(height: f32) -> f32 {
-    // 最小高度 520，十行均分增加的空间。
-    if height < 600.0 { 29.0 + (height - 520.0) / 10.0 } else { 37.0 }
+    // 最小高度 520，十一行均分增加的空间。
+    if height < 641.0 { 26.0 + (height - 520.0) / 11.0 } else { 37.0 }
 }
 
 fn nav_item(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, tab: voco.AppTab, icon: voco.IconVariants) {
@@ -100,6 +101,7 @@ fn draw_sidebar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         v.on_click(.OpenShelf)
         v.describe_label("打开收纳篮")
         nav_item(p, s, mut v, "tab_history", .History, s.icons.history)
+        nav_item(p, s, mut v, "tab_terms", .Corrections, s.icons.corrections)
         nav_item(p, s, mut v, "tab_about", .About, s.icons.info)
         nav_item(p, s, mut v, "tab_apps", .MoreApps, s.icons.grid)
         v.spacer("fill", .Fixed(1.0), .Fill)
@@ -156,6 +158,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 }
             }
             if s.tab is .History { history_toolbar(p, s, mut v) }
+            if s.tab is .Corrections { term_toolbar(p, s, mut v) }
             v.scroll(tab_name(s.tab), ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("body_inner", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets { left: 26.0, top: 4.0, right: 26.0, bottom: 24.0 } }) { mut v =>
                     match s.tab {
@@ -165,6 +168,7 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         .Models => draw_models_tab(p, s, mut v)
                         .Voice | .ReadAloud => draw_voice_tab(p, s, mut v)
                         .History => draw_history(p, s, mut v)
+                        .Corrections => draw_terms(p, s, mut v)
                         .About => draw_about_tab(p, s, mut v)
                         .MoreApps => draw_more_apps(p, s, mut v)
                     }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: 转发 桌面更新操作。Windows 恢复 Alt + R。直接提交异步请求。草稿改变时撤销旧回执。外链点击后交给系统打开。分发勾选与导出。切换搜索时清除勾选。切换离线模型列表的展开状态。分发教程控制与节拍。保存音效并试听。分发模型重试、工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
+// [OUTPUT]: 分发词对编辑与确认删除。转发 桌面更新操作。Windows 恢复 Alt + R。直接提交异步请求。草稿改变时撤销旧回执。外链点击后交给系统打开。分发勾选与导出。切换搜索时清除勾选。切换离线模型列表的展开状态。分发教程控制与节拍。保存音效并试听。分发模型重试、工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -23,7 +23,11 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .History(action) => history_action(mut s, action)
         .ExportHistory(format) => export_history(s, format)
-        .AskClearHistory(ask) => s.confirming_clear = ask
+        .DeleteHistory => delete_history(mut s)
+        .AskClearHistory(ask) => {
+            cancel_deletion(mut s)
+            s.confirming_clear = ask
+        }
         .SelectTab(t) => {
             cancel_read_key(mut s)
             s.confirming_clear = false
@@ -34,6 +38,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
                 s.local_asr_expanded = false
                 load_asr_draft(mut s, s.selected_asr_idx)
             }
+            s.terms = TermEditor {}
             s.tab = t
             s.selection = HistorySelection {}
             s.edit_history_search = ""
@@ -70,6 +75,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             voco.bridge.VocoMac.set_window_theme(if is_dark { 1 } else { 0 })
         }
         .HideWindow => {
+            s.terms = TermEditor {}
             s.selection = HistorySelection {}
             if s.tab is .ReadAloud { reset_tts_key(mut s, .View) }
             s.confirming_clear = false
@@ -188,8 +194,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
                 voco.bridge.VocoMac.hud_toast(c"未能保存「记住我改过的词」的设置")
             }
         }
-        .ShowDictionary => s.show_dictionary = !s.show_dictionary
-        .ForgetTerm(wrong) => change_dictionary(mut s, wrong, "")
+        .Terms(action) => update_terms(mut s, move action)
         .OpenRecoveryFolder => {
             if s.cfg.keep_recent && voco.bridge.VocoMac.open_recovery_folder() == 0 {
                 voco.bridge.VocoMac.hud_toast(c"无法打开保存文件夹，请检查目录和访问权限")
