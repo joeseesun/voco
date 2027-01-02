@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机授权、最近输入、词典和原生短词匹配结果。
-// [OUTPUT]: 遵守仅本机处理偏好。只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
+// [OUTPUT]: 对外只返回词对和来源，不发送使用统计或应用标识。遵守仅本机处理偏好。只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
 // [POS]: 主线程是词典唯一写入者。请求不借用编辑草稿，不改变历史保留策略。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -100,6 +100,19 @@ fn agent_text(before: str, after: str) -> str needs { voco.bridge.VocoMac } {
 }
 
 // 仅返回尚未收录、可通过手动添加校验的短词。差异不代表用户确认。
+@derive(std.Json)
+struct AgentTerm { wrong:str,right:str,manual:bool }
+@derive(std.Json)
+struct AgentTerms { entries:Vec<AgentTerm> = [] }
+
+fn agent_terms(book:Dictionary) -> str {
+    let result=AgentTerms {}
+    for item in book.entries {
+        result.entries.push(AgentTerm {wrong:item.wrong.clone(),right:item.right.clone(),manual:item.manual})
+    }
+    std.json.encode(result)
+}
+
 fn agent_review(s: AppState) -> str needs { voco.bridge.VocoMac } {
     let candidates = Dictionary {}
     for i in 0..s.history.entries.len() {
@@ -115,7 +128,7 @@ fn agent_review(s: AppState) -> str needs { voco.bridge.VocoMac } {
             candidates.entries.push(LearnedTerm { wrong: pair[0].clone(), right: pair[1].clone() })
         }
     }
-    std.json.encode(candidates)
+    agent_terms(candidates)
 }
 
 fn agent_change(mut s: AppState, req: AgentRequest) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
@@ -153,7 +166,7 @@ fn agent_dispatch(mut s: AppState, data: str) -> str needs { voco.bridge.VocoMac
     }
     if req.op == "history" { return std.json.encode(s.history) }
     if !s.dictionary_readable { return agent_error("词典不可读，原文件已保留。") }
-    if req.op == "pairs" { return std.json.encode(s.dictionary) }
+    if req.op == "pairs" { return agent_terms(s.dictionary) }
     if req.op == "review" { return agent_review(s) }
     if req.op == "suggest" {
         if req.text.is_empty() || req.corrected.is_empty() || req.text.contains("\0") || req.corrected.contains("\0") {
@@ -162,7 +175,7 @@ fn agent_dispatch(mut s: AppState, data: str) -> str needs { voco.bridge.VocoMac
         let pair = agent_text(req.text, req.corrected).split("\t")
         if pair.len() != 2 { return std.json.encode(Dictionary {}) }
         let candidate = LearnedTerm { wrong: pair[0].clone(), right: pair[1].clone() }
-        return std.json.encode(Dictionary { entries: [move candidate] })
+        return agent_terms(Dictionary { entries: [move candidate] })
     }
     if req.op == "apply" {
         if req.text.is_empty() || req.text.contains("\0") { return agent_error("请提供有效文本。") }

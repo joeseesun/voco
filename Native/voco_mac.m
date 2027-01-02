@@ -1,5 +1,5 @@
 // [INPUT]: voco_caption.h 接续同次录音的预览。voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 普通听写预览应用已启用的纠错词对，保留识别原文。支持翻译输入选择 Option 侧键。打开配置目录。拒绝输出超限的 AI 回复。按真实音频帧更新录音状态并拒绝全零样本。菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 复用起录时的受保护输入框检查。语境判断只在录音期间异步请求，停录只读已有结论。普通听写预览应用已启用的纠错词对，保留识别原文。支持翻译输入选择 Option 侧键。打开配置目录。拒绝输出超限的 AI 回复。按真实音频帧更新录音状态并拒绝全零样本。菜单显示收纳篮开合键。同步标注截图范围。录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // 设置窗口仅从标题栏移动。内容拖动交给 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -1129,6 +1129,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic, copy) NSString *pendingSelection;
 @property (nonatomic) BOOL capturing;
 @property (nonatomic) BOOL collectSession;
+@property (nonatomic) BOOL protectedTermSource;
 @property (nonatomic) BOOL annotationSession;
 @property (nonatomic) BOOL outputTabDown;
 - (void)pinCurrent;
@@ -1366,6 +1367,12 @@ static void voco_restore_output_mute(VocoNative *s) {
             [self showRecordingStatus];
         }
         [self updateCaptionAt:now];
+        if (voco_context_due(now) && !vocoLocalOnly && vocoLivePreview &&
+            !self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
+            !self.plan.verbatim && !self.plan.translating && !IsSecureEventInputEnabled() &&
+            !voco_is_terminal_bundle(self.lastFrontBundleId) &&
+            !self.protectedTermSource)
+            voco_context_tick(now,self.lastFrontBundleId.UTF8String ?: "");
         if (self.polish && IsSecureEventInputEnabled()) [self endPolish];
         if (!self.hud.bubble.reviewing) [self.polish tick:now bundle:self.lastFrontBundleId];
         if (now - self.captureStart >= 600) {
@@ -2270,6 +2277,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.sourcePID = 0;
     self.paletteStart=0;
     self.sourceField = self.sourceWindow = nil;
+    self.protectedTermSource = NO;
     self.rawDraft = self.localDraft = self.recognitionHint = self.audioKey = nil;
     BOOL voiceMark = self.voiceAnnotationActive;
     self.collectSession = !voiceMark && g_collect && self.activeTrigger<VocoTriggerTranslate;
@@ -2280,7 +2288,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     if (!vocoLivePreview) return nil;
     if (self.plan.verbatim || self.plan.literal || self.plan.translating ||
         self.pendingSelection.length || self.collectSession || self.annotationSession) return text;
-    return voco_apply_learned(text);
+    return voco_match_terms(text,self.capturing && !self.finishing ? VOCO_PREVIEW : VOCO_DISPLAY,self.lastFrontBundleId);
 }
 - (void)showProcessing:(NSString *)title {
     if (self.annotationSession) {
@@ -2357,6 +2365,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)selectRecordingScene:(NSMenuItem *)item {
     if (!self.capturing || self.finishing || self.sessionId!=[item.representedObject unsignedIntegerValue] ||
         !self.lastFrontBundleId.length || item.tag<0 || item.tag>3 || self.plan.scene==item.tag) return;
+    voco_context_clear();
     self.hud.bubble.scene=self.plan.scene=item.tag;
     self.hud.bubble.needsDisplay=YES;
     voco_push_event(VOCO_EV_SCENE,self.lastFrontBundleId.UTF8String,self.recordingAppName.UTF8String,(int32_t)item.tag);
@@ -2454,6 +2463,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.pendingSelection = nil;
     self.heardSignal = NO;
     self.previewCaption = nil;
+    voco_context_clear();
     self.captionStream = vocoLivePreview ? [VocoCaptionStream new] : nil;
     self.captionPending = NO;
     self.nextCaption = self.captureStart + 0.85;
@@ -2527,6 +2537,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                 self.sourceWindow = CFBridgingRelease(voco_ax_element_attr(field,CFSTR("AXWindow")));
             }
             BOOL inspect = !vocoLocalOnly && trigger < VocoTriggerTranslate && !voco_is_protected_ax(field);
+            self.protectedTermSource = !inspect;
             NSString *selection = inspect && field ? voco_ax_string_attr(field, kAXSelectedTextAttribute) : nil;
             NSString *sel = [selection stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (sel.length > 0 && sel.length <= 8000) {
@@ -2893,7 +2904,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)prepareTranscript:(NSString *)clean {
     NSUInteger sid = self.sessionId;
     self.rawDraft = clean;
-    NSString *corrected = voco_apply_learned(clean);
+    NSString *corrected = voco_match_terms(clean,VOCO_FINAL,self.lastFrontBundleId);
     NSString *text = g_organize && self.plan.scene!=1 && self.plan.scene!=3 ? voco_organize(corrected) : corrected;
     voco_push_event(VOCO_EV_PREPARE,text.UTF8String,self.lastFrontBundleId.UTF8String,(int32_t)sid);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),dispatch_get_main_queue(), ^{
@@ -3130,6 +3141,7 @@ void voco_sync_input(const char *uid, const char *name, int32_t preview) {
     }
     vocoLivePreview = preview != 0;
     if (changed && g_native.capturing && !g_native.finishing) {
+        voco_context_clear();
         g_native.previewCaption = nil;
         g_native.captionStream = vocoLivePreview ? [VocoCaptionStream new] : nil;
         g_native.captionOffset = g_native.captureBuffer.byteCount;
@@ -3339,6 +3351,13 @@ void voco_sync_history_json(const char *json_lines) {
     for (NSString *key in g_waiting_history.allKeys) {
         if ([g_history_items containsObject:g_waiting_history[key]]) voco_drop_recording(key);
     }
+}
+
+int32_t voco_term_answer(int32_t ticket, int32_t mask) {
+    if (!g_native.capturing || g_native.finishing || vocoLocalOnly || !vocoLivePreview) return 0;
+    if (!voco_context_reply(ticket,mask)) return 0;
+    if (mask>0 && !g_native.hud.bubble.reviewing) [g_native showRecordingStatus];
+    return 1;
 }
 
 int32_t voco_agent_text(const char *before, const char *after, char *out, int32_t cap) {

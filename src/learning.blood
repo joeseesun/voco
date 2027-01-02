@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 历史选词保存成功或取消后回到最近输入。独立导入或导出纠错词对。界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。忽略空白选区，保留已填词。
+// [OUTPUT]: 逐词保存应用方式、来源和使用统计。撤销不改无关词对。历史选词保存成功或取消后回到最近输入。独立导入或导出纠错词对。界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。忽略空白选区，保留已填词。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -9,6 +9,14 @@ pub struct LearnedTerm {
     pub wrong: str
     pub right: str
     pub manual: bool = false
+    pub mode: str = "smart"
+    pub suggested: bool = false
+    pub uses: u64 = 0
+    pub last_used: str = ""
+    pub last_app: str = ""
+    pub last_scene: str = ""
+    pub repeats: u64 = 0
+    pub reversals: u64 = 0
 }
 
 @derive(std.Json)
@@ -43,12 +51,15 @@ fn manual_wins(rules: Vec<voco.core.VocabReplacement>, wrong: str, right: str) -
 fn active_dictionary(s: AppState) -> str {
     if s.dictionary.entries.is_empty() { return "" }
     let rules = voco.core.parse_vocab_replacements(s.cfg.asr_terms)
-    let active = Dictionary {}
+    let active = ActiveTerms {}
     for i in 0..s.dictionary.entries.len() {
         let term = s.dictionary.entries[i]
+        if term.mode == "off" { continue }
+        let judge=needs_context(term)
+        if judge && !can_judge(s.cfg) { continue }
         if !term.manual && (!s.cfg.auto_learn || manual_conflict(s.dictionary, term.wrong, term.right)) { continue }
         if !manual_wins(rules, term.wrong, term.right) {
-            active.entries.push(LearnedTerm { wrong: term.wrong.clone(), right: term.right.clone(), manual: term.manual })
+            active.entries.push(ActiveTerm { wrong:term.wrong.clone(), right:term.right.clone(), manual:term.manual, judge })
         }
     }
     if active.entries.is_empty() { return "" }
@@ -65,7 +76,7 @@ fn revise_dictionary(book: Dictionary, wrong: str, right: str) -> Dictionary {
         let old = book.entries[i]
         if old.manual {
             manual_count += 1
-            next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone(), manual: true })
+            next.entries.push(old.clone())
         }
     }
     for i in 0..book.entries.len() {
@@ -80,7 +91,9 @@ fn revise_dictionary(book: Dictionary, wrong: str, right: str) -> Dictionary {
         if old.manual || old.wrong == wrong || (!right.is_empty() && old.wrong == right) { continue }
         if next.entries.len() >= manual_count + 256 { break }
         let word = if !right.is_empty() && !undo && old.right == wrong { right.clone() } else { old.right.clone() }
-        next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: move word })
+        let item = old.clone()
+        item.right = move word
+        next.entries.push(move item)
     }
     move next
 }
@@ -90,9 +103,32 @@ fn change_dictionary(mut s: AppState, wrong: str, right: str) needs { voco.bridg
     if !right.is_empty() {
         if !s.cfg.auto_learn || manual_wins(voco.core.parse_vocab_replacements(s.cfg.asr_terms),wrong,right) { return }
     }
+    for i in 0..s.dictionary.entries.len() {
+        let entry = s.dictionary.entries[i]
+        if entry.wrong==right && entry.right==wrong && entry.manual {
+            let next=s.dictionary.clone()
+            next.entries[i].reversals += 1
+            save_terms(mut s,move next)
+            return
+        }
+        if entry.wrong==wrong && entry.right==right {
+            s.dictionary.entries[i].repeats += 1
+            s.smart.dirty = true
+            return
+        }
+    }
     if manual_conflict(s.dictionary, wrong, right) { return }
     let next = revise_dictionary(s.dictionary,wrong,right)
+    let fresh = !right.is_empty() && (for item in next.entries {
+        if item.wrong == wrong && item.right == right { break true }
+    } else { false })
+    let previous = s.dictionary.clone()
     save_terms(mut s, move next)
+    if fresh && !s.dictionary_write_failed {
+        remember_undo(mut s,move previous,"已学会 $wrong → $right")
+    } else if !right.is_empty() && previous.entries.len()>s.dictionary.entries.len() && !s.dictionary_write_failed {
+        remember_undo(mut s,move previous,"不再自动替换 $right")
+    }
 }
 
 fn save_terms(mut s: AppState, move next: Dictionary) needs { voco.bridge.VocoMac, std.sys.Env } {
@@ -106,6 +142,9 @@ fn save_terms(mut s: AppState, move next: Dictionary) needs { voco.bridge.VocoMa
     s.dictionary_write_failed = !ok
     if ok {
         s.dictionary = move next
+        s.smart.dirty = false
+        s.smart.undo = .None
+        s.smart.feedback = ""
         sync_native(s)
     }
 }
@@ -138,7 +177,9 @@ pub struct TermPad {
 pub enum TermSource { All, Learned, Manual }
 
 pub struct TermEditor {
+    pub more:bool = false
     pub source: TermSource = .All
+    pub mode: str = "smart"
     pub adding: bool = false
     pub batch: bool = false
     pub pad: Option<TermPad> = .None
@@ -169,6 +210,7 @@ fn close_term_editor(mut s: AppState, saved: bool) {
 }
 
 pub enum TermAction {
+    More
     Transfer(bool)
     Add
     Batch
@@ -176,6 +218,8 @@ pub enum TermAction {
     Pad(ui.EditorChange)
     Search(str)
     Filter(TermSource)
+    Mode(str)
+    Smart(SmartAction)
     Open(u64, bool)
     Wrong(str)
     Right(str)
@@ -267,11 +311,17 @@ fn plan_terms(s: AppState, draft: TermEditor, mut next: Dictionary) -> str {
     let err = collect_terms(draft, voco.core.parse_vocab_replacements(s.cfg.asr_terms), mut next)
     if !err.is_empty() { return err }
     let n = next.entries.len()
+    for i in 0..n { next.entries[i].mode = draft.mode.clone() }
     let found = draft.adding
     let manual_count = n
     for i in 0..s.dictionary.entries.len() {
         let old = s.dictionary.entries[i]
         if !draft.adding && old.wrong == draft.original && old.right == draft.previous {
+            if !draft.removing && n==1 && next.entries[0].wrong==old.wrong && next.entries[0].right==old.right {
+                if !old.manual { manual_count-=1 }
+                next.entries[0]=old.clone()
+                next.entries[0].mode=draft.mode.clone()
+            }
             found = true
             continue
         }
@@ -286,7 +336,7 @@ fn plan_terms(s: AppState, draft: TermEditor, mut next: Dictionary) -> str {
         } else { false }
         if replaced { continue }
         if old.manual { manual_count += 1 }
-        next.entries.push(LearnedTerm { wrong: old.wrong.clone(), right: old.right.clone(), manual: old.manual })
+        next.entries.push(old.clone())
     }
     if !found { return "这组词对已变化，请取消后重新选择。" }
     if manual_count > 256 && !draft.removing { return "手动词对最多 256 组，请先移除不用的词对。" }
@@ -304,7 +354,9 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
     s.terms.notice = ""
     match move action {
         .Add => s.terms = TermEditor { adding: true, source: s.terms.source, search: s.terms.search.clone() }
-        .Transfer(_) => ()
+        .More => s.terms.more = !s.terms.more
+        .Transfer(_) | .Smart(_) => ()
+        .Mode(mode) => if valid_mode(mode) { s.terms.mode = move mode }
         .Batch => start_pad(mut s, "", true)
         .FromHistory(i) => {
             if i >= s.history.entries.len() { return }
@@ -336,7 +388,7 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
             let pair = s.dictionary.entries[i]
             s.terms = TermEditor {
                 source: s.terms.source, search: s.terms.search.clone(), removing,
-                original: pair.wrong.clone(), previous: pair.right.clone(),
+                mode: pair.mode.clone(), original: pair.wrong.clone(), previous: pair.right.clone(),
                 wrong: pair.wrong.clone(), right: pair.right.clone()
             }
         }
@@ -347,8 +399,10 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
     }
 }
 
-fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.VocoMac, std.sys.Env } {
+fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     if !s.dictionary_readable { return }
+    if action is .Transfer(_) || action is .Smart(_) { s.terms.more=false }
+    if action is .Smart(smart) { smart_action(mut s,smart); return }
     if action is .Transfer(save) {
         let message = exchange_pairs(mut s,save)
         s.terms.notice = move message
@@ -420,6 +474,19 @@ test "旧词默认自动，手动规则接管同名词，暂停学习和反向�
     assert(!edit_dictionary(s, mut again).is_empty())
 }
 
+test "只改应用方式保留学习来源，已确认词对满额仍可暂停自动词" {
+    let s=AppState {}
+    s.dictionary.entries.push(LearnedTerm { wrong:"维扣",right:"Voco",uses:3 })
+    for i in 0..256 { s.dictionary.entries.push(LearnedTerm {wrong:"词语$i",right:"术语$i",manual:true}) }
+    update_term_draft(mut s,.Open(0,false))
+    update_term_draft(mut s,.Mode("off"))
+    let result=Dictionary {}
+    assert(edit_dictionary(s,mut result).is_empty())
+    assert(!result.entries[0].manual && result.entries[0].uses==3 && result.entries[0].mode=="off")
+    s.dictionary=move result
+    assert(!active_dictionary(s).contains("维扣"))
+}
+
 test "批量校验箭头、表格、空行和冲突，错误行不改原词典" {
     let s = AppState {}
     start_pad(mut s, "维可 → Voco\n乔母\t乔木\n\n克劳德=>Claude，机皮贴->GPT-5", true)
@@ -456,6 +523,24 @@ test "词对跨进程保存自动学习、历史纠错和暂停替换" {
             update_terms(mut s,.Right("乔木"))
             update_terms(mut s,.Commit)
             assert(s.tab is .History && s.edit_history_search=="联系" && s.history.entries[0]=="请联系乔母")
+            s.history.save("请打开 codeex")
+            smart_action(mut s,.Review)
+            assert(s.smart.review.lines.len()==2 && s.smart.review.job.ticket==0)
+            s.smart.review.job=new_request(mut s)
+            let body="{\"choices\":[{\"message\":{\"content\":\"{\\\"entries\\\":[{\\\"wrong\\\":\\\"codeex\\\",\\\"right\\\":\\\"Codex\\\"}]}\"}}]}"
+            let ticket=s.smart.review.job.ticket
+            assert(finish_smart(mut s,ticket,body,"200"))
+            assert(s.smart.review.items.len()==1 && s.smart.review.items[0].count==1)
+            smart_action(mut s,.Pick(0))
+            smart_action(mut s,.Apply)
+            assert(s.dictionary.entries.len()==2)
+            smart_action(mut s,.Pick(0))
+            smart_action(mut s,.Apply)
+            assert(s.dictionary.entries.len()==3 && s.dictionary.entries[2].suggested)
+            smart_action(mut s,.Undo)
+            assert(s.dictionary.entries.len()==2)
+            note_terms(mut s,"维可","01-01 10:02\ndemo")
+            smart_tick(mut s)
         } else {
             let .Some(saved) = read_dictionary() else { assert(false); return }
             s.dictionary = move saved

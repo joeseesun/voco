@@ -1,5 +1,5 @@
 // [INPUT]: 原生面板提供 UTF-8 文件，读取已保存的词对和场景词典。
-// [OUTPUT]: 保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
+// [OUTPUT]: 备份隔离本机使用记录。导入仅保留词对、来源和应用方式。保留旧词典的条目顺序。生成独立备份，校验合并计划。冲突时整批不写。
 // [POS]: 复用 save_terms 和 store_writing，不迁移应用路径和服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -59,7 +59,9 @@ fn merge_pairs(mut book: Dictionary, incoming: Dictionary, terms: str) -> str {
         if duplicate { continue }
         if manual_wins(rules,a,b) { return "「$a」与常用词冲突，未导入" }
         if pair.manual { manual += 1 }
-        book.entries.push(LearnedTerm { wrong:a.clone(),right:b.clone(),manual:pair.manual })
+        if !valid_mode(pair.mode) { return "词对应用方式无效" }
+        let row=LearnedTerm { wrong:a.clone(),right:b.clone(),manual:pair.manual,mode:pair.mode.clone(),suggested:pair.suggested && pair.manual }
+        book.entries.push(move row)
         if manual>256 || book.entries.len()-manual>256 { return "超过手动或自动词对上限，未导入" }
     }
     ""
@@ -67,7 +69,15 @@ fn merge_pairs(mut book: Dictionary, incoming: Dictionary, terms: str) -> str {
 
 fn exchange_pairs(mut s: AppState, save: bool) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
     if save && s.dictionary.entries.is_empty() { return "还没有词对" }
-    let stored = std.json.encode_pretty(s.dictionary)
+    // 备份保留词对及策略，排除本机应用、时间和使用记录。
+    let exported=Dictionary {}
+    if save {
+        for pair in s.dictionary.entries {
+            exported.entries.push(LearnedTerm {wrong:pair.wrong.clone(),right:pair.right.clone(),
+                manual:pair.manual,mode:pair.mode.clone(),suggested:pair.suggested})
+        }
+    }
+    let stored = std.json.encode_pretty(if save { move exported } else { s.dictionary.clone() })
     let .Some(data) = lexicon_file(if save { stored } else { "" }) else { return "" }
     if data.is_empty() { return "读写失败，请检查文件和大小（小于 1 MB）" }
     if save { return data }

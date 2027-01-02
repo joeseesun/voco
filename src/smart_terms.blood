@@ -1,0 +1,370 @@
+// [INPUT]: 读取词对、当前应用、已授权的命中句子与用户预览的历史原文。
+// [OUTPUT]: 模型只选择编号。历史建议逐条验证，确认后整批落盘，支持一次撤销。
+// [POS]: 沿用 UI HTTP 票据。听写不等待网络。命中统计在空闲时写入本机。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(std.Json)
+struct ActiveTerm { wrong:str, right:str, manual:bool, judge:bool }
+@derive(std.Json)
+struct ActiveTerms { entries: Vec<ActiveTerm> = [] }
+
+@derive(Copy)
+pub enum SmartAction { Consent, Enable, Review, Analyze, Pick(u64), Apply, Cancel, Undo }
+
+pub struct TermSuggestion {
+    pub wrong:str
+    pub right:str
+    pub example:str
+    pub count:u64
+    pub picked:bool = true
+}
+
+pub struct TermReview {
+    pub open:bool = false
+    pub consent:bool = false
+    pub job:UiRequest = UiRequest {}
+    pub lines:Vec<str> = []
+    pub items:Vec<TermSuggestion> = []
+    pub message:str = ""
+}
+
+pub struct SmartTerms {
+    pub review:TermReview = TermReview {}
+    pub feedback:str = ""
+    pub undo:Option<Dictionary> = .None
+    pub dirty:bool = false
+    job:UiRequest = UiRequest {}
+    ticket:i32 = 0
+    count:u64 = 0
+}
+
+fn valid_mode(mode:str) -> bool {
+    mode=="smart" || mode=="always" || mode=="off"
+}
+
+// 大小写、重复字母和已确认的跨语种音译可以本机处理。其余同形词交给语境判断。
+fn needs_context(term:LearnedTerm) -> bool {
+    if term.mode!="smart" { return false }
+    if term.wrong.is_empty() || term.right.is_empty() { return true }
+    let a=std.text.ascii_lower_str(term.wrong)
+    let b=std.text.ascii_lower_str(term.right)
+    if a==b { return false }
+    if term.reversals>0 { return true }
+    let left=voco.core.is_spelling_word(a)
+    let right=voco.core.is_spelling_word(b)
+    if left && right {
+        // 大小写一致且只错一个字母的首字母大写专名，如 Voko → Voco。
+        if a.len()==b.len() && a.len()>=4 && term.wrong.byte(0)!=a.byte(0) && term.wrong.byte(0)==term.right.byte(0) {
+            let differences=0u64
+            for i in 0..a.len() { if a.byte(i)!=b.byte(i) { differences+=1 } }
+            if differences==1 { return false }
+        }
+        let longer=if a.len()>b.len() { a.clone() } else { b.clone() }
+        let shorter=if a.len()>b.len() { b } else { a }
+        if longer.len()==shorter.len()+1 {
+            for i in 1..longer.len() {
+                if longer.byte(i)==longer.byte(i-1) && longer[0..i]==shorter[0..i] && longer[i+1..longer.len()]==shorter[i..shorter.len()] { return false }
+            }
+        }
+        return true
+    }
+    if left || right {
+        if term.suggested || left || a.len()>15 { return true }
+        // 普通名词映射为外语品牌时仍可能是字面含义。
+        for noun in ["苹果","窗口","云","鼠标","光标","飞书","豆包","微信","字节","小米"] {
+            if a==noun { return true }
+        }
+        return false
+    }
+    term.suggested || (term.manual && term.wrong.len()<=3)
+}
+
+@derive(std.Json)
+struct Choice {
+    wrong:str
+    right:str
+    confirmations:u64
+    reversals:u64
+    same_app:bool
+    same_scene:bool
+}
+@derive(std.Json)
+struct ContextRequest { text:str, scene:str, candidates:Vec<Choice> = [] }
+@derive(std.Json)
+struct Verdict { replace:Vec<u64> }
+
+fn decision_bits(reply:str, count:u64) -> i32 {
+    let result=std.json.decode<Verdict>(reply) catch { std.json.Bad { .. } => return 0 }
+    if count>12 || result.replace.len()>count { return 0 }
+    let mask=0i32
+    for i in result.replace {
+        if i>=count { return 0 }
+        let bit=1i32<<i.to_i32()
+        if (mask & bit)!=0 { return 0 }
+        mask=mask | bit
+    }
+    mask
+}
+
+fn can_judge(cfg:voco.config.AppConfig) -> bool {
+    cfg.semantic_terms && !cfg.local_only && cfg.live_preview && !cfg.default_provider.starts_with("cli-")
+}
+
+fn start_judgment(mut s:AppState, ticket:i32, text:str, info:str) needs { voco.bridge.VocoMac } {
+    if !can_judge(s.cfg) || text.is_empty() || text.len()>2048 || voco.bridge.VocoMac.term_answer(ticket,-1)==0 { return }
+    let parts=info.split("\n")
+    if parts.len()<2 || parts.len()>13 { return }
+    let bid=parts[0]
+    let packet=ContextRequest { text:text.clone(),scene:app_scene(s.writing,bid,s.cfg.app_aware) }
+    for index in 1..parts.len() {
+        for term in s.dictionary.entries {
+            if parts[index]!=term.wrong || !needs_context(term) { continue }
+            packet.candidates.push(Choice {
+                wrong:term.wrong.clone(),right:term.right.clone(),confirmations:term.repeats,
+                reversals:term.reversals,same_app:!bid.is_empty() && bid==term.last_app,
+                same_scene:!term.last_scene.is_empty() && packet.scene==term.last_scene
+            })
+            break
+        }
+    }
+    if packet.candidates.len()+1!=parts.len() { return }
+    let .Ok(req)=prepare_ai_http(s.cfg,.JudgeTerms,std.json.encode(packet),"","") else { return }
+    let job=new_request(mut s)
+    job.anthropic=req.proto=="anthropic"
+    s.smart.job=job
+    s.smart.ticket=ticket
+    s.smart.count=packet.candidates.len()
+    voco.bridge.ui_http(job.ticket,req.url,req.headers,req.body)
+}
+
+fn note_terms(mut s:AppState, words:str, detail:str) {
+    let meta=detail.split("\n")
+    if meta.is_empty() { return }
+    for word in words.split("\n") {
+        for i in 0..s.dictionary.entries.len() {
+            if s.dictionary.entries[i].wrong!=word { continue }
+            s.dictionary.entries[i].uses+=1
+            s.dictionary.entries[i].last_used=meta[0].clone()
+            if meta.len()>1 {
+                s.dictionary.entries[i].last_app=meta[1].clone()
+                s.dictionary.entries[i].last_scene=app_scene(s.writing,meta[1],s.cfg.app_aware)
+            }
+            s.smart.dirty=true
+            break
+        }
+    }
+}
+
+fn smart_tick(mut s:AppState) needs { voco.bridge.VocoMac, std.sys.Env } {
+    if s.smart.dirty && s.dictionary_readable && (voco.bridge.VocoMac.get_status_code() & 56)==0 {
+        let json=std.json.encode_pretty(s.dictionary)
+        voco.bridge.with_cstr(dictionary_path()) { pc =>
+            voco.bridge.with_cstr(json) { jc =>
+                s.dictionary_write_failed=voco.bridge.VocoMac.save_dictionary(pc,jc)==0
+            }
+        }
+        s.smart.dirty=false
+    }
+    if s.smart.review.job.ticket!=0 && std.perf.now_ns()-s.smart.review.job.started>20_000_000_000 {
+        s.smart.review.job=UiRequest {}
+        s.smart.review.message="分析超时，请重试。"
+    }
+}
+
+fn remember_undo(mut s:AppState, move previous:Dictionary, feedback:str) {
+    s.smart.undo=.Some(move previous)
+    s.smart.feedback=feedback.clone()
+}
+
+fn smart_action(mut s:AppState, action:SmartAction) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    match action {
+        .Consent => {
+            if s.cfg.semantic_terms { set_judge(mut s,false) }
+            else { s.smart.review=TermReview { open:true,consent:true } }
+        }
+        .Enable => if s.smart.review.consent { set_judge(mut s,true) }
+        .Cancel => s.smart.review=TermReview {}
+        .Review => {
+            let review=TermReview { open:true }
+            let size=0u64
+            for index in 0..s.history.entries.len() {
+                let entry=if index<s.history.originals.len() && !s.history.originals[index].trim().is_empty() {
+                    s.history.originals[index].clone()
+                } else { s.history.entries[index].clone() }
+                if entry.trim().is_empty() || entry.len()>768 { continue }
+                if review.lines.len()>=50 || size+entry.len()>12000 { break }
+                size+=entry.len()
+                review.lines.push(move entry)
+            }
+            s.smart.review=move review
+        }
+        .Analyze => start_review(mut s)
+        .Pick(i) => if i<s.smart.review.items.len() {
+            s.smart.review.items[i].picked=!s.smart.review.items[i].picked
+        }
+        .Apply => apply_review(mut s)
+        .Undo => {
+            let .Some(old)=s.smart.undo else { return }
+            let previous=old.clone()
+            for i in 0..previous.entries.len() {
+                for item in s.dictionary.entries {
+                    if item.wrong==previous.entries[i].wrong && item.right==previous.entries[i].right {
+                        previous.entries[i]=item.clone()
+                        break
+                    }
+                }
+            }
+            save_terms(mut s,move previous)
+            if !s.dictionary_write_failed { s.terms.notice="已撤销本次学词。" }
+        }
+    }
+}
+
+fn set_judge(mut s:AppState, enabled:bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let next=s.cfg.clone()
+    next.semantic_terms=enabled
+    if commit_config(mut s,move next) {
+        s.smart.review=TermReview {}
+        s.smart.job=UiRequest {}
+        sync_native(s)
+    } else { s.terms.notice="设置保存失败。" }
+}
+
+fn start_review(mut s:AppState) needs { voco.bridge.VocoMac } {
+    if !s.smart.review.open || s.smart.review.consent || s.smart.review.job.ticket!=0 || s.smart.review.lines.is_empty() { return }
+    if s.cfg.local_only || s.cfg.default_provider.starts_with("cli-") {
+        s.smart.review.message="请先关闭仅本机处理，并选择文本 API。"
+        return
+    }
+    let .Ok(req)=prepare_ai_http(s.cfg,.MineTerms,std.json.encode(s.smart.review.lines),"","") else {
+        s.smart.review.message="请先在模型与连接中配置文本服务。"
+        return
+    }
+    let job=new_request(mut s)
+    job.anthropic=req.proto=="anthropic"
+    s.smart.review.job=job
+    s.smart.review.message="正在分析，取消后丢弃结果。"
+    voco.bridge.ui_http(job.ticket,req.url,req.headers,req.body)
+}
+
+fn finish_smart(mut s:AppState, ticket:i32, body:str, info:str) -> bool needs { voco.bridge.VocoMac } {
+    if ticket<=0 { return false }
+    if ticket==s.smart.job.ticket {
+        let job=s.smart.job
+        s.smart.job=UiRequest {}
+        if can_judge(s.cfg) && std.perf.now_ns()-job.started<3_000_000_000 {
+            if parse_ui_reply(job,body,info,false) is .Ok(reply) {
+                let mask=decision_bits(reply,s.smart.count)
+                let _=voco.bridge.VocoMac.term_answer(s.smart.ticket,mask)
+            }
+        }
+        return true
+    }
+    if ticket!=s.smart.review.job.ticket { return false }
+    let job=s.smart.review.job
+    s.smart.review.job=UiRequest {}
+    if s.cfg.local_only { s.smart.review=TermReview {}; return true }
+    match parse_ui_reply(job,body,info,false) {
+        .Ok(reply) => review_candidates(mut s,reply)
+        .Err(_) => s.smart.review.message="分析失败，请检查文本服务并重试。"
+    }
+    true
+}
+
+@derive(std.Json)
+struct Proposal { wrong:str, right:str }
+@derive(std.Json)
+struct Proposals { entries:Vec<Proposal> }
+
+fn suggestion_word(word:str) -> bool {
+    if word.len()<2 || word.len()>48 { return false }
+    for i in 0..word.len() {
+        let c=word.byte(i)
+        if c<128 && !(c>=65 && c<=90) && !(c>=97 && c<=122) && c!=32 { return false }
+    }
+    true
+}
+
+fn review_candidates(mut s:AppState, raw:str) {
+    let data=std.json.decode<Proposals>(raw) catch { std.json.Bad { .. } => { s.smart.review.message="返回格式无效，请重试。"; return } }
+    s.smart.review.items.clear()
+    let incoming=Dictionary {}
+    let rules=voco.core.parse_vocab_replacements(s.cfg.asr_terms)
+    for pair in data.entries {
+        if s.smart.review.items.len()>=12 { break }
+        let a=pair.wrong.trim()
+        let b=pair.right.trim()
+        if !suggestion_word(a) || !suggestion_word(b) { continue }
+        let count=0u64
+        let example=""
+        for line in s.smart.review.lines {
+            if line.contains(a) { count+=1; if example.is_empty() { example=line.clone() } }
+        }
+        if count==0 || manual_conflict(s.dictionary,a,b) { continue }
+        if for old in s.dictionary.entries { if old.wrong==a || old.right==a || old.wrong==b { break true } } else { false } { continue }
+        if !append_manual(mut incoming,a,b,rules).is_empty() { continue }
+        s.smart.review.items.push(TermSuggestion { wrong:a.clone(),right:b.clone(),example:move example,count })
+    }
+    let n=s.smart.review.items.len()
+    s.smart.review.message=if n==0 { "没有发现新的可靠词对。" } else { "发现 $n 组候选，取消勾选可忽略。" }
+}
+
+fn apply_review(mut s:AppState) needs { voco.bridge.VocoMac, std.sys.Env } {
+    let next=s.dictionary.clone()
+    let count=0u64
+    for row in s.smart.review.items {
+        if !row.picked { continue }
+        let draft=TermEditor { adding:true,wrong:row.wrong.clone(),right:row.right.clone() }
+        let check=Dictionary {}
+        let error=plan_terms(s,draft,mut check)
+        if !error.is_empty() || check.entries.len()<=s.dictionary.entries.len() {
+            s.smart.review.message="词典已有变化，请重新分析。"
+            return
+        }
+        next.entries.push(LearnedTerm {wrong:row.wrong.clone(),right:row.right.clone(),manual:true,suggested:true})
+        count+=1
+    }
+    if count==0 { s.smart.review.message="请至少选择一组。"; return }
+    if term_hits(next,"",.Manual).len()>256 { s.smart.review.message="手动词对已达上限。"; return }
+    let previous=s.dictionary.clone()
+    save_terms(mut s,move next)
+    if !s.dictionary_write_failed {
+        s.smart.review=TermReview {}
+        s.terms=TermEditor {}
+        remember_undo(mut s,move previous,"AI 学词已添加 $count 组")
+    }
+}
+
+test "语境判断只接受有效编号，授权和服务开关独立生效" {
+    assert(decision_bits("{\"replace\":[0,2]}",3)==5)
+    for raw in ["{}","null","{\"replace\":[2]}","{\"replace\":[0,0]}","{\"replace\":[-1]}","{\"replace\":[]}"] {
+        assert(decision_bits(raw,2)==0)
+    }
+    let s=AppState {}
+    assert(!can_judge(s.cfg))
+    s.cfg.default_provider="deepseek"
+    s.cfg.semantic_terms=true
+    s.cfg.live_preview=true
+    assert(can_judge(s.cfg))
+    s.cfg.local_only=true
+    assert(!can_judge(s.cfg))
+    s.cfg.local_only=false
+    s.cfg.default_provider="cli-demo"
+    assert(!can_judge(s.cfg))
+    s.cfg.default_provider="deepseek"
+    s.cfg.live_preview=false
+    assert(!can_judge(s.cfg))
+    assert(needs_context(LearnedTerm {wrong:"cloud",right:"claude",manual:true}))
+    assert(!needs_context(LearnedTerm {wrong:"cloud",right:"claude",mode:"always"}))
+    assert(!needs_context(LearnedTerm {wrong:"codeex",right:"Codex"}))
+    assert(!needs_context(LearnedTerm {wrong:"Github",right:"GitHub"}))
+    assert(!needs_context(LearnedTerm {wrong:"Typeles",right:"Typeless"}))
+}
+
+test "学词建议必须来自已展示的原句，重复项和地址不能写入" {
+    let s=AppState {}
+    s.smart.review.lines=["打开 codeex", "codeex 示例", "demo.com"]
+    review_candidates(mut s,"{\"entries\":[{\"wrong\":\"codeex\",\"right\":\"Codex\"},{\"wrong\":\"codeex\",\"right\":\"Codex\"},{\"wrong\":\"虚构\",\"right\":\"Claude\"},{\"wrong\":\"demo.com\",\"right\":\"Claude\"}]}")
+    assert(s.smart.review.items.len()==1 && s.smart.review.items[0].count==2)
+}

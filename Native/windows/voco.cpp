@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 记录访问模式和处理来源。按会话保存首帧与信号状态。同步标注截图范围。接收后台截图结果。保存起录时的应用模型和场景。按会话保存写作风格请求与聊天标点偏好。接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [OUTPUT]: 分开预览原文和纠错显示稿。记录访问模式和处理来源。按会话保存首帧与信号状态。同步标注截图范围。接收后台截图结果。保存起录时的应用模型和场景。按会话保存写作风格请求与聊天标点偏好。接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -162,7 +162,7 @@ struct Session {
     string raw, draft, selection, bundle;
     size_t nextCheckpoint = 30*16000;
     int route = 0;
-    string recordingTitle, caption, captionPrefix;
+    string recordingTitle, caption, captionPrefix, displayCaption;
     string health = "正在连接麦克风…";
     double frameAt = 0, nonzeroAt = 0;
     size_t nextCaption = 16000, lastVoice = 0, captionOffset = 0;
@@ -265,6 +265,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.offlineModel = backend == 3;
     if (!enabled || !learn)
         recent = {};
+    voco_context_clear();
     cfg.dictionary = parse(learned);
     cfg.proxy = proxy;
     if (!enabled && current.phase != Session::Idle)
