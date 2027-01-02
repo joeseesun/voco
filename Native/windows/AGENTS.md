@@ -3,7 +3,7 @@
 
 - voco.cpp 本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。换键时清除待定手势。编译单元。实现 Blood ABI、状态位、事件队列和任务回收。关闭学习时清除观察范围。
 - system.hpp 从 Windows 凭据管理器、WIC 和文件系统读取数据。按剪贴板版本复制。保存收纳与恢复文件。导出 Markdown 与 PDF。
-- services.hpp 按票据交还界面查询。用 WinHTTP 执行用户选择的文本和转写请求。
+- services.hpp Windows 不发送录音中的预览文字。按票据交还界面查询。用 WinHTTP 执行用户选择的文本和转写请求。
 - reading.hpp 注册朗读键。按段控制系统语音和九种云端服务。
 - tiny.hpp 校验 TinyASR 模型。Rust C 接口读取 VAD、常用词和音频。
 - models.hpp 校验 Whisper 归档。向用户目录安装两个档位。

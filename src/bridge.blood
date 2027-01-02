@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生 C 接口、事件队列、LocalEngine 和 AiHttpRequest。
-// [OUTPUT]: 打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [OUTPUT]: 按事件 36 的编号传回预览请求。打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
 // [POS]: 连接设置、标注、收纳与原生窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.bridge
@@ -40,6 +40,7 @@ pub const EV_UI_HTTP: i32 = 32
 pub const EV_CRISP_JSON: i32 = 33
 pub const EV_UPDATER: i32 = 34
 pub const EV_INPUT: i32 = 35
+pub const EV_LIVE_POLISH: i32 = 36
 
 pub extern service VocoMac {
     fn shelf_open() = "voco_shelf_open"
@@ -99,6 +100,7 @@ pub extern service VocoMac {
     fn poll_event(@ptr out_a: [u8], cap_a: i32, @ptr out_b: [u8], cap_b: i32, mut out_int: i32) -> i32 = "voco_poll_event"
     fn complete_ai(text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_ai"
     fn complete_ai_for_session(session_id: i32, text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_ai_for_session"
+    fn preview_http(ticket: i32, url: std.ffi.CStr, headers: std.ffi.CStr, body: std.ffi.CStr) = "voco_preview_http"
     fn ai_http_async(
         session_id: i32,
         url: std.ffi.CStr,
@@ -334,6 +336,16 @@ pub struct AiHttpRequest {
     pub headers: str
     pub body: str
     pub proto: str
+}
+
+pub fn preview_http(ticket: i32, request: AiHttpRequest) needs { VocoMac } {
+    with_cstr(request.url) { uc =>
+        with_cstr(request.headers) { hc =>
+            with_cstr(request.body) { bc =>
+                VocoMac.preview_http(ticket, uc, hc, bc)
+            }
+        }
+    }
 }
 
 pub fn ai_http_async(session_id: i32, request: AiHttpRequest, fallback_text: str, timeout_sec: i32) needs { VocoMac } {

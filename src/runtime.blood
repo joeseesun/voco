@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
+// [OUTPUT]: 仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -41,11 +41,33 @@ fn rate_from_idx(idx: u64) -> f64 {
     }
 }
 
+fn preview_mode(s: AppState) -> i32 {
+    if !s.cfg.live_preview { return 0 }
+    if s.platform is .Mac && s.cfg.live_polish && !s.cfg.default_provider.is_empty() && !s.cfg.default_provider.starts_with("cli-") { return 2 }
+    1
+}
+
+test "AI 预览必须主动启用，关闭字幕和选择命令行工具时不发请求" {
+    let s = AppState { platform: .Mac }
+    s.cfg.default_provider = "deepseek"
+    assert(preview_mode(s) == 1)
+    s.cfg.live_polish = true
+    assert(preview_mode(s) == 2)
+    s.platform = .Windows
+    assert(preview_mode(s) == 1)
+    s.platform = .Mac
+    s.cfg.live_preview = false
+    assert(preview_mode(s) == 0)
+    s.cfg.live_preview = true
+    s.cfg.default_provider = "cli-agent"
+    assert(preview_mode(s) == 1)
+}
+
 fn sync_native(s: AppState) needs { voco.bridge.VocoMac } {
     sync_read_key(s.cfg.read_hotkey)
     voco.bridge.with_cstr(s.cfg.mic_uid) { uid =>
         voco.bridge.with_cstr(s.cfg.mic_name) { name =>
-            voco.bridge.VocoMac.sync_input(uid, name, if s.cfg.live_preview { 1 } else { 0 })
+            voco.bridge.VocoMac.sync_input(uid, name, preview_mode(s))
         }
     }
     let output = match output_mode(s.cfg) {
@@ -287,6 +309,22 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
         if kind < 0 {
             a_buf = Vec.filled((-kind).to_u64(), 0)
             b_buf = Vec.filled((-kind).to_u64(), 0)
+            continue
+        }
+        if kind == voco.bridge.EV_LIVE_POLISH {
+            let ctx = voco.core.app_context_category(event_text(b_buf))
+            if preview_mode(s) == 2 && ctx != "code" {
+                let draft = local_draft(s.cfg, event_text(a_buf), ctx)
+                if !draft.is_empty() {
+                    if prepare_ai_http(s.cfg, .Polish, draft, "", ctx) is .Ok(req) {
+                        voco.bridge.preview_http(int_v, req)
+                        continue
+                    }
+                }
+            }
+            voco.bridge.with_cstr("") { empty =>
+                voco.bridge.VocoMac.preview_http(int_v, empty, empty, empty)
+            }
             continue
         }
         if kind == voco.bridge.EV_INPUT {

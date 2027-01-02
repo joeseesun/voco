@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 说明展开回看。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
+// [OUTPUT]: Mac 单列 AI 预览与计费提示。说明展开回看。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -280,6 +280,15 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.describe_label("选择麦克风")
     divider(p,mut v,"preview_line")
     toggle_row(p,mut v,"preview","实时文字预览","默认显示最近三行，可展开回看，听写结束后再输入",s.cfg.live_preview,.ToggleLivePreview)
+    if s.platform is .Mac && s.cfg.live_preview {
+        divider(p,mut v,"polish_line")
+        let hint = if s.cfg.default_provider.is_empty() || s.cfg.default_provider.starts_with("cli-") {
+            "需在「AI 模型」选择 AI 服务，当前只显示原文"
+        } else {
+            "录音时分段发文字给所选 AI 服务，仅供预览，可能计费"
+        }
+        toggle_row(p,mut v,"polish","AI 实时润色",hint,s.cfg.live_polish,.ToggleLivePolish)
+    }
 }
 
 fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {

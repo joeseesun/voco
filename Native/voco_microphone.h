@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供设备 UID、名称和预览开关。Core Audio 提供输入设备。
-// [OUTPUT]: 录音条菜单交给本句处理。其他菜单直接保存偏好。菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
+// [OUTPUT]: 解析默认聚合设备的输入成员。录音条菜单交给本句处理。其他菜单直接保存偏好。菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
 // [POS]: 设置和菜单栏共用选择器。设备离线时保留偏好，不改系统默认值。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -24,6 +24,10 @@ static AudioDeviceID voco_default_mic(void) {
     return AudioObjectGetPropertyData(kAudioObjectSystemObject,&address,0,NULL,&size,&device) == noErr ? device : 0;
 }
 
+static BOOL voco_private_input(NSString *name) {
+    return [name hasPrefix:@"CADefault"] || [name hasPrefix:@"VPAUAggregate"];
+}
+
 // ==== 只列出有输入声道的在线设备。设备编号在重连后会改变 ====
 static NSArray<NSDictionary *> *voco_microphones(void) {
     AudioObjectPropertyAddress all = {kAudioHardwarePropertyDevices,kAudioObjectPropertyScopeGlobal,0};
@@ -46,7 +50,7 @@ static NSArray<NSDictionary *> *voco_microphones(void) {
         if (!input) continue;
         NSString *uid = voco_device_text(device,kAudioDevicePropertyDeviceUID);
         NSString *name = voco_device_text(device,kAudioObjectPropertyName);
-        if (uid.length && name.length) [items addObject:@{@"uid":uid,@"name":name,@"id":@(device)}];
+        if (uid.length && name.length && !voco_private_input(name)) [items addObject:@{@"uid":uid,@"name":name,@"id":@(device)}];
     }
     return items;
 }
@@ -56,12 +60,40 @@ static NSDictionary *voco_find_mic(NSArray *devices, NSString *uid) {
     return nil;
 }
 
+// ==== 引擎可返回进程私有的 CADefaultDeviceAggregate。只读输入成员，保留用户命名的聚合设备 ====
+static AudioDeviceID voco_resolve_input(AudioDeviceID reported, NSString *name, NSArray *items,
+                                       const AudioDeviceID *members, NSUInteger count, AudioDeviceID system) {
+    if (!voco_private_input(name)) return reported;
+    AudioDeviceID input = 0;
+    for (NSUInteger i=0; i<count; i++) {
+        for (NSDictionary *item in items) {
+            if ([item[@"id"] unsignedIntValue] != members[i]) continue;
+            if (members[i] == system) return system;
+            if (!input) input = members[i];
+        }
+    }
+    if (input) return input;
+    for (NSDictionary *item in items) if ([item[@"id"] unsignedIntValue]==system) return system;
+    return 0;
+}
+
 static AudioDeviceID voco_active_mic(AVAudioInputNode *input) {
-    AudioDeviceID idNumber = 0;
-    UInt32 size = sizeof(idNumber);
+    AudioDeviceID reported = 0;
+    UInt32 size = sizeof(reported);
     if (!input.audioUnit || AudioUnitGetProperty(input.audioUnit,kAudioOutputUnitProperty_CurrentDevice,
-            kAudioUnitScope_Global,0,&idNumber,&size)) return 0;
-    return idNumber;
+            kAudioUnitScope_Global,0,&reported,&size) || !reported) return 0;
+    NSString *name = voco_device_text(reported,kAudioObjectPropertyName);
+    if (!voco_private_input(name)) return reported;
+    AudioObjectPropertyAddress sub = {kAudioAggregateDevicePropertyActiveSubDeviceList,
+        kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    UInt32 bytes = 0;
+    NSMutableData *ids = nil;
+    if (!AudioObjectGetPropertyDataSize(reported,&sub,0,NULL,&bytes) && bytes) {
+        ids = [NSMutableData dataWithLength:bytes];
+        if (AudioObjectGetPropertyData(reported,&sub,0,NULL,&bytes,ids.mutableBytes)) ids = nil;
+    }
+    return voco_resolve_input(reported,name,voco_microphones(),ids.bytes,
+        ids ? bytes/sizeof(AudioDeviceID) : 0,voco_default_mic());
 }
 
 static BOOL voco_bind_mic(AVAudioInputNode *input, AudioDeviceID device) {

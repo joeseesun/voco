@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -19,6 +19,12 @@ static void skipFront(id window, SEL cmd) {}
 static void testInputMenu(void) {
     NSArray *items = @[@{@"uid":@"a",@"name":@"USB Mic",@"id":@15},
                        @{@"uid":@"b",@"name":@"USB Mic",@"id":@18}];
+    NSString *internal = @"CADefaultDeviceAggregate-18674-0";
+    AudioDeviceID members[] = {90,18};
+    assert(voco_resolve_input(99,internal,items,members,2,15)==18);
+    assert(voco_resolve_input(99,internal,items,NULL,0,15)==15);
+    assert(voco_resolve_input(99,@"录音棚聚合设备",items,members,2,15)==99);
+    assert(voco_resolve_input(99,internal,items,NULL,0,0)==0);
     voco_sync_input("b","USB Mic",1);
     NSMenu *menu = voco_input_menu(items,15);
     assert([menu.itemArray.firstObject.title containsString:@"USB Mic"]);
@@ -278,6 +284,35 @@ static void testExternal(void) {
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
 - (void)startLoading {
     assert([self.request.URL.host isEqual:@"voco.invalid"]);
+    if ([self.request.URL.path isEqual:@"/live"]) {
+        assert([[self.request valueForHTTPHeaderField:@"Accept"] isEqual:@"text/event-stream"]);
+        NSData *body = self.request.HTTPBody;
+        if (!body) {
+            NSInputStream *input = self.request.HTTPBodyStream;
+            [input open];
+            uint8_t bytes[1024];
+            NSInteger count = [input read:bytes maxLength:sizeof(bytes)];
+            assert(count>0);
+            body = [NSData dataWithBytes:bytes length:count];
+            [input close];
+        }
+        assert([[NSJSONSerialization JSONObjectWithData:body options:0 error:nil][@"stream"] boolValue]);
+        NSHTTPURLResponse *reply = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:nil
+            headerFields:@{@"Content-Type":@"text/event-stream"}];
+        [self.client URLProtocol:self didReceiveResponse:reply cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+        NSString *first = @": keepalive\r\n\r\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"保密\"}}]}\n\n"
+            @"data: {\"choices\":[{\"delta\":{\"content\":\"今天早晨，\"}}]}\r\n\r\n";
+        NSData *chunk = [first dataUsingEncoding:NSUTF8StringEncoding];
+        NSRange han = [chunk rangeOfData:[@"今天" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0,chunk.length)];
+        NSUInteger split = han.location+1;
+        [self.client URLProtocol:self didLoadData:[chunk subdataWithRange:NSMakeRange(0,split)]];
+        [self.client URLProtocol:self didLoadData:[chunk subdataWithRange:NSMakeRange(split,chunk.length-split)]];
+        [NSThread sleepForTimeInterval:0.2];
+        NSString *second = @"data: {\"choices\":[{\"delta\":{\"content\":\"我们去散步。\"}}]}\n\ndata: [DONE]\n\n";
+        [self.client URLProtocol:self didLoadData:[second dataUsingEncoding:NSUTF8StringEncoding]];
+        [self.client URLProtocolDidFinishLoading:self];
+        return;
+    }
     assert([[self.request valueForHTTPHeaderField:@"Accept"] isEqual:@"application/json"]);
     [NSThread sleepForTimeInterval:0.15];
     NSHTTPURLResponse *res = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:nil headerFields:nil];
@@ -292,6 +327,85 @@ static NSURLSessionConfiguration *fakeConfig(id cls, SEL cmd) {
     NSURLSessionConfiguration *cfg = ((id(*)(id,SEL))originalConfig)(cls,cmd);
     cfg.protocolClasses = @[TestHttp.class];
     return cfg;
+}
+
+static void testLivePolish(void) {
+    assert([voco_stream_content(@{@"delta":@{@"type":@"text_delta",@"text":@"正文"}}) isEqual:@"正文"]);
+    assert(!voco_stream_content(@{@"delta":@{@"type":@"thinking_delta",@"thinking":@"内部"}}));
+    assert([voco_join_partial(@"今天去哪里",@"明天") isEqual:@"今天去哪里"]);
+    VocoNative *oldNative = g_native;
+    VocoNative *s = [VocoNative alloc];
+    g_native = s;
+    s.capturing = YES;
+    s.locked = YES;
+    s.hud = [VocoHUD new];
+    s.hud.bubble.microphone = @"MacBook Pro 麦克风";
+    s.liveText = @"今天早晨我们去散步";
+    voco_sync_input("","",2);
+    s.polish = [VocoLivePolish new];
+    NSMutableArray *paint = [NSMutableArray array];
+    __weak VocoNative *ws = s;
+    s.polish.refresh = ^{
+        [ws showRecordingStatus];
+        [paint addObject:ws.hud.bubble.bodyText];
+    };
+    [s showRecordingStatus];
+    double now = CACurrentMediaTime();
+    [s.polish tick:now bundle:@"app"];
+    assert(!voco_events_pending());
+    [s.polish tick:now+1 bundle:@"app"];
+    [s.polish tick:now+2 bundle:@"app"];
+    char a[512],b[128];
+    int32_t ticket;
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"今天早晨我们去散步"));
+    assert(!voco_events_pending());
+    s.liveText = @"今天早晨我们去散步然后去看书";
+    [s showRecordingStatus];
+    voco_preview_http(ticket+1,"https://voco.invalid/live","","{}");
+    assert(!s.polish.connection);
+    voco_preview_http(ticket,"https://voco.invalid/live","","{}");
+    for (int i=0; i<200 && s.polish.ticket; i++) pump(0.01);
+    assert(!s.polish.ticket && !s.polish.unavailable);
+    assert([paint containsObject:@"今天早晨，我们去散步然后去看书"]);
+    assert([s.hud.bubble.bodyText isEqual:@"今天早晨，我们去散步。然后去看书"]);
+    assert([s.liveText isEqual:@"今天早晨我们去散步然后去看书"] && !s.previewCaption);
+    saveCaption(s.hud.bubble,@"polish.png");
+    s.liveText = [s.liveText stringByAppendingString:@"然后回家"];
+    [s showRecordingStatus];
+    [s.polish tick:now+2 bundle:@"app"];
+    assert(!voco_events_pending());
+    [s.polish tick:now+5 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"然后去看书然后回家"));
+    s.liveText = @"识别器回改前文后原片段失效";
+    [s showRecordingStatus];
+    assert(!s.polish.ticket && [s.hud.bubble.bodyText isEqual:s.liveText]);
+    voco_preview_http(ticket,"https://voco.invalid/live","","{}");
+    assert(!s.polish.connection);
+    [s.polish tick:now+9 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH);
+    voco_preview_http(ticket,"","","");
+    assert(s.polish.unavailable && [s.hud.bubble.bodyText isEqual:s.liveText]);
+    voco_sync_input("","",1);
+    assert(!s.polish && !vocoLivePolish);
+    s.polish = [VocoLivePolish new];
+    s.hud.bubble.resumePreview = ^{ [ws showRecordingStatus]; };
+    s.liveText = [@"早上我们在公园里走了很久，下午准备去咖啡店。" stringByPaddingToLength:360
+        withString:@"这是用来检查回看位置的长句。" startingAtIndex:0];
+    [s showRecordingStatus];
+    VocoBubbleView *view = s.hud.bubble;
+    [view clickRecordingAt:captionCenter(view.expandRect)];
+    [view scrollLines:10];
+    assert(view.reviewing);
+    NSArray *frozen = view.captionLines;
+    s.liveText = [@"回改了开头。" stringByAppendingString:[s.liveText stringByAppendingString:@"继续录音。"]];
+    [s showRecordingStatus];
+    assert([view.captionLines isEqual:frozen]);
+    [view clickRecordingAt:captionCenter(view.latestRect)];
+    assert(!view.reviewing && [view.bodyText isEqual:s.liveText]);
+    [s endPolish];
+    [s.hud hide];
+    g_native = oldNative;
+    puts("OK: split UTF-8 SSE, hidden reasoning, incremental polish, appended speech, stale replies, fallback");
 }
 
 static void testRuntimeQueue(void) {
@@ -320,6 +434,7 @@ static void testRuntimeQueue(void) {
     assert(voco_valid_endpoint([NSURL URLWithString:@"http://localhost:1234/"]));
     Method m = class_getClassMethod(NSURLSessionConfiguration.class,@selector(ephemeralSessionConfiguration));
     originalConfig = method_setImplementation(m,(IMP)fakeConfig);
+    testLivePolish();
     g_ai_active_sid = 321;
     voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","");
     voco_ui_http_async(124,"https://voco.invalid","Accept: application/json","{}");
