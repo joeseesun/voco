@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 侧栏默认进最近输入。历史选词提供返回入口。标注状态只显示在浮窗。固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
+// [OUTPUT]: Linux 系统组合键由听写页说明。侧栏默认进最近输入。历史选词提供返回入口。标注状态只显示在浮窗。固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -119,7 +119,7 @@ fn nav_item(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, ta
     v.row(key, ui.Box { w: .Fill, h: .Fixed(if major { h+4.0 } else { h }), gap: 7.0, align: .Center, style: bg }) { mut v =>
         draw_icon(mut v,"icon",if strong { icon.ink(!dark) } else { icon.muted(dark) },16.0)
         v.text("label", section_name(tab), label)
-        if major || (tab is .History && !s.shelf.entries.is_empty()) {
+        if (major && !voco.linux_host()) || (tab is .History && !s.shelf.entries.is_empty()) {
             let hint = v.style(ui.Style { font: ui.Font.sized(11.0,ui.FACE_MEDIUM),color: .Some(if strong { fg } else { p.muted }) })
             v.spacer("fill", .Fill, .Fixed(1.0))
             let n = s.shelf.entries.len()

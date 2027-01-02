@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 显示四种截图范围和当前说明。两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 预览轻度润色与独立终稿排版。
+// [OUTPUT]: Linux 从共用卡片启动听写，显示快捷键与最近文字。显示四种截图范围和当前说明。两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 预览轻度润色与独立终稿排版。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -341,6 +341,10 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let dark = s.cfg.theme == "dark"
     let card = v.style(ui.Style { bg: .Some(p.card), border: .Some(p.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(10.0, 2.0) })
     let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
+    if voco.linux_host() && (s.tab is .Dictate || s.tab is .Annotate) {
+        draw_linux_input(p,s,mut v,card)
+        return
+    }
     draw_permissions(p, s, mut v)
     if s.input_panel != .Closed { v.key(.Escape, ui.Mods {}, .OpenInputPanel(.Closed)) }
     if s.tab is .Recording || s.tab is .Annotate {
@@ -377,6 +381,64 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             quiet_btn(p,mut v,"mark","标注快捷键",.SelectTab(.Annotate))
             quiet_btn(p,mut v,"translate","翻译与改写",.SelectTab(.Translation))
             quiet_btn(p,mut v,"read","朗读快捷键",.SelectTab(.ReadAloud))
+        }
+    }
+}
+
+// ==== Linux 由桌面注册组合键，窗口和快捷键共享同一个录音会话 ====
+fn draw_linux_input(p: Palette,s: voco.AppState,mut v: ui.View<voco.Msg>,card: ui.StyleId) {
+    let mark = s.tab is .Annotate
+    let dark = s.cfg.theme == "dark"
+    let active = s.phase is .Listening
+    let busy = s.phase is .Finishing
+    let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
+    let label = st_label(p,mut v)
+    let command = if mark { "voco --annotate" } else { "voco --toggle" }
+    let shortcut = if mark { "Ctrl + Alt + M" } else { "Ctrl + Alt + 空格" }
+    v.col("linux_input",ui.Box { w:.Fill,gap:10.0 }) { mut v =>
+        section_title(p,mut v,"start",s.icons.keyboard.muted(dark),"启动方式")
+        v.col("controls",ui.Box { w:.Fill,style:card }) { mut v =>
+            v.row("trigger",ui.Box { w:.Fill,h:.Fixed(54.0),gap:12.0,align:.Center,pad:ui.Insets.xy(6.0,0.0) }) { mut v =>
+                v.text("key",if s.has_ax { shortcut } else { "系统快捷键" },label)
+                v.spacer("space",.Fill,.Fixed(1.0))
+                if active || busy { quiet_btn(p,mut v,"cancel","取消",.LinuxCapture(2)) }
+                if !busy && s.cfg.enabled {
+                    primary_btn(p,mut v,"start",if active { "结束" } else if mark { "开始标注" } else { "开始听写" },.LinuxCapture(if mark { 1 } else { 0 }))
+                }
+            }
+        }
+        caption(p,mut v,"desc",if s.has_ax { "按一下开始，再按一下结束。录音过程中按 Esc 取消。" } else { "在系统键盘设置里，把快捷键绑定到 ${command}。" })
+        if mark {
+            caption(p,mut v,"position",if s.has_ax { "说完后把指针移到目标位置，再按一次定位。单击标注可复制。" } else { "Wayland 限制跨窗口定位，标注文字可单独复制。" })
+            ghost_btn(p,mut v,"clear","清除标注",.LinuxCapture(3))
+        } else {
+            section_title(p,mut v,"output",s.icons.inbox.muted(dark),"听写结果")
+            v.col("destination",ui.Box { w:.Fill,style:card }) { mut v =>
+                v.row("mode",ui.Box { w:.Fill,h:.Fixed(54.0),align:.Center,gap:8.0,pad:ui.Insets.xy(6.0,0.0) }) { mut v =>
+                    v.text("title","输出方式",label)
+                    v.spacer("gap",.Fill,.Fixed(1.0))
+                    let mode = voco.output_mode(s.cfg)
+                    v.row("modes",ui.Box { gap:2.0,style:segment }) { mut v =>
+                        if s.has_ax { seg_btn(p,mut v,"auto","自动粘贴",mode is .Auto,.SetOutput(.Auto)) }
+                        seg_btn(p,mut v,"copy","手动复制",mode is .Click || (!s.has_ax && mode is .Auto),.SetOutput(.Click))
+                        seg_btn(p,mut v,"collect","收纳篮",mode is .Collect,.SetOutput(.Collect))
+                    }
+                }
+            }
+            caption(p,mut v,"paste",if s.has_ax { "快捷键听写通过剪贴板粘贴。切换窗口后，请手动复制。" } else { "Wayland 下请从听写浮窗或最近输入复制结果。" })
+            if !s.last_text.is_empty() {
+                v.row("recent",ui.Box { w:.Fill,align:.Center }) { mut v =>
+                    section_title(p,mut v,"last",s.icons.mic.muted(dark),"上次听写")
+                    v.spacer("gap",.Fill,.Fixed(1.0))
+                    quiet_btn(p,mut v,"copy",if s.copied { "已复制" } else { "复制" },.CopyLast)
+                }
+                caption(p,mut v,"result",s.last_text)
+            }
+            v.row("links",ui.Box { w:.Fill,gap:14.0 }) { mut v =>
+                quiet_btn(p,mut v,"log","最近输入",.SelectTab(.History))
+                quiet_btn(p,mut v,"dict","纠错词对",.SelectTab(.Corrections))
+                quiet_btn(p,mut v,"mic","录音与预览",.SelectTab(.Recording))
+            }
         }
     }
 }
