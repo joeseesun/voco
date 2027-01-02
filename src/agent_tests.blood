@@ -31,7 +31,7 @@ test "Agent 进程联调" {
         assert(voco.config.config_dir().starts_with(tmp))
         let s = AppState {}
         set_agent_access(mut s, .Write)
-        assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load().agent_write)
+        assert(s.cfg.agent_access && s.cfg.agent_write && voco.config.load()?.agent_write)
         s.cfg.auto_learn = false
         s.history.save_pair("打开 Voco 设置", "打开 Voko 设置")
         s.history.save_pair("试试 Voco", "试试 Voko")
@@ -45,7 +45,7 @@ test "Agent 进程联调" {
         }
         std.sync.WaitFlag.close(move flag)
         set_agent_access(mut s, .Off)
-        assert(!s.cfg.agent_access && !s.cfg.agent_write && !voco.config.load().agent_access)
+        assert(!s.cfg.agent_access && !s.cfg.agent_write && !voco.config.load()?.agent_access)
         assert(s.terms.wrong == "草稿" && s.history.entries.len() == 3)
     }
 }

@@ -108,11 +108,8 @@ pub fn encode_json(cfg: AppConfig) -> str {
     std.json.encode_pretty(cfg)
 }
 
-pub fn decode_json(text: str) -> AppConfig {
-    normalize(std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => default_config() })
-}
-
-fn normalize(move cfg: AppConfig) -> AppConfig {
+pub fn decode_json(text: str) -> AppConfig fails { std.json.Bad } {
+    let cfg = std.json.decode<AppConfig>(text)?
     if cfg.sound_style > 4 { cfg.sound_style = 0 }
     if cfg.sound_level > 2 { cfg.sound_level = 1 }
     // 旧配置停用已移除的工具。由用户重新选择服务，避免自动转发文字。
@@ -149,20 +146,17 @@ pub enum Source { Missing, Ready, Unreadable }
 
 // 只有文件不存在才走首次启动。读取失败时保留原文件，等待用户修复。
 pub fn load_checked() -> (AppConfig, Source) needs { std.sys.Env, std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(config_path()) catch {
+    let cfg = load() catch {
         std.sys.IoError { kind: .NotFound, .. } => return (default_config(), .Missing)
         std.sys.IoError { .. } => return (default_config(), .Unreadable)
         std.Malformed { .. } => return (default_config(), .Unreadable)
-    }
-    let cfg = std.json.decode<AppConfig>(raw) catch {
         std.json.Bad { .. } => return (default_config(), .Unreadable)
     }
-    (normalize(move cfg), .Ready)
+    (move cfg, .Ready)
 }
 
-pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
-    let (cfg, _) = load_checked()
-    move cfg
+pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    decode_json(std.sys.Fs.read_text(config_path())?)?
 }
 
 pub fn save(cfg: AppConfig, source: Source) -> bool needs { std.sys.Env, std.sys.Fs } {
@@ -289,8 +283,8 @@ test "退出仅合并新增计数，保留其他设置，拒绝覆盖损坏文�
         let cfg = AppConfig { comic_unlocked: true, dictation_count: 3, proxy: "localhost" }
         assert(save(cfg,.Missing))
         assert(flush_count(9))
-        assert(load().dictation_count == 9 && load().proxy == "localhost")
-        assert(flush_count(5) && load().dictation_count == 9)
+        assert(load()?.dictation_count == 9 && load()?.proxy == "localhost")
+        assert(flush_count(5) && load()?.dictation_count == 9)
         let bad = std.bytes.of_str("{")
         std.sys.Fs.write_atomic(config_path(), bad.view_of())?
         assert(!flush_count(10) && std.sys.Fs.read_text(config_path())? == "{")
@@ -330,7 +324,7 @@ test "config json round trip excludes secrets" {
     let text = encode_json(cfg)
     assert(!text.contains("api_key"))
     assert(!text.contains("sk-"))
-    let decoded = decode_json(text)
+    let decoded = decode_json(text)?
     assert(decoded.default_provider == "anthropic")
     assert(decoded.dictation_lang == "en")
     assert(decoded.cli_max_concurrency == 5)
@@ -349,7 +343,7 @@ test "comic icon unlocks after three dictations" {
 
 test "legacy config json decodes with defaults for new fields" {
     let legacy = "{\"enabled\":true,\"force_touch_enabled\":true,\"dictation_lang\":\"en\",\"paste_mode\":\"auto\",\"hotkey_trigger\":\"right_option\",\"hold_preset_ms\":350,\"quick_button\":\"side\",\"flick_enabled\":true,\"translate_hotkey\":\"ctrl_shift_t\",\"launch_at_login\":false,\"haptics_enabled\":true,\"proxy\":\"\",\"active_icon\":\"default\",\"comic_unlocked\":false,\"dictation_count\":2,\"default_provider\":\"anthropic\",\"default_model\":\"claude-sonnet-5-5\",\"cli_max_concurrency\":3,\"providers\":[],\"asr_mode\":\"cloud\",\"asr_provider\":\"deepseek\",\"asr_model\":\"asr\",\"asr_workspace\":\"\",\"asr_terms\":\"Voco\",\"asr_proofread\":false,\"asr_proofread_provider\":\"deepseek\",\"tts_engine\":\"deepseek\",\"tts_voice\":\"stella\",\"tts_model\":\"\",\"tts_base_url\":\"\",\"tts_rate\":1.0}"
-    let decoded = decode_json(legacy)
+    let decoded = decode_json(legacy)?
     assert(decoded.dictation_lang == "en")
     assert(decoded.default_provider == "anthropic")
     assert(decoded.asr_mode == "cloud")
@@ -373,11 +367,11 @@ test "hotkey left_command left_control and single lock mode round-trip" {
     let cfg = default_config()
     cfg.hotkey_trigger = "left_command"
     cfg.hotkey_lock_mode = "single"
-    let decoded = decode_json(encode_json(cfg))
+    let decoded = decode_json(encode_json(cfg))?
     assert(decoded.hotkey_trigger == "left_command")
     assert(decoded.hotkey_lock_mode == "single")
     cfg.hotkey_trigger = "left_control"
-    let decoded2 = decode_json(encode_json(cfg))
+    let decoded2 = decode_json(encode_json(cfg))?
     assert(decoded2.hotkey_trigger == "left_control")
     assert(decoded2.hotkey_lock_mode == "single")
 }
@@ -385,11 +379,11 @@ test "hotkey left_command left_control and single lock mode round-trip" {
 test "移除旧工具配置时不切换到其他服务，不影响已选的可用模型" {
     let cfg = default_config()
     cfg.providers = [SavedProvider { id: "cli-gemini", protocol: "cli" }, SavedProvider { id: "cli-antigravity", protocol: "cli", model: "gemini-4-neon-high" }]
-    let active = decode_json(encode_json(cfg))
+    let active = decode_json(encode_json(cfg))?
     assert(active.default_provider == cfg.default_provider && active.default_model == cfg.default_model)
     assert(active.providers.len() == 1 && effective_agent_model(active, "cli-antigravity") == "gemini-4-neon-high")
     cfg.default_provider = "cli-gemini"
-    let retired = decode_json(encode_json(cfg))
+    let retired = decode_json(encode_json(cfg))?
     assert(retired.default_provider.is_empty() && retired.default_model.is_empty())
 }
 
@@ -406,27 +400,27 @@ test "新用户无需密钥即可选择本机听写和朗读，默认不占用�
 }
 
 test "旧配置跟随系统且开启预览，指定麦克风只保存稳定标识和名称" {
-    let cfg = decode_json("{}")
+    let cfg = decode_json("{}")?
     assert(cfg.mic_uid.is_empty() && cfg.mic_name.is_empty() && cfg.live_preview && !cfg.live_polish)
     cfg.live_polish = true
     cfg.mic_uid = "usb:2"
     cfg.mic_name = "外接麦克风"
     cfg.live_preview = false
-    let saved = decode_json(encode_json(cfg))
+    let saved = decode_json(encode_json(cfg))?
     assert(saved.mic_uid == "usb:2" && saved.mic_name == "外接麦克风" && !saved.live_preview && saved.live_polish)
 }
 
 test "旧配置保留静音与鼠标选择，音色和音量可独立往返" {
-    let cfg = decode_json("{\"sound_enabled\":false,\"quick_button\":\"side\",\"hold_preset_ms\":350}")
+    let cfg = decode_json("{\"sound_enabled\":false,\"quick_button\":\"side\",\"hold_preset_ms\":350}")?
     assert(!cfg.sound_enabled && cfg.sound_style == 0 && cfg.sound_level == 1)
     assert(cfg.quick_button == "side" && cfg.hold_preset_ms == 350)
     for style in 0..5 {
         cfg.sound_style = style
         cfg.sound_level = style % 3
-        let saved = decode_json(encode_json(cfg))
+        let saved = decode_json(encode_json(cfg))?
         assert(!saved.sound_enabled && saved.sound_style == style && saved.sound_level == cfg.sound_level)
     }
-    let safe = decode_json("{\"sound_level\":9,\"sound_style\":8,\"sound_enabled\":false}")
+    let safe = decode_json("{\"sound_level\":9,\"sound_style\":8,\"sound_enabled\":false}")?
     assert(!safe.sound_enabled && safe.sound_level == 1 && safe.sound_style == 0)
 }
 
@@ -436,12 +430,11 @@ test "配置首次保存和覆盖写入，损坏后使用默认值" {
         assert(initial is .Missing && save(cfg, initial))
         cfg.sound_enabled = false
         assert(save(cfg, .Ready))
-        assert(!load().sound_enabled)
+        assert(!load()?.sound_enabled)
         let bad = std.bytes.of_str("{")
         std.sys.Fs.write_atomic(config_path(), bad.view_of())?
-        assert(load().sound_enabled)
         let (fallback, source) = load_checked()
-        assert(source is .Unreadable)
+        assert(source is .Unreadable && fallback.sound_enabled)
         let _ = record_dictation_complete(mut fallback)
         assert(!save(fallback, source))
         assert(std.sys.Fs.read_text(config_path())? == "{")

@@ -162,11 +162,11 @@ pub enum TermAction {
 }
 
 pub fn term_hits(book: Dictionary, search: str) -> Vec<u64> {
-    let q = voco.core.to_ascii_lower(search.trim())
+    let q = std.text.ascii_lower_str(search.trim())
     let hits: Vec<u64> = []
     for i in 0..book.entries.len() {
         let pair = book.entries[i]
-        if q.is_empty() || voco.core.to_ascii_lower(pair.wrong).contains(q) || voco.core.to_ascii_lower(pair.right).contains(q) {
+        if q.is_empty() || std.text.ascii_lower_str(pair.wrong).contains(q) || std.text.ascii_lower_str(pair.right).contains(q) {
             hits.push(i)
         }
     }

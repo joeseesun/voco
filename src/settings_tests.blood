@@ -394,12 +394,12 @@ test "旧标注模式迁回听写。收纳篮显隐和粘贴方式独立保存" 
     let trigger = s.cfg.hotkey_trigger.clone()
     assert(voco.output_mode(s.cfg) is .Auto)
     s.cfg.paste_mode = "annotation"
-    let migrated = voco.config.decode_json(voco.config.encode_json(s.cfg))
+    let migrated = voco.config.decode_json(voco.config.encode_json(s.cfg))?
     assert(migrated.paste_mode == "auto" && !migrated.shelf_auto_hide)
     assert(migrated.annotation_hotkey == s.cfg.annotation_hotkey)
     s.cfg = move migrated
     s.cfg.shelf_auto_hide = true
-    assert(voco.config.decode_json(voco.config.encode_json(s.cfg)).shelf_auto_hide)
+    assert(voco.config.decode_json(voco.config.encode_json(s.cfg))?.shelf_auto_hide)
     assert(voco.output_mode(s.cfg) is .Auto)
     s.phase = .Ready
     assert(service_status(s) == "待粘贴")
@@ -499,7 +499,7 @@ test "语音标注默认左 Option，避开听写键并保留改键" {
     s.cfg.annotation_hotkey = "off"
     assert(voco.no_input_trigger(s))
     s.cfg.annotation_hotkey = "left_control"
-    let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))
+    let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))?
     assert(voco.annotation_trigger(cfg, .Windows) is .LeftControl)
     assert(voco.annotation_trigger(cfg, .Mac) is .LeftControl)
     s.phase = .Listening

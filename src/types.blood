@@ -253,8 +253,6 @@ pub struct IconVariants {
     pub dark: ui.ImageId
     pub muted_l: ui.ImageId
     pub muted_d: ui.ImageId
-    pub accent_l: ui.ImageId
-    pub accent_d: ui.ImageId
 }
 
 pub fn IconVariants.none() -> IconVariants {
@@ -263,8 +261,6 @@ pub fn IconVariants.none() -> IconVariants {
         dark: ui.ImageId.none()
         muted_l: ui.ImageId.none()
         muted_d: ui.ImageId.none()
-        accent_l: ui.ImageId.none()
-        accent_d: ui.ImageId.none()
     }
 }
 
@@ -274,10 +270,6 @@ pub fn IconVariants.ink(iv: IconVariants, is_dark: bool) -> ui.ImageId {
 
 pub fn IconVariants.muted(iv: IconVariants, is_dark: bool) -> ui.ImageId {
     if is_dark { iv.muted_d } else { iv.muted_l }
-}
-
-pub fn IconVariants.accent(iv: IconVariants, is_dark: bool) -> ui.ImageId {
-    if is_dark { iv.accent_d } else { iv.accent_l }
 }
 
 pub struct VocoIcons {

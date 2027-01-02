@@ -7,7 +7,7 @@ namespace voco.bridge
 pub const EV_NONE: i32 = 0
 pub const EV_SHOW_WINDOW: i32 = 1
 pub const EV_OPEN_SETTINGS: i32 = 2
-pub const EV_QUIT: i32 = 3
+// 事件 3 保留给原生退出通知。Blood 通过 should_quit 退出。
 pub const EV_TRANSCRIPT: i32 = 4
 pub const EV_AI_REQUEST: i32 = 5
 pub const EV_CLOUD_ASR_REQ: i32 = 6

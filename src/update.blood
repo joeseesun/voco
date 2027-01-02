@@ -67,7 +67,7 @@ test "代理保存失败保留生效值和草稿，成功才切换" {
         assert(s.cfg.proxy == "old" && s.edit_proxy == " 127.0.0.1 ")
         s.config_source = .Missing
         assert(save_proxy(mut s) && s.cfg.proxy == "127.0.0.1")
-        assert(voco.config.load().proxy == s.cfg.proxy)
+        assert(voco.config.load()?.proxy == s.cfg.proxy)
     }
 }
 

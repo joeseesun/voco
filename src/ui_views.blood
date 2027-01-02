@@ -323,12 +323,7 @@ fn mode_card(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageId, f
 
 fn first_utf8_char(s: str) -> str {
     if s.is_empty() { return "?" }
-    let b = s.byte(0)
-    let step = if b >= 0xF0u8 { 4u64 }
-        else if b >= 0xE0u8 { 3u64 }
-        else if b >= 0xC0u8 { 2u64 }
-        else { 1u64 }
-    let end = if step < s.len() { step } else { s.len() }
+    let end = std.text.decode_char(s,0).len
     s[0..end].clone()
 }
 
@@ -476,23 +471,6 @@ fn quiet_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move ms
         font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
     })
     v.button_styled(key, label, st, move msg)
-}
-
-fn icon_ghost_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {
-    let st = v.style(ui.Style {
-        bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
-        hover_bg: .Some(p.surface_hover)
-        pressed_bg: .Some(p.surface_press)
-        color: .Some(p.muted)
-        hover_color: .Some(p.text)
-        border_w: 1.0
-        border: .Some(p.border)
-        hover_border: .Some(p.border_hover)
-        radius: 7.0
-        pad: ui.Insets.xy(3.0, 3.0)
-        font: ui.Font.aligned(13.5, ui.FACE_REGULAR, .Center)
-    })
-    v.button_box(key, label, .Fixed(25.0), .Fixed(25.0), st, move msg)
 }
 
 fn primary_btn(p: Palette, mut v: ui.View<voco.Msg>, key: str, label: str, move msg: voco.Msg) {

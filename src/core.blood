@@ -1,5 +1,5 @@
 // [INPUT]: 接收转写文本、应用标识和用户词表。
-// [OUTPUT]: 共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [OUTPUT]: 用标准库匹配英文和截取标题。共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
 // [POS]: 纯数据逻辑。全局事件监听留给原生桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.core
@@ -53,28 +53,17 @@ pub fn TranscriptHistory.clear(mut h: TranscriptHistory) {
 
 pub fn history_title(text: str) -> str {
     let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim().clone()
-    let chars = 0u64
-    let i = 0u64
-    let n = flat.len()
-    let cut = n
-    while (i < n) {
-        if chars == 32 {
-            cut = i
-            break
-        }
-        let b = flat.byte(i)
-        let step = if (b & 0x80) == 0 { 1u64 }
-            else if (b & 0xE0) == 0xC0 { 2u64 }
-            else if (b & 0xF0) == 0xE0 { 3u64 }
-            else { 4u64 }
-        i = if i + step <= n { i + step } else { n }
-        chars += 1
+    short_label(flat,32)
+}
+
+// 标题按 Unicode 码点计数，保留原来的截断位置。
+pub fn short_label(text: str, limit: u64) -> str {
+    let at = 0u64
+    for _ in 0..limit {
+        if at == text.len() { return text.clone() }
+        at += std.text.decode_char(text, at).len
     }
-    if cut < n {
-        "${flat[0..cut]}…"
-    } else {
-        flat
-    }
+    if at < text.len() { "${text[0..at]}…" } else { text.clone() }
 }
 
 pub struct VocabReplacement {
@@ -155,30 +144,6 @@ fn is_ascii_ident(b: u8) -> bool {
     is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '.' || b == '/' || b == '-'
 }
 
-pub fn to_ascii_lower(s: str) -> str {
-    let lower = "abcdefghijklmnopqrstuvwxyz"
-    let out = ""
-    let i = 0u64
-    let n = s.len()
-    while (i < n) {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            let idx = (b - 'A').to_u64()
-            out.push(lower[idx..idx + 1])
-            i += 1
-        } else {
-            let step = if (b & 0x80) == 0 { 1u64 }
-                else if (b & 0xE0) == 0xC0 { 2u64 }
-                else if (b & 0xF0) == 0xE0 { 3u64 }
-                else { 4u64 }
-            let end = if i + step <= n { i + step } else { n }
-            out.push(s[i..end])
-            i = end
-        }
-    }
-    out
-}
-
 fn dedupe_consecutive_chars(s: str) -> str {
     let out = ""
     let has_prev = false
@@ -217,11 +182,7 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
     while (i < n) {
         let b = text.byte(i)
         if !is_ascii_letter(b) {
-            let step = if (b & 0x80) == 0 { 1u64 }
-                else if (b & 0xE0) == 0xC0 { 2u64 }
-                else if (b & 0xF0) == 0xE0 { 3u64 }
-                else { 4u64 }
-            let end = if i + step <= n { i + step } else { n }
+            let end = i + std.text.decode_char(text,i).len
             out.push(text[i..end])
             i = end
             continue
@@ -235,20 +196,20 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
             out.push(word)
             continue
         }
-        let low = to_ascii_lower(word)
         let match_count = 0u64
         let matched = ""
         for k in 0..latin.len() {
-            if to_ascii_lower(latin[k]) == low {
+            if std.text.eq_ignore_ascii_case(latin[k], word) {
                 match_count += 1
                 matched = latin[k].clone()
             }
         }
-        if match_count == 0 && low.len() >= 6 {
+        if match_count == 0 && word.len() >= 6 {
+            let low = std.text.ascii_lower_str(word.clone())
             let squashed = dedupe_consecutive_chars(low)
             if squashed.len() + 1 == low.len() {
                 for k in 0..latin.len() {
-                    if to_ascii_lower(latin[k]) == squashed {
+                    if std.text.eq_ignore_ascii_case(latin[k], squashed) {
                         match_count += 1
                         matched = latin[k].clone()
                     }
@@ -262,6 +223,14 @@ pub fn apply_local_spelling(text: str, terms: Vec<str>) -> str {
         }
     }
     out
+}
+
+test "拼写保留歧义、标识符和中英混排，标题按码点截断" {
+    let terms: Vec<str> = ["Voco","Blood","GitHub"]
+    assert(apply_local_spelling("voco和BLOOD🚀 githhub", terms) == "Voco和Blood🚀 GitHub")
+    assert(apply_local_spelling("x_voco foo@github.com /blood",terms) == "x_voco foo@github.com /blood")
+    assert(apply_local_spelling("voco",["Voco","VOCO"]) == "voco")
+    assert(short_label("中🚀文",2) == "中🚀…" && short_label("中🚀",2) == "中🚀")
 }
 
 /// Zero-latency local filler word scrubber for Chinese & English dictation.
@@ -283,7 +252,7 @@ pub fn scrub_fillers(input: str) -> str {
                 changed = true
             }
         }
-        let low = to_ascii_lower(s)
+        let low = std.text.ascii_lower_str(s)
         if low.starts_with("um, ") || low.starts_with("uh, ") {
             s = s[4..s.len()].trim().clone()
             changed = true
@@ -306,7 +275,7 @@ pub fn scrub_fillers(input: str) -> str {
 
 /// Categorizes frontmost macOS bundle IDs into "code", "chat", or "writing".
 pub fn app_context_category(bundle_id: str) -> str {
-    let low = to_ascii_lower(bundle_id)
+    let low = std.text.ascii_lower_str(bundle_id)
     if low == "code.exe" || low == "devenv.exe" || low == "powershell.exe" || low == "pwsh.exe" ||
        low.contains("vscode") || low.contains("cursor") || low.contains("xcode") ||
        low.contains("terminal") || low.contains("iterm") || low.contains("warp") ||
@@ -339,9 +308,9 @@ pub fn apply_chat_polish(text: str) -> str {
 /// Case-insensitive substring filter returning matching history indices.
 pub fn filter_history(entries: Vec<str>, query: str) -> Vec<u64> {
     let out: Vec<u64> = []
-    let q = to_ascii_lower(query.trim())
+    let q = std.text.ascii_lower_str(query.trim())
     for i in 0..entries.len() {
-        if q.is_empty() || to_ascii_lower(entries[i]).contains(q) {
+        if q.is_empty() || std.text.ascii_lower_str(entries[i]).contains(q) {
             out.push(i)
         }
     }

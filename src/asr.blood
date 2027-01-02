@@ -184,11 +184,11 @@ test "旧配置中的本机模型不进入云端，保留匹配的服务预设" 
     cfg.asr_mode = "cloud"
     cfg.asr_provider = "doubao"
     cfg.asr_model = "SenseVoiceSmall"
-    let migrated = voco.config.decode_json(voco.config.encode_json(cfg))
+    let migrated = voco.config.decode_json(voco.config.encode_json(cfg))?
     assert(migrated.asr_model == "bigmodel")
     cfg.asr_provider = "groq"
     cfg.asr_model = "whisper-large-v3"
-    assert(voco.config.decode_json(voco.config.encode_json(cfg)).asr_model == "whisper-large-v3")
+    assert(voco.config.decode_json(voco.config.encode_json(cfg))?.asr_model == "whisper-large-v3")
     let presets = voco.presets.asr_presets()
     for i in 1..presets.len() {
         let p = presets[i]

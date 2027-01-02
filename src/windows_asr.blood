@@ -211,7 +211,7 @@ test "Windows 外部听写配置往返，词表只传正确写法，旧测试不
     let cfg = voco.config.AppConfig {
         asr_recent: ["D:\\语音 模型\\1.7B.gguf"], asr_exe: "C:\\识别\\cli.exe", asr_extra: "--gpu-backend vulkan"
     }
-    let s = AppState { platform: .Windows, cfg: voco.config.decode_json(voco.config.encode_json(cfg)) }
+    let s = AppState { platform: .Windows, cfg: voco.config.decode_json(voco.config.encode_json(cfg))? }
     restore_external(mut s)
     assert(s.external.model == cfg.asr_recent[0] && s.external.exe == cfg.asr_exe && s.external.extra == cfg.asr_extra)
     assert(external_terms("维可=>Voco，乔木, Voco") == "Voco, 乔木")

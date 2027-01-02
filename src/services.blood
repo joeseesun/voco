@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务商地址、协议参数与响应正文。
-// [OUTPUT]: 拒绝长度超限的残缺回复。明文 HTTP 仅允许本机地址。指定翻译目标和文体。模型按语义分段列点。口述中的排版词保留为正文。构造服务请求并解析错误与文本。校验模型列表的完整性。
+// [OUTPUT]: 用类型化 JSON 编码请求与参数。拒绝长度超限的残缺回复。明文 HTTP 仅允许本机地址。指定翻译目标和文体。模型按语义分段列点。口述中的排版词保留为正文。构造服务请求并解析错误与文本。校验模型列表的完整性。
 // [POS]: 服务协议与实际网络传输分离。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.services
@@ -11,16 +11,6 @@ pub enum AiAction {
     Rewrite
     Proofread
     Ping
-}
-
-pub fn AiAction.label(a: AiAction) -> str {
-    match a {
-        .Polish => "润色中…"
-        .Translate => "翻译中…"
-        .Rewrite => "改写中…"
-        .Proofread => "精校中…"
-        .Ping => "测试中…"
-    }
 }
 
 pub fn validate_base_url(raw: str) -> Result<str, str> {
@@ -170,41 +160,48 @@ pub fn tts_endpoint(base_url: str, protocol: str) -> Result<str, str> {
     }
 }
 
-pub fn json_escape(s: str) -> str {
-    let out = ""
-    let i = 0u64
-    let n = s.len()
-    while (i < n) {
-        let b = s.byte(i)
-        if b == '"' { out.push("\\\""); i += 1 }
-        else if b == '\\' { out.push("\\\\"); i += 1 }
-        else if b == '\n' { out.push("\\n"); i += 1 }
-        else if b == '\r' { out.push("\\r"); i += 1 }
-        else if b == '\t' { out.push("\\t"); i += 1 }
-        else if b < 0x20 { out.push(" "); i += 1 }
-        else {
-            let step = if (b & 0x80) == 0 { 1u64 }
-                else if (b & 0xE0) == 0xC0 { 2u64 }
-                else if (b & 0xF0) == 0xE0 { 3u64 }
-                else { 4u64 }
-            let end = if i + step <= n { i + step } else { n }
-            out.push(s[i..end])
-            i = end
-        }
-    }
-    out
+// 外部工具不接受内嵌零字节。沿用旧协议，保留制表、换行和回车。
+fn invalid_control(b: u8) -> bool {
+    b < 32 && b != '\t' && b != '\n' && b != '\r'
 }
 
-pub fn encode_json_str_array(items: Vec<str>) -> str {
-    let out = "["
-    for i in 0..items.len() {
-        if i > 0 { out.push(",") }
-        out.push("\"")
-        out.push(json_escape(items[i]))
-        out.push("\"")
+fn clean_prompt(move text: str) -> str {
+    for i in 0..text.len() {
+        if invalid_control(text.byte(i)) {
+            let bytes = std.bytes.of_str(text)
+            for j in i..bytes.len() {
+                if invalid_control(bytes[j]) { bytes[j] = ' ' }
+            }
+            return std.text.from_utf8(bytes) ?? ""
+        }
     }
-    out.push("]")
-    out
+    move text
+}
+
+pub fn encode_json_str_array(move items: Vec<str>) -> str {
+    for item in mut items { item = clean_prompt(std.mem.take(mut item)) }
+    std.json.encode(items)
+}
+
+@derive(std.Json)
+struct ChatMessage {
+    role: str
+    content: str
+}
+
+@derive(std.Json)
+struct MessagesRequest {
+    model: str
+    max_tokens: u64 = 1024
+    system: str
+    messages: Vec<ChatMessage>
+}
+
+@derive(std.Json)
+struct ChatRequest {
+    model: str
+    temperature: f64 = 0.2
+    messages: Vec<ChatMessage>
 }
 
 // ==== 口述全部按正文解释。模型只根据语义选择结构 ====
@@ -254,13 +251,14 @@ pub fn system_prompt_with_context(action: AiAction, app_ctx: str) -> str {
 }
 
 pub fn build_llm_body_ctx(protocol: str, model: str, action: AiAction, transcript: str, selection: str, app_ctx: str) -> str {
-    let sys = json_escape(system_prompt_with_context(action, app_ctx))
-    let usr = json_escape(user_prompt_for(action, transcript, selection))
-    let mdl = json_escape(model)
+    let sys = clean_prompt(system_prompt_with_context(action, app_ctx))
+    let user = ChatMessage { role: "user", content: clean_prompt(user_prompt_for(action, transcript, selection)) }
+    let mdl = clean_prompt(model.clone())
     if protocol == "anthropic" {
-        "{\"model\":\"${mdl}\",\"max_tokens\":1024,\"system\":\"${sys}\",\"messages\":[{\"role\":\"user\",\"content\":\"${usr}\"}]}"
+        std.json.encode(MessagesRequest { model: move mdl, system: move sys, messages: [move user] })
     } else {
-        "{\"model\":\"${mdl}\",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":\"${sys}\"},{\"role\":\"user\",\"content\":\"${usr}\"}]}"
+        let system = ChatMessage { role: "system", content: move sys }
+        std.json.encode(ChatRequest { model: move mdl, messages: [move system, move user] })
     }
 }
 
@@ -394,9 +392,13 @@ test "models endpoint and catalog parsing" {
     }
 }
 
-test "json_escape and build_llm_body handle utf8 and cjk" {
-    let esc = json_escape("你好—\"世界\"\\!\n🚀\t结束")
-    assert(esc == "你好—\\\"世界\\\"\\\\!\\n🚀\\t结束")
+test "标准库编码保留两种请求结构、中文、转义和命令行参数" {
+    assert(clean_prompt("中\0文\t\n\r🚀") == "中 文\t\n\r🚀")
+    let raw = "你好—\"世界\"\\!\n🚀\t结束"
+    let chat = std.json.decode<ChatRequest>(build_llm_body("openai","test",.Translate,raw,""))?
+    assert(chat.messages.len() == 2 && chat.temperature == 0.2 && chat.messages[1].content.contains(raw))
+    let messages = std.json.decode<MessagesRequest>(build_llm_body("anthropic","test",.Translate,raw,""))?
+    assert(messages.messages.len() == 1 && messages.max_tokens == 1024 && messages.messages[0].content.contains(raw))
     let arr = encode_json_str_array(["-p", "请把「这段话」翻译成英文\n谢谢", "--model", "gemini-4"])
     assert(arr == "[\"-p\",\"请把「这段话」翻译成英文\\n谢谢\",\"--model\",\"gemini-4\"]")
     let tr_body = build_llm_body_ctx("openai", "deepseek-flash", .Translate, "今天天气真好—适合写代码🚀", "", "")

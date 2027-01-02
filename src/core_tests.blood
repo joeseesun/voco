@@ -214,11 +214,7 @@ fn clean_cjk_spacing(input: str) -> str {
             for _ in 0..pending_spaces { out.push(" ") }
         }
         pending_spaces = 0
-        let step = if (b & 0x80) == 0 { 1u64 }
-            else if (b & 0xE0) == 0xC0 { 2u64 }
-            else if (b & 0xF0) == 0xE0 { 3u64 }
-            else { 4u64 }
-        let end = if i + step <= n { i + step } else { n }
+        let end = i + std.text.decode_char(input,i).len
         out.push(input[i..end])
         i = end
     }

@@ -259,8 +259,7 @@ fn output_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segme
 fn mic_title(name: str) -> str {
     if name.is_empty() { return "跟随系统" }
     if name.len() <= 34 { return name.clone() }
-    let end = 34u64
-    while end > 0 && (name.byte(end) & 0xC0) == 0x80 { end -= 1 }
+    let end = name.floor_char_boundary(34)
     "${name[0..end]}…"
 }
 

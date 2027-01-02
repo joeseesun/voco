@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 图标解锁后延迟保存计数。隔离 Windows 试识别回执，向 Qwen3-ASR 传入常用词。按设备标识复核选择。保存失败时恢复旧设备。主线程按授权领取本机 Agent 请求。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
+// [OUTPUT]: 事件文本共用带容量限制的 UTF-8 解码。图标解锁后延迟保存计数。隔离 Windows 试识别回执，向 Qwen3-ASR 传入常用词。按设备标识复核选择。保存失败时恢复旧设备。主线程按授权领取本机 Agent 请求。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -304,7 +304,7 @@ fn prompt_args(cfg: voco.config.AppConfig, action: voco.services.AiAction, text:
     let sys = voco.services.system_prompt_with_context(action, ctx)
     let usr = voco.services.user_prompt_for(action, text, selection)
     let args = voco.agents.build_prompt_args(agent_options(cfg, cfg.default_provider), "${sys}\n\n${usr}")
-    voco.services.encode_json_str_array(args)
+    voco.services.encode_json_str_array(move args)
 }
 
 fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
@@ -327,11 +327,17 @@ fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.Ai
     }
 }
 
-fn event_text(buf: Vec<u8>) -> str {
-    for i in 0..buf.len() {
+fn event_text(buf: Vec<u8>, cap: u64 = std.u64.MAX) -> str {
+    for i in 0..std.num.min(buf.len(), cap) {
         if buf[i] == 0 { return voco.bridge.buf_to_str(buf.view_of(), i.to_i32()) }
     }
     ""
+}
+
+test "原生事件按字段容量读取，拒绝缺失终止符或截断字符" {
+    let bytes = std.bytes.of_str("中\0尾")
+    assert(event_text(bytes) == "中" && event_text(bytes,4) == "中")
+    assert(event_text(bytes,3).is_empty() && event_text([255,0]).is_empty())
 }
 
 fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
@@ -416,8 +422,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             continue
         }
         if kind == voco.bridge.EV_SHELF_ADD {
-            let len = for i in 0..a_buf.len() { if a_buf[i] == 0 { break i } } else { a_buf.len() }
-            let text = voco.bridge.buf_to_str(a_buf.view_of(), len.to_i32())
+            let text = event_text(a_buf)
             change_shelf(mut s, .Add(move text))
             continue
         }
@@ -437,8 +442,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             } else if int_v == 0 {
                 cancel_read_key(mut s)
             } else {
-                let n = for i in 0..a_buf.len() { if a_buf[i] == 0 { break i } } else { a_buf.len() }
-                let key = voco.bridge.buf_to_str(a_buf.view_of(), n.to_i32())
+                let key = event_text(a_buf)
                 save_read_key(mut s, key)
             }
         } else if kind == voco.bridge.EV_PERMS_CHANGED {
@@ -448,8 +452,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             if voco.bridge.VocoMac.tts_is_speaking() == 0 {
                 s.speaking = false
                 s.speaking_voice = ""
-                let n = for i in 0..a_buf.len() { if a_buf[i] == 0 { break i } } else { a_buf.len() }
-                s.tts_status = voco.bridge.buf_to_str(a_buf.view_of(), n.to_i32())
+                s.tts_status = event_text(a_buf)
             }
         } else if kind == voco.bridge.EV_TOGGLE_ENABLED {
             s.cfg.enabled = !s.cfg.enabled
@@ -462,18 +465,14 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             save_preference(s)
             sync_native(s)
         } else if kind == voco.bridge.EV_SET_LANG {
-            let len = 0i32
-            for i in 0..16u64 { if a_buf[i] == 0 { len = i.to_i32(); break } }
-            let code = voco.bridge.buf_to_str(a_buf.view_of(), len)
+            let code = event_text(a_buf,16)
             if !code.is_empty() {
                 s.cfg.dictation_lang = code
                 save_preference(s)
                 sync_native(s)
             }
         } else if kind == voco.bridge.EV_SET_HOTKEY {
-            let len = 0i32
-            for i in 0..32u64 { if a_buf[i] == 0 { len = i.to_i32(); break } }
-            let hk = voco.bridge.buf_to_str(a_buf.view_of(), len)
+            let hk = event_text(a_buf,32)
             if !hk.is_empty() {
                 set_input_key(mut s, .Keyboard, current_trigger(hk,s.platform), s.cfg.hotkey_lock_mode == "double")
                 if !s.key_notice.is_empty() {
@@ -487,10 +486,8 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
         } else if kind == voco.bridge.EV_RETRY_LAST {
             voco.bridge.VocoMac.retry_last_audio()
         } else if kind == voco.bridge.EV_PREPARE || kind == voco.bridge.EV_TRANSCRIPT || kind == voco.bridge.EV_LEARN {
-            let len = for i in 0..a_buf.len() { if a_buf[i] == 0 { break i } } else { a_buf.len() }
-            let blen = for i in 0..b_buf.len() { if b_buf[i] == 0 { break i } } else { b_buf.len() }
-            let text = voco.bridge.buf_to_str(a_buf.view_of(), len.to_i32())
-            let extra = voco.bridge.buf_to_str(b_buf.view_of(), blen.to_i32())
+            let text = event_text(a_buf)
+            let extra = event_text(b_buf)
             if kind == voco.bridge.EV_LEARN {
                 if !extra.is_empty() { change_dictionary(mut s, text, extra) }
                 continue
@@ -520,12 +517,8 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                 }
             }
         } else if kind == voco.bridge.EV_AI_REQUEST || kind == voco.bridge.EV_RENDER {
-            let alen = 0i32
-            for i in 0..a_buf.len() { if a_buf[i] == 0 { alen = i.to_i32(); break } }
-            let blen = 0i32
-            for i in 0..b_buf.len() { if b_buf[i] == 0 { blen = i.to_i32(); break } }
-            let tr = voco.bridge.buf_to_str(a_buf.view_of(), alen)
-            let sel = voco.bridge.buf_to_str(b_buf.view_of(), blen)
+            let tr = event_text(a_buf)
+            let sel = event_text(b_buf)
             if kind == voco.bridge.EV_RENDER {
                 if s.cfg.default_provider.starts_with("cli-") {
                     voco.bridge.complete_ai_for_session(int_v, "", "请到「模型与连接」选择「AI 服务」中的模型")
@@ -537,24 +530,16 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             let app_ctx = if s.cfg.app_aware { read_frontmost_app_ctx() } else { "" }
             dispatch_llm_async(mut s, int_v, .Rewrite, tr, sel, app_ctx)
         } else if kind == voco.bridge.EV_DL_PROGRESS {
-            let alen = 0i32
-            for i in 0..256u64 { if a_buf[i] == 0 { alen = i.to_i32(); break } }
-            let blen = 0i32
-            for i in 0..1024u64 { if b_buf[i] == 0 { blen = i.to_i32(); break } }
-            let mid = voco.bridge.buf_to_str(a_buf.view_of(), alen)
-            let msg = voco.bridge.buf_to_str(b_buf.view_of(), blen)
+            let mid = event_text(a_buf,256)
+            let msg = event_text(b_buf,1024)
             if s.downloading_asr_id == mid || s.downloading_asr_id.is_empty() {
                 s.downloading_asr_id = mid
                 s.downloading_asr_pct = int_v
                 s.downloading_asr_msg = msg
             }
         } else if kind == voco.bridge.EV_DL_DONE {
-            let alen = 0i32
-            for i in 0..256u64 { if a_buf[i] == 0 { alen = i.to_i32(); break } }
-            let blen = 0i32
-            for i in 0..1024u64 { if b_buf[i] == 0 { blen = i.to_i32(); break } }
-            let mid = voco.bridge.buf_to_str(a_buf.view_of(), alen)
-            let detail = voco.bridge.buf_to_str(b_buf.view_of(), blen)
+            let mid = event_text(a_buf,256)
+            let detail = event_text(b_buf,1024)
             s.downloading_asr_id = ""
             s.downloading_asr_pct = -1
             s.downloading_asr_msg = ""
@@ -594,9 +579,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                 }
             }
         } else if kind == voco.bridge.EV_CLOUD_ASR_REQ {
-            let alen = 0i32
-            for i in 0..a_buf.len() { if a_buf[i] == 0 { alen = i.to_i32(); break } }
-            let fallback_txt = voco.bridge.buf_to_str(a_buf.view_of(), alen)
+            let fallback_txt = event_text(a_buf)
             if s.cfg.asr_mode != "cloud" && !s.cfg.local_asr_path.is_empty() {
                 let runner = ""
                 let eng = s.cfg.local_asr_engine.clone()
