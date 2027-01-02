@@ -1,6 +1,6 @@
-// [INPUT]: 读取标准包内的 Sparkle 框架、签名清单配置和当前听写状态。
+// [INPUT]: 读取应用包内的 Sparkle 框架、签名清单配置和当前听写状态。
 // [OUTPUT]: 菜单栏提供手动检查、后台开关和待安装提示。忙时延后重启。
-// [POS]: 仅从自身签名包加载更新器。无框架的开发版与 NeuTTS 版不切换到标准版。
+// [POS]: 仅从自身签名包加载更新器。定制版与标准版共用同架构的清单。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 

@@ -375,7 +375,7 @@ int wmain(int argc, wchar_t** argv) {
     check(setClip("newer") && !voco_copy_result("old", revision), "preserve newer clipboard");
     check(voco_copy_result("result", voco_clipboard_revision()), "copy matching revision");
     check(!(voco_get_status_code() & 262144), "idle event flag");
-    voco_ui_http_async(44, "http://example.invalid", "", "");
+    voco_ui_http_async(44, "http://example.invalid", "", "", 60);
     for (auto& task : pending)
         task.wait();
     check((voco_get_status_code() & 262144) &&

@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 遵守仅本机处理偏好。配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
+// [OUTPUT]: 所有版本显示自动下载开关和更新操作。遵守仅本机处理偏好。配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -202,29 +202,31 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
         }
 
-        if s.platform is .Windows || !s.has_neutts {
-            v.col("desktop_update", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
-                toggle_row(p, mut v, "auto", "自动下载更新", "每 6 小时检查，退出时安装", s.update_auto, .DesktopUpdate(1))
-                divider(p, mut v, "line")
-                v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("status", s.update_status, sec_st)
-                    v.spacer("space", .Fill, .Fixed(1.0))
-                    if s.update_phase == 6 {
-                        primary_btn(p, mut v, "view_update", "查看更新", .DesktopUpdate(0))
-                    } else if s.update_phase == 1 || s.update_phase == 3 {
-                        ghost_btn(p, mut v, "cancel", "取消", .DesktopUpdate(3))
-                    } else if s.update_phase == 2 || s.update_phase == 4 {
-                        quiet_btn(p, mut v, "skip", "跳过此版", .DesktopUpdate(4))
-                        if s.update_phase == 4 {
-                            primary_btn(p, mut v, "restart", "重启并更新", .DesktopUpdate(5))
-                        } else {
-                            primary_btn(p, mut v, "download", "下载", .DesktopUpdate(2))
-                        }
-                    } else if s.update_phase == 5 {
-                        ghost_btn(p, mut v, "manual", "官网下载", .OpenUrl("https://voco.qiaomu.ai/#download"))
+        v.col("desktop_update", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            if s.update_phase == 7 {
+                caption(p,mut v,"blocked",s.update_status)
+                return
+            }
+            toggle_row(p, mut v, "auto", "自动下载更新", "每 6 小时检查，退出时安装", s.update_auto, .DesktopUpdate(1))
+            divider(p, mut v, "line")
+            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("status", s.update_status, sec_st)
+                v.spacer("space", .Fill, .Fixed(1.0))
+                if s.update_phase == 6 {
+                    primary_btn(p, mut v, "view_update", "查看更新", .DesktopUpdate(0))
+                } else if s.update_phase == 1 || s.update_phase == 3 {
+                    ghost_btn(p, mut v, "cancel", "取消", .DesktopUpdate(3))
+                } else if s.update_phase == 2 || s.update_phase == 4 {
+                    quiet_btn(p, mut v, "skip", "跳过此版", .DesktopUpdate(4))
+                    if s.update_phase == 4 {
+                        primary_btn(p, mut v, "restart", "重启并更新", .DesktopUpdate(5))
                     } else {
-                        ghost_btn(p, mut v, "check", "检查更新", .DesktopUpdate(0))
+                        primary_btn(p, mut v, "download", "下载", .DesktopUpdate(2))
                     }
+                } else if s.update_phase == 5 {
+                    ghost_btn(p, mut v, "manual", "官网下载", .OpenUrl("https://voco.qiaomu.ai/#download"))
+                } else {
+                    ghost_btn(p, mut v, "check", "检查更新", .DesktopUpdate(0))
                 }
             }
         }

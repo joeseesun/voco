@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: 记录文字和录音请求，严格模式拒绝外发。拒绝输出超限的 AI 回复。语境判断仅在独立授权后发送命中句子。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: 界面请求按票据传入超时秒数。记录文字和录音请求，严格模式拒绝外发。拒绝输出超限的 AI 回复。语境判断仅在独立授权后发送命中句子。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -63,7 +63,7 @@ static Response request(string method, string url, string headers, const string&
     if (!WinHttpSendRequest(req.h, nullptr, 0, body.empty() ? nullptr : (void*)body.data(),
                             DWORD(body.size()), DWORD(body.size()), 0) ||
         !WinHttpReceiveResponse(req.h, nullptr))
-        return {};
+        return {GetLastError() == ERROR_WINHTTP_TIMEOUT ? -1 : 0, {}};
     DWORD status = 0, size = sizeof(status);
     if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status,
                              &size, nullptr))
@@ -73,7 +73,7 @@ static Response request(string method, string url, string headers, const string&
     DWORD count = 0;
     while (true) {
         if (!WinHttpReadData(req.h, buf, sizeof buf, &count))
-            return {};
+            return {GetLastError() == ERROR_WINHTTP_TIMEOUT ? -1 : 0, {}};
         if (!count)
             break;
         if (result.size() + count > 16 * 1024 * 1024)
@@ -82,9 +82,9 @@ static Response request(string method, string url, string headers, const string&
     }
     return {int(status), move(result)};
 }
-void voco_ui_http_async(int ticket, const char* url, const char* headers, const char* body) {
-    background([ticket, u = string(url), h = string(headers), b = string(body), proxy = cfg.proxy] {
-        auto r = request(b.empty() ? "GET" : "POST", u, h, b, 15, proxy);
+void voco_ui_http_async(int ticket, const char* url, const char* headers, const char* body, int timeout) {
+    background([ticket, timeout, u = string(url), h = string(headers), b = string(body), proxy = cfg.proxy] {
+        auto r = request(b.empty() ? "GET" : "POST", u, h, b, timeout, proxy);
         if (r.body.size() > 524288)
             r.status = -2;
         else if (r.body.find('\0') != string::npos || (!r.body.empty() && wide(r.body).empty()))

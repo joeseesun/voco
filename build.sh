@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
-# [OUTPUT]: Cargo 产物隔离在 .voco-sdk/cargo。内嵌独立的 voco-cli。日用构建校验已装提交，签名前写入来源。按架构内嵌可选输入面板。打包标准版更新器、Pokka、听写提示音和许可。统一图标权限，校验应用身份和权限说明，再签名。
+# [OUTPUT]: Cargo 产物隔离在 .voco-sdk/cargo。内嵌独立的 voco-cli。日用构建校验已装提交，签名前写入来源。按架构内嵌可选输入面板。为所有 Mac 包打包更新器、Pokka、听写提示音和许可。统一图标权限，校验应用身份和权限说明，再签名。
 # [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -82,9 +82,7 @@ cp Native/Notices/*.txt Native/Notices/Blood-Third-Party.md LICENSE "$notices/"
 bash Native/cargo.sh --target "$triple" --release --locked --manifest-path Native/reader/Cargo.toml
 python3 Native/reader/prepare.py "$app" "$triple" "$PWD/.voco-sdk/cargo"
 
-if [[ "${VOCO_NEUTTS:-0}" != 1 ]]; then
-  bash packaging/sparkle.sh "$app"
-fi
+bash packaging/sparkle.sh "$app"
 
 # Build release Blood binary
 blood build --release --target "$triple" voco.main -o "$app/Contents/MacOS/Voco"

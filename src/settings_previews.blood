@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
-// [OUTPUT]: 检查 AI 授权、建议和撤销在两端最小窗口的布局。验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。官网模式按公开包选择音色，导出双倍分辨率和设置步骤。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 离屏检查定制版关于页。检查 AI 授权、建议和撤销在两端最小窗口的布局。验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。官网模式按公开包选择音色，导出双倍分辨率和设置步骤。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -21,7 +21,7 @@ test "设置导航离屏画面仅使用合成数据" {
         let dir = std.sys.Env.var_non_empty("VOCO_SETTINGS_SHOTS") ?? ""
         if dir.is_empty() { return }
         let retina = (std.sys.Env.var_non_empty("VOCO_WEB_SHOTS") ?? "") == "1"
-        let tabs: Vec<AppTab> = [.Dictate,.Annotate,.Sounds,.Voice,.Dictionary,.Recording,.Models,.Rules,.Corrections,.Translation,.History,.Basic,.Format,.Privacy,.Shelf,.Writing,.ReadAloud]
+        let tabs: Vec<AppTab> = [.Dictate,.Annotate,.Sounds,.Voice,.Dictionary,.Recording,.Models,.Rules,.Corrections,.Translation,.History,.Basic,.Format,.Privacy,.Shelf,.Writing,.ReadAloud,.About]
         for win in [false,true] {
             let os = if win { "windows" } else { "mac" }
             for i in 0..tabs.len() {
@@ -35,6 +35,7 @@ test "设置导航离屏画面仅使用合成数据" {
                 else { s.cfg.theme = "light" }
                 s.inputs = [InputChoice { name:"USB Audio",uid:"sample",system:true },InputChoice { name:"内置麦克风",uid:"sample2",system:false }]
                 s.cfg.enabled = retina || !(tab is .Basic)
+                if tab is .About { s.has_neutts = !win }
                 if tab is .Dictionary {
                     s.tools.draft.kind = 2
                     s.input_panel = .DictionaryPreview
