@@ -15,6 +15,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
         linux: Link {
+            c_sources: ["Native/linux/host.c"]
             libs: ["voco-linux", "voco_agent", "pthread", "dl", "m"]
             lib_dirs: ["build/linux/bridge"]
         }

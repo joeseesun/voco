@@ -1,5 +1,5 @@
 // [INPUT]: Blood 桌面桥、系统会话总线和 SenseVoice 运行时。
-// [OUTPUT]: 单个主循环依次提交录音、状态和服务结果。
+// [OUTPUT]: 连接设置窗口显示请求与宿主。单个主循环依次提交录音、状态和服务结果。
 // [POS]: GTK 仅绘制浮窗与系统文件面板，主窗口完全交给 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -15,6 +15,7 @@
 #include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 namespace desktop {
+void revealSettings();
 std::string desktopApp(const std::string &name);
 using namespace voice;
 using Json=nlohmann::json;

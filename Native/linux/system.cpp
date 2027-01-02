@@ -1,5 +1,5 @@
 // [INPUT]: Linux 系统服务、资源、配置目录、桌面主题和录音偏好。
-// [OUTPUT]: 将 X11 类名映射到应用规则。应用图标输出 48 像素预乘色。桥接设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
+// [OUTPUT]: 显示设置前恢复 Blood 宿主。将 X11 类名映射到应用规则。应用图标输出 48 像素预乘色。桥接设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
 // [POS]: 只实现 Linux 系统交互。设置导航、词库和最近输入继续由 Blood 管理。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -95,6 +95,7 @@ int voco_set_app_icon(const char *file) {
     g_object_unref(icon);return 1;
 }
 void voco_show_main_window() {
+    revealSettings();
     if(auto id=appWindow()) { XMapRaised(display,id);XFlush(display); }
     send(VOCO_EV_SHOW_WINDOW);
 }

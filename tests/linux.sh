@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 后台启动后使用已安装的 CLI 查询读写状态。模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 验证后台 CLI 请求不打开窗口，二次启动恢复设置。模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -151,7 +151,11 @@ wait_for idle
 sleep 1
 echo '检查后台 CLI'
 timeout 8 voco-cli status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["writable"]'
+if xdotool search --onlyvisible --name '^Voco$'; then exit 1; fi
 echo 'PASS agent access in background'
+timeout 5 voco
+timeout 5 xdotool search --sync --onlyvisible --name '^Voco$'
+echo 'PASS restored settings'
 timeout 5 voco --quit
 wait "$pid"
 echo 'X11 passed'
