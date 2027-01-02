@@ -1,7 +1,7 @@
 # packaging/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
-- linux.sh 安装启动器与公钥。校验编译器、推理库和模型。生成 deb 与便携包。
+- linux.sh 构建 Blood 桌面与 wgpu。安装启动器与公钥。校验编译器、推理库和模型。生成 deb 与便携包。
 - windows-public.pem 发布者的 RSA 公钥。Windows 与 Linux 按平台验签。
 - sign-windows.py --linux 单独签署 Linux 清单。在发布机复核两个安装包，再签署更新清单。私钥在用户目录。
 - windows.iss 升级时移除已改名的旧许可文件。增量包复用已校验的识别模型与词表。完整包将 x64 应用、动态库与模型封装为当前用户的安装包。

@@ -2,9 +2,13 @@
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
 - README.md 说明两种桌面的安装、快捷键与交付差异。
-- package.blood 独立构建 Blood 静态库。打包时复用 src/core.blood。
+- package.blood 独立构建 Blood 动态库。打包时复用 src/core.blood。
 - dictation.blood 接收 UTF-8 原稿和词典，校验词对，生成终稿。
-- main.cpp 持久化更新偏好并定时检查。用 GTK3 和会话总线承接窗口及桌面快捷键。仅在原窗口仍聚焦时交付。
+- launcher.cpp 转发命令，配置 XDG 目录。启动共享 Blood 桌面。
+- runtime.hpp 在 Blood 主循环交换事件与服务返回值。
+- main.cpp 管理听写、标注、浮窗、设备与快捷键。
+- services.cpp 使用独立任务连接文本服务、朗读和更新。
+- system.cpp 对接系统凭据、文件、设备、剪贴板和图标。
 - update.py 修复更新残包。选择当前用户的已验证版本。独立进程核验签名和完整包。
 - audio.hpp 在工作线程接收 PulseAudio 音频，复用 SenseVoice 离线识别器。
 
