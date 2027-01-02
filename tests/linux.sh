@@ -36,7 +36,9 @@ pid=$!
 sleep 1
 wait_for() {
   for _ in {1..120}; do
-    if [[ "$(voco --status)" == "$1" ]]; then echo "$1"; return; fi
+    local current
+    current=$(timeout 5 voco --status) || { echo "查询 $1 超时或失败"; return 1; }
+    if [[ "$current" == "$1" ]]; then echo "$1"; return; fi
     kill -0 "$pid" || { wait "$pid"; exit 1; }
     sleep .12
   done
@@ -141,14 +143,16 @@ for tab in history corrections writing models about annotation tts voice basic a
   voco --quit
   wait "$pid"
 done
-voco --background &
+echo '检查后台启动'
+timeout -k 2 30 voco --background &
 pid=$!
 sleep 1
 wait_for idle
 sleep 1
-voco-cli status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["writable"]'
+echo '检查后台 CLI'
+timeout 8 voco-cli status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["writable"]'
 echo 'PASS agent access in background'
-voco --quit
+timeout 5 voco --quit
 wait "$pid"
 echo 'X11 passed'
 weston --backend=x11-backend.so --width=1024 --height=720 --use-pixman --socket=voco-test --idle-time=0 --log=weston.log &
