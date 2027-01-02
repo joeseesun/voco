@@ -65,7 +65,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
-- test.sh 隔离测试 CLI 和 MCP。检查归档与 Windows 修饰键，再执行 Blood 检查、测试和 lint。
+- test.sh Mac 的构建和测试共用工作树内的 .voco-sdk/cargo。隔离测试 CLI 和 MCP。检查归档与 Windows 修饰键，再执行 Blood 检查、测试和 lint。
 - build.sh 将 voco-cli 放入 Contents/MacOS。日用构建写入来源提交。用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。签名前核对图标读取权限。
 - local-sign.sh 单独签名命令行。使用独立授权文件，从内到外签名。
 - README.md 说明使用和构建方式。

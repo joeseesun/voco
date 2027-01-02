@@ -43,7 +43,8 @@
 - voco_sensevoice.h 校验持久模型与词表。按源下载、解压并加载。与其他模型共用下载器。
 - voco_asr.c 校验离线模型文件，封装音频解码和转写接口。
 - c-api.h 提供 SherpaONNX 声明。
-- prepare.sh 编译本机 Agent 静态库。按架构准备静态库。准备 SDK、语音检测文件和静态库。
+- cargo.sh 在 Mac 构建时隔离 Rust 产物，保留 Blood 测试缓存。
+- prepare.sh Cargo 产物写到 .voco-sdk/cargo，避开原生源码扫描。编译本机 Agent 静态库。按架构准备静态库。准备 SDK、语音检测文件和静态库。
 - tinyasr/ 提供 Rust 识别引擎和 C 接口。
 - [Notices](Notices/AGENTS.md) 保存随应用分发的依赖声明。
 
