@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -90,38 +90,23 @@ static bool paste(const string& text) {
     return SendInput(UINT(actions.size()), actions.data(), sizeof(INPUT)) == actions.size();
 }
 #include "annotations.hpp"
-// ==== 只绘制最近三行。正文不进入窗口标题 ====
-static int recordingText(HDC dc, RECT box, bool paint) {
-    TEXTMETRICW metrics{};
-    GetTextMetricsW(dc, &metrics);
-    int line = metrics.tmHeight;
-    RECT title{box.left, box.top, box.left + (box.right-box.left)*55/100, box.top+28};
-    if (paint) {
-        DrawTextW(dc, wide(current.recordingTitle).c_str(), -1, &title,
-                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        SetTextColor(dc, RGB(186,186,190));
-        RECT name{title.right+8, title.top, box.right, title.bottom};
-        DrawTextW(dc, wide(activeMic).c_str(), -1, &name,
-                  DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    }
-    if (!livePreview || current.caption.empty())
-        return 0;
-    auto body = wide(current.caption);
-    RECT rect{box.left, title.bottom+5, box.right, title.bottom+5};
-    int flags = DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL;
-    int total = DrawTextW(dc, body.c_str(), -1, &rect, flags | DT_CALCRECT);
-    int height = min(total, 3*line);
-    if (paint) {
-        rect.right = box.right;
-        IntersectClipRect(dc, rect.left, rect.top, rect.right, rect.top+height);
-        OffsetRect(&rect, 0, height-total);
-        SetTextColor(dc, RGB(250,250,250));
-        DrawTextW(dc, body.c_str(), -1, &rect, flags);
-    }
-    return height+6;
-}
-
+#include "recording_hud.hpp"
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (w == hud && current.phase == Session::Recording) {
+        RECT box{};
+        GetClientRect(w,&box);
+        InflateRect(&box,-12,-8);
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if (msg == WM_NCHITTEST) {
+            ScreenToClient(w,&p);
+            return hudHit(box,p) ? HTCLIENT : HTTRANSPARENT;
+        }
+        if (msg == WM_LBUTTONUP) { recordingClick(w,box,p); return 0; }
+        if (msg == WM_MOUSEWHEEL && current.expanded) {
+            recordingWheel(GET_WHEEL_DELTA_WPARAM(wp));
+            return 0;
+        }
+    }
     if (w == hud && speaking) {
         if (msg == WM_LBUTTONUP) {
             paused = !paused.load();
@@ -219,6 +204,16 @@ static void displayPanel(HWND w, const string& text, POINT at) {
     auto height = w == hud ? 44L+extra : clamp(rect.bottom + 20, 42L, min(500L, a.bottom - a.top));
     int x = w == hud ? (a.left + a.right - width) / 2 : clamp(at.x, a.left, a.right - width);
     int y = w == hud ? a.bottom - height - 68 : clamp(at.y, a.top, a.bottom - height);
+    if (recording) {
+        static int anchoredSession = -1;
+        static POINT anchor{};
+        if (anchoredSession != current.id) {
+            anchoredSession = current.id;
+            anchor = {x, max(a.top, a.bottom-390)};
+        }
+        x = anchor.x;
+        y = anchor.y;
+    }
     SetWindowRgn(w, CreateRoundRectRgn(0, 0, width + 1, height + 1, 18, 18), FALSE);
     SetWindowPos(w, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     InvalidateRect(w, nullptr, FALSE);
@@ -401,6 +396,7 @@ static void writingHotkeys() {
     }
 }
 static void tick() {
+    refreshRecordingHit();
     audioTick();
     previewAudio();
     ULONGLONG now = GetTickCount64();
@@ -412,6 +408,10 @@ static void tick() {
             ShowWindow(hud, SW_HIDE);
         } else
             fail("请求超时，请重试");
+    }
+    if (choosingInput) {
+        gesture.esc = down(VK_ESCAPE);
+        return;
     }
     if (capturingKey || editor) {
         modifiers.interrupt();

@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
+// [OUTPUT]: 说明展开回看。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -279,7 +279,7 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.on_click(.PickInput)
     v.describe_label("选择麦克风")
     divider(p,mut v,"preview_line")
-    toggle_row(p,mut v,"preview","实时文字预览","说话时显示最近三行，听写结束后再输入",s.cfg.live_preview,.ToggleLivePreview)
+    toggle_row(p,mut v,"preview","实时文字预览","默认显示最近三行，可展开回看，听写结束后再输入",s.cfg.live_preview,.ToggleLivePreview)
 }
 
 fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {

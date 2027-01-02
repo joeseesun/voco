@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -38,6 +38,59 @@ static void testInputMenu(void) {
     printf("OK: %lu input devices, stable identity, system route, disconnected device\n",actual.count);
 }
 
+static void saveCaption(VocoBubbleView *view,NSString *name) {
+    if (!getenv("VOCO_CAPTION_SHOTS")) return;
+    NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+    NSString *path=[@(getenv("VOCO_CAPTION_SHOTS")) stringByAppendingPathComponent:name];
+    assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+}
+static NSPoint captionCenter(NSRect r) { return NSMakePoint(NSMidX(r),NSMidY(r)); }
+static void testCaptionReview(VocoNative *s) {
+    VocoBubbleView *view=s.hud.bubble;
+    view.microphone=@"Studio USB 麦克风";
+    __block int picks=0;
+    view.pickMicrophone=^{ picks++; };
+    NSPoint body=NSMakePoint(50,47);
+    assert(![view interactiveAt:body]);
+    [view clickRecordingAt:body];
+    assert(!view.expanded && !picks);
+    [view clickRecordingAt:captionCenter(view.microphoneRect)];
+    assert(picks==1 && !view.expanded);
+    s.liveText=@"下周六我们早点出门，九点前到湖边。先沿着东岸慢慢走，路过木桥时停一停，看看水里的倒影。上次去的时候，岸边的樱花还没开，这次应该刚好。记得带上相机和那本新书。中午去南门外的面馆吃饭，下午如果下雨，就去街角的咖啡店坐一会儿。我已经订好了靠窗的位置，那里正对着一排梧桐树。傍晚如果天晴，再绕到西边的小山上看日落。回来时我们坐地铁，出站后走十分钟就能到家。周日早上我们可以把拍到的照片都整理一下，挑几张好看的洗出来，给朋友们寄明信片。要是天气好，下午再一起去打球。";
+    [s showRecordingStatus];
+    [view clickRecordingAt:captionCenter(view.expandRect)];
+    assert(view.expanded && [view interactiveAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
+    [view scrollLines:30];
+    assert(view.reviewing && view.firstLine==0);
+    NSArray *frozen=view.captionLines;
+    s.liveText=[s.liveText stringByAppendingString:@"还有一件事，别忘了给相机充电，顺手把备用电池也放进包里。"];
+    [s showRecordingStatus];
+    assert([view.captionLines isEqual:frozen] && view.reviewing);
+    saveCaption(view,@"review.png");
+    [view clickRecordingAt:captionCenter(view.latestRect)];
+    assert(!view.reviewing && [view.captionLines.lastObject hasSuffix:@"包里。"]);
+    g_dark_theme=NO;
+    saveCaption(view,@"follow.png");
+    [view scrollLines:3]; [view scrollLines:-20];
+    assert(!view.reviewing);
+    [view clickRecordingAt:captionCenter(view.expandRect)];
+    assert(!view.expanded && view.captionLines.count==3 && ![view interactiveAt:body]);
+    view.pickMicrophone=nil;
+    VocoMicMenu *menu=voco_input_menu(@[],0);
+    s.recordingMenu=menu;
+    CGEventRef esc=CGEventCreateKeyboardEvent(NULL,kVK_Escape,true);
+    assert([s handleEventType:kCGEventKeyDown event:esc] && s.capturing && !s.finishing);
+    CFRelease(esc);
+    s.recordingMenu=nil;
+    [s switchRecordingInput:@{@"uid":@"gone"} session:s.sessionId-1];
+    assert(!view.inputNotice && !s.warmingEngine);
+    [s inputUnavailable];
+    assert(view.inputNotice.length && s.capturing && !s.finishing && !s.warmingEngine);
+    view.inputNotice=nil;
+    puts("OK: microphone hit area, click through, scroll lock, resume, collapse");
+}
+
 static void testCaptionLayout(VocoNative *s) {
     BOOL dark = g_dark_theme;
     VocoBubbleView *view = s.hud.bubble;
@@ -58,13 +111,8 @@ static void testCaptionLayout(VocoNative *s) {
             assert(![view.captionLines.firstObject hasPrefix:@"这是一句"]);
         }
         if (i==2) assert(!view.bodyText.length && s.liveText.length);
-        if (getenv("VOCO_CAPTION_SHOTS")) {
-            NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
-            [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
-            NSString *name = @[@"light.png",@"dark.png",@"compact.png"][i];
-            NSString *path = [@(getenv("VOCO_CAPTION_SHOTS")) stringByAppendingPathComponent:name];
-            assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
-        }
+        saveCaption(view,@[@"light.png",@"dark.png",@"compact.png"][i]);
+        if (i==1) testCaptionReview(s);
     }
     voco_sync_input("","",1);
     g_dark_theme = dark;
@@ -124,7 +172,47 @@ static void testRecordingHUD(void) {
     puts("OK: right Option HUD before audio, visibility recovery, dual displays, fallback isolation");
 }
 
+@interface CaptionSpeechProbe : NSObject
+@property NSUInteger frames, ended;
+@end
+@implementation CaptionSpeechProbe
+- (void)appendAudioPCMBuffer:(AVAudioPCMBuffer *)buffer {
+    assert(buffer.format.sampleRate==16000 && buffer.format.channelCount==1);
+    self.frames+=buffer.frameLength;
+}
+- (void)endAudio { self.ended++; }
+@end
+
+static void testInputHandoff(void) {
+    CaptionSpeechProbe *speech = [CaptionSpeechProbe new];
+    VocoCaptureBuffer *active=nil;
+    AVAudioPCMBuffer *last=nil;
+    for (NSNumber *rate in @[@48000,@44100,@16000]) {
+        AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate.doubleValue channels:1];
+        VocoCaptureBuffer *next=[[VocoCaptureBuffer alloc] initWithInput:format speech:active ? nil : (id)speech];
+        AVAudioPCMBuffer *chunk=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:rate.intValue/10];
+        chunk.frameLength=chunk.frameCapacity;
+        for (int i=0;i<chunk.frameLength;i++) chunk.floatChannelData[0][i]=rate.intValue==44100 ? -0.3 : 0.3;
+        if (active) {
+            assert(![next takeOver:active]);
+            assert([active consume:last]>0.2);
+            NSUInteger previous=active.byteCount;
+            assert([next consume:chunk]>0.2 && [next takeOver:active]);
+            assert(next.byteCount==previous && !speech.ended && [active consume:last]<0 && ![active close]);
+        }
+        active=next; last=chunk;
+        for (int i=0;i<30;i++) assert([active consume:chunk]>0.2);
+    }
+    assert([active previewFrom:0].length==6*32000 && [active previewFrom:6*32000].length>3*32000);
+    NSData *pcm=[active close];
+    assert(speech.ended==1 && speech.frames==pcm.length/2);
+    const int16_t *data=pcm.bytes;
+    assert(data[16000]>0 && data[64000]<0 && data[128000]>0);
+    assert(fabs(pcm.length/32000.0-9.2)<0.02);
+    puts("OK: 48/44.1/16 kHz handoff preserves one PCM and one speech request, rejects cold and late input");
+}
 static void testCapture(void) {
+    testInputHandoff();
     for (NSNumber *rate in @[@16000,@44100,@48000]) {
         AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate.doubleValue channels:1];
         VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:format speech:nil];
@@ -137,9 +225,10 @@ static void testCapture(void) {
             double level = [capture consume:chunk];
             assert(level>0.12 && level<0.22);
         }
-        NSData *preview = [capture previewPCM];
+        NSUInteger offset=capture.byteCount>6*32000 ? capture.byteCount-6*32000 : 0;
+        NSData *preview = [capture previewFrom:offset];
         NSData *pcm = [capture close];
-        assert(preview.length && preview.length <= 6*32000 && ![capture previewPCM]);
+        assert(preview.length && preview.length <= 6*32000 && ![capture previewFrom:0]);
         assert([preview isEqual:[pcm subdataWithRange:NSMakeRange(pcm.length-preview.length,preview.length)]]);
         assert(fabs(pcm.length/2.0 - frames*16000.0/rate.doubleValue)<100);
         assert([capture consume:chunk]<0 && ![capture close]);

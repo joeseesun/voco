@@ -1,5 +1,5 @@
 // [INPUT]: 接收快捷键、听写草稿、朗读选区和带会话编号的模型响应。
-// [OUTPUT]: 触发翻译和重贴。译文先预览，原文核验后才能替换。
+// [OUTPUT]: 翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
 // [POS]: 由 VocoNative 引入。复用原有录音、终稿交付与播放器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -211,9 +211,8 @@
         [self.languageButton setAccessibilityLabel:@"切换翻译语言"];
         [self.hud.bubble addSubview:self.languageButton];
         self.hud.anchored=YES;
-        self.hud.panel.ignoresMouseEvents=NO;
     }
-    self.languageButton.frame=self.hud.bubble.bounds;
+    self.languageButton.frame=NSMakeRect(0,NSHeight(self.hud.bubble.bounds)-34,148,34);
 }
 
 - (void)toggleTranslation {

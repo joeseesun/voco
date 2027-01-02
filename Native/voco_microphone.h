@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供设备 UID、名称和预览开关。Core Audio 提供输入设备。
-// [OUTPUT]: 菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
+// [OUTPUT]: 录音条菜单交给本句处理。其他菜单直接保存偏好。菜单回传选项。每次听写只为本次输入节点绑定设备并读回核验。
 // [POS]: 设置和菜单栏共用选择器。设备离线时保留偏好，不改系统默认值。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -72,10 +72,12 @@ static BOOL voco_bind_mic(AVAudioInputNode *input, AudioDeviceID device) {
 }
 
 @interface VocoMicMenu : NSMenu
+@property(nonatomic,copy) void (^onPick)(NSDictionary *item);
 @end
 @implementation VocoMicMenu
 - (void)chooseInput:(NSMenuItem *)item {
     NSDictionary *selected = item.representedObject;
+    if (self.onPick) { self.onPick(selected); return; }
     voco_push_event(VOCO_EV_INPUT,[selected[@"uid"] UTF8String],[selected[@"name"] UTF8String],0);
 }
 - (void)addDevice:(NSDictionary *)item label:(NSString *)label {
@@ -86,7 +88,7 @@ static BOOL voco_bind_mic(AVAudioInputNode *input, AudioDeviceID device) {
 }
 @end
 
-static NSMenu *voco_input_menu(NSArray *devices, AudioDeviceID system) {
+static VocoMicMenu *voco_input_menu(NSArray *devices, AudioDeviceID system) {
     VocoMicMenu *menu = [[VocoMicMenu alloc] initWithTitle:@"麦克风"];
     NSString *label = @"跟随系统";
     NSCountedSet *names = [NSCountedSet setWithArray:[devices valueForKey:@"name"]];

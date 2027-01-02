@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供录音偏好。WinMM 提供端点标识和本次设备编号。
-// [OUTPUT]: 设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
+// [OUTPUT]: 可为当前流和候选流分别打开端点。设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
 // [POS]: 不改系统路由。固定设备不在线时不自动更换。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include <mmddk.h>
@@ -20,6 +20,10 @@ void voco_sync_input(const char* uid, const char* name, int preview) {
     livePreview = preview != 0;
     if (changed && current.phase == Session::Recording) {
         current.caption.clear();
+        current.captionPrefix.clear();
+        current.captionOffset = audio.size();
+        current.nextCaption = audio.size()+16000;
+        current.expanded = current.reviewing = false;
         toast(current.recordingTitle, 0);
     }
 }
@@ -57,20 +61,19 @@ static UINT resolveInput(const vector<InputDevice>& devices, const string& uid) 
                 return item.index;
     return WAVE_MAPPER;
 }
-static bool openInput(HWAVEIN& handle, const WAVEFORMATEX& format) {
-    UINT index = micUID.empty() ? WAVE_MAPPER : resolveInput(inputDevices(), micUID);
-    if (!micUID.empty() && index == WAVE_MAPPER)
+static bool openInput(HWAVEIN& handle, const WAVEFORMATEX& format, const string& uid, InputDevice& item) {
+    UINT index = uid.empty() ? WAVE_MAPPER : resolveInput(inputDevices(), uid);
+    if (!uid.empty() && index == WAVE_MAPPER)
         return false;
     if (waveInOpen(&handle, index, &format, 0, 0, CALLBACK_NULL))
         return false;
     UINT actual;
-    InputDevice item = waveInGetID(handle, &actual) ? InputDevice{WAVE_MAPPER, "", ""} : inputAt(actual);
-    if (!micUID.empty() && item.uid != micUID) {
+    item = waveInGetID(handle, &actual) ? InputDevice{WAVE_MAPPER, "", ""} : inputAt(actual);
+    if (!uid.empty() && item.uid != uid) {
         waveInClose(handle);
         handle = nullptr;
         return false;
     }
-    activeMic = item.name.empty() ? "系统麦克风" : item.name;
     return true;
 }
 static wstring inputLabel(const string& name) {

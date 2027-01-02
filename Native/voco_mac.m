@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -1104,6 +1104,10 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic, strong) VocoCaptureBuffer *captureBuffer;
 @property (nonatomic, copy) NSString *liveText;
 @property (nonatomic, strong) id inputObserver;
+@property (nonatomic, strong) AVAudioEngine *warmingEngine;
+@property (nonatomic, weak) NSMenu *recordingMenu;
+@property (nonatomic, copy) NSString *captionPrefix;
+@property (nonatomic) NSUInteger captionOffset;
 @property (nonatomic, copy) NSString *previewCaption;
 @property (nonatomic) double nextCaption;
 @property (nonatomic) BOOL captionPending;
@@ -1344,7 +1348,7 @@ static void voco_restore_output_mute(VocoNative *s) {
             return;
         }
         if (now - self.captureStart >= 590) {
-            [self.hud showMode:VocoBubbleRecord title:@"即将满 10 分钟，自动收尾" body:self.liveText accent:nil];
+            [self.hud showMode:VocoBubbleRecord title:@"即将自动结束" body:(self.previewCaption ?: self.liveText) accent:nil];
         }
         if (self.activeTrigger == 2 && !self.locked && voco_hotkey_is_modifier_mode() && now - self.captureStart > 0.8) {
             if (voco_hotkey_hardware_down()) {
@@ -1368,7 +1372,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                 int rem = (int)ceil(60.0 - silentFor);
                 if (rem < 1) rem = 1;
                 NSString *t = [NSString stringWithFormat:@"持续录音 · %ds 后自动结束", rem];
-                [self.hud showMode:VocoBubbleRecord title:t body:self.liveText accent:nil];
+                [self.hud showMode:VocoBubbleRecord title:t body:(self.previewCaption ?: self.liveText) accent:nil];
             }
         }
     }
@@ -1652,6 +1656,11 @@ static void voco_restore_output_mute(VocoNative *s) {
         return YES;
     }
     if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kVocoSyntheticTag) return YES;
+    if (self.recordingMenu && (type==kCGEventLeftMouseDown || type==kCGEventRightMouseDown ||
+        (type==kCGEventKeyDown && CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode)==kVK_Escape))) return YES;
+    if (type==kCGEventLeftMouseDown && self.capturing && !self.finishing &&
+        !self.hud.panel.ignoresMouseEvents &&
+        CGEventGetIntegerValueField(event,kCGMouseEventWindowUnderMousePointer)==self.hud.panel.windowNumber) return YES;
     if (type==kCGEventLeftMouseDown || type==kCGEventRightMouseDown || type==kCGEventOtherMouseDown ||
         type==kCGEventScrollWheel || type==kCGEventKeyDown) {
         self.paletteStart=0;
@@ -1841,7 +1850,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         // 在设置窗口里拖动或选择文字时，不启动长按听写。
         int64_t win = CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer);
         if (win > 0 && win == g_settings_window_number) return YES;
-        if (g_enabled && g_hold_ms > 0 && mods == 0 && CGEventGetIntegerValueField(event, kCGMouseEventClickState) <= 1) {
+        if (!self.capturing && g_enabled && g_hold_ms > 0 && mods == 0 && CGEventGetIntegerValueField(event, kCGMouseEventClickState) <= 1) {
             self.holdActive = YES;
             self.holdOrigin = loc;
             self.holdBegan = now;
@@ -2241,7 +2250,14 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)updateCaptionAt:(double)now {
     if (!vocoLivePreview || (self.liveText.length && !self.appleFinished) || self.captionPending || now < self.nextCaption || !self.heardSignal ||
         now-self.lastVoiceAt > 1.2 || !voco_lang_supports_sv(g_lang_code) || !g_sv_ready || !g_sv_handle || !g_sv_queue) return;
-    NSData *pcm = [self.captureBuffer previewPCM];
+    // 长静默后从最近的音频恢复，保留静默前已显示的文字。
+    NSUInteger bytes = self.captureBuffer.byteCount;
+    if (bytes > self.captionOffset + 12*32000) {
+        self.captionOffset = bytes - 6*32000;
+        if (self.previewCaption.length) self.captionPrefix = [self.previewCaption stringByAppendingString:@" "];
+    }
+    NSUInteger offset = self.captionOffset;
+    NSData *pcm = [self.captureBuffer previewFrom:offset];
     if (!pcm) return;
     self.captionPending = YES;
     self.nextCaption = now + 0.9;
@@ -2250,14 +2266,25 @@ static void voco_restore_output_mute(VocoNative *s) {
     __weak VocoNative *owner = self;
     dispatch_async(g_sv_queue, ^{
         NSString *text = voco_decode_pcm16_chunked(handle,pcm);
-        dispatch_async(dispatch_get_main_queue(), ^{ [owner acceptCaption:text session:sid]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            VocoNative *s = owner;
+            if (!s || sid != s.sessionId) return;
+            s.captionPending = NO;
+            if (!s.capturing || s.finishing || !vocoLivePreview || s.captionOffset != offset || (s.liveText.length && !s.appleFinished)) return;
+            NSString *full = [s.captionPrefix ?: @"" stringByAppendingString:text ?: @""];
+            if (pcm.length == 6*32000) {
+                s.captionOffset += pcm.length;
+                s.captionPrefix = full.length ? [full stringByAppendingString:@" "] : @"";
+            }
+            if (text.length) [s acceptCaption:full session:sid];
+        });
     });
 }
 - (void)showRecordingStatus {
     NSString *title;
     NSColor *accent = voco_emphasis();
     if (self.annotationSession) {
-        title = @"语音标注 · 再按一次定位 · Esc 取消";
+        title = @"语音标注 · 再按定位";
     } else if (self.plan.translating) {
         title=[NSString stringWithFormat:@"译为 %@ ▾ · 再按结束",self.plan.target];
     } else if (self.collectSession) {
@@ -2265,7 +2292,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     } else if (self.pendingSelection.length) {
         title = @"已选中 · 说出改写要求";
     } else {
-        title = self.locked ? @"持续录音 · 再按结束 · Esc 取消" : @"按住说话 · 松开结束";
+        title = self.locked ? @"再按结束 · Esc 取消" : @"按住说话 · 松开结束";
         accent = nil;
     }
     NSString *caption = self.liveText.length && (!self.appleFinished || !self.previewCaption.length)
@@ -2305,7 +2332,9 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.previewCaption = nil;
     self.captionPending = NO;
     self.nextCaption = self.captureStart + 0.85;
-    self.hud.bubble.microphone = nil;
+    self.captionOffset = 0;
+    self.captionPrefix = nil;
+    [self.hud resetRecording];
     self.hud.nextVisibilityCheck = 0;
     // 普通听写先给出视觉反馈。焦点查询和音频设备启动均可能阻塞主线程。
     if (trigger < VocoTriggerAnnotation) {
@@ -2442,6 +2471,10 @@ static void voco_restore_output_mute(VocoNative *s) {
                     if (s.capturing && !s.finishing) [s showRecordingStatus];
                 }
                 if (result.isFinal || error) {
+                    if (s.liveText.length) {
+                        s.captionOffset = s.captureBuffer.byteCount;
+                        s.captionPrefix = [s.liveText stringByAppendingString:@" "];
+                    }
                     s.appleFinished = YES;
                     if (s.waitingForApple && s.finishing) [s finalizeTranscript:s.liveText fallback:nil];
                 }
@@ -2451,20 +2484,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 
     VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:inFmt speech:self.speechReq];
     self.captureBuffer = capture;
-    if (!capture || !voco_start_engine(engine,input,inFmt,^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        double rms = [capture consume:buffer];
-        if (rms < 0) return;
-        double received = CACurrentMediaTime();
-        dispatch_async(dispatch_get_main_queue(), ^{
-            VocoNative *s = ws;
-            if (!s || s.sessionId != sid || !s.capturing || s.finishing) return;
-            if (rms > 0.004) {
-                s.heardSignal = YES;
-                s.lastVoiceAt = received;
-            }
-            [s.hud pushLevel:rms];
-        });
-    })) {
+    if (!capture || ![self startInput:engine format:inFmt buffer:capture replacement:nil]) {
         [self cancelSessionWithToast:@"麦克风启动失败，请检查输入设备后重试"];
         return;
     }
@@ -2474,20 +2494,9 @@ static void voco_restore_output_mute(VocoNative *s) {
         [self cancelSessionWithToast:@"麦克风已切换，请重新选择"];
         return;
     }
-    self.hud.bubble.microphone = voco_device_text(actual,kAudioObjectPropertyName) ?: @"系统麦克风";
+    [self watchInput:actual];
+    self.hud.bubble.pickMicrophone = ^{ [ws openRecordingMenu]; };
     [self showRecordingStatus];
-    // ==== 设备重连或默认路由改变时，不把两支麦克风拼成一句 ====
-    self.inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
-        object:engine queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                VocoNative *s = ws;
-                if (!s || s.sessionId != sid || !s.capturing || s.finishing || s.engine != note.object) return;
-                if (!s.engine.running || actual != voco_active_mic(s.engine.inputNode)) {
-                    if (s.heardSignal || s.liveText.length) [s finishListening];
-                    else [s cancelSessionWithToast:@"麦克风已断开，请重新选择"];
-                }
-            });
-        }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
         VocoNative *s=ws;
         if (!s || s.sessionId!=sid || !s.capturing || s.finishing) return;
@@ -2497,11 +2506,14 @@ static void voco_restore_output_mute(VocoNative *s) {
     });
 }
 
+#import "voco_input_switch.h"
+
 - (NSData *)stopCapture {
-    if (self.inputObserver) {
-        [NSNotificationCenter.defaultCenter removeObserver:self.inputObserver];
-        self.inputObserver = nil;
-    }
+    [self.recordingMenu cancelTrackingWithoutAnimation];
+    [self discardWarmingInput];
+    [self unwatchInput];
+    self.captionPrefix = nil;
+    self.hud.bubble.pickMicrophone = nil;
     if (self.engine) voco_diag([NSString stringWithFormat:@"HUD caption system=%d local=%d voice=%d",
         self.liveText.length>0,self.previewCaption.length>0,self.heardSignal]);
     self.previewCaption=nil;
@@ -2936,6 +2948,8 @@ void voco_sync_input(const char *uid, const char *name, int32_t preview) {
     vocoLivePreview = preview != 0;
     if (changed && g_native.capturing && !g_native.finishing) {
         g_native.previewCaption = nil;
+        g_native.captionOffset = g_native.captureBuffer.byteCount;
+        g_native.captionPrefix = nil;
         [g_native showRecordingStatus];
     }
 }
