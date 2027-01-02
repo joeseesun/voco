@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 读取应用、输入面板、内嵌朗读运行库和可选更新框架。
-# [OUTPUT]: 由内向外签名，最后验证整包。
+# [OUTPUT]: 每个签名进程单独创建授权文件。由内向外签名，最后验证整包。
 # [POS]: 复用本机 Developer ID，缺失时使用临时签名。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -8,7 +8,7 @@ app="${1:?usage: local-sign.sh <path-to-Voco.app>}"
 palette="$app/Contents/Helpers/Voco Palette.app"
 dev_id="Developer ID Application: xiangyang qiao (BRCU3DPFH4)"
 
-ent="$(mktemp "${TMPDIR:-/tmp}/voco-ent.XXXXXX.plist")"
+ent="$(mktemp "${TMPDIR:-/tmp}/voco-ent.XXXXXX")"
 trap 'rm -f "$ent"' EXIT
 cat > "$ent" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
