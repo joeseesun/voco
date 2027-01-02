@@ -45,10 +45,13 @@ gi.require_version("Gtk","3.0")
 from gi.repository import Gtk, Gdk
 from pathlib import Path
 windows=[]
-def terminal_key(entry, event):
+def terminal_key(window, event):
+    print("Herdr fixture", Gdk.keyval_name(event.keyval), int(event.state),flush=True)
     if event.keyval in (Gdk.KEY_v,Gdk.KEY_V) and event.state & Gdk.ModifierType.CONTROL_MASK:
         if event.state & Gdk.ModifierType.SHIFT_MASK:
-            entry.paste_clipboard()
+            text=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text()
+            if text:
+                window.get_child().set_text(text)
         else:
             Path("image-paste").touch()
         return True
@@ -57,8 +60,7 @@ for i in (1,2,3):
     window=Gtk.Window(title=f"Fixture{i}")
     entry=Gtk.Entry()
     if i==3:
-        window.set_wmclass("herdr-app","herdr-app")
-        entry.connect("key-press-event",terminal_key)
+        window.connect("key-press-event",terminal_key)
     entry.connect("changed",lambda e,idx=i: Path(f"input{idx}").write_text(e.get_text()))
     window.add(entry)
     window.show_all()
@@ -85,13 +87,15 @@ sleep .6
 grep -F 开放 input1
 cp input1 saved
 activate 3
+xdotool getactivewindow set_window --class herdr-app --classname herdr-app
+xprop -id "$(xdotool getactivewindow)" WM_CLASS
 hotkey
 speak
 hotkey
 wait_for idle
 sleep .6
-grep -F 开放 input3
 test ! -e image-paste
+grep -F 开放 input3
 activate 1
 hotkey
 speak

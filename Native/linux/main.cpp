@@ -102,7 +102,17 @@ void copy(const string &text) {
 static bool terminalWindow(Window id) {
     XClassHint hint{};
     gdk_x11_display_error_trap_push(gdk_display_get_default());
-    bool found=XGetClassHint(display,id,&hint);
+    // GTK 等宿主让子窗口接收按键，WM_CLASS 在外层窗口。
+    bool found=false;
+    for (int level=0; id && level<12; level++) {
+        if (XGetClassHint(display,id,&hint)) { found=true; break; }
+        Window root=None,parent=None,*children=nullptr;
+        unsigned count=0;
+        if (!XQueryTree(display,id,&root,&parent,&children,&count)) break;
+        if (children) XFree(children);
+        if (parent==root || parent==id) break;
+        id=parent;
+    }
     gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
     if (!found) return false;
     bool terminal=false;
