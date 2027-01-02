@@ -2,8 +2,6 @@
 // [OUTPUT]: 向 ModifierGesture 发送物理键事件。其他按键、点击和滚轮只取消候选。
 // [POS]: 保留系统原始输入路径。不拦截按键，不记录文字。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-static unsigned pressedModifiers;
-
 static int physicalKey(const RAWKEYBOARD& key) {
     bool right = (key.Flags & RI_KEY_E0) != 0;
     switch (key.VKey) {
@@ -47,25 +45,10 @@ static void modifierInput(LPARAM param) {
         }
         return;
     }
-    unsigned bit = 1u << key;
-    if (up)
-        pressedModifiers &= ~bit;
-    else
-        pressedModifiers |= bit;
-    if (!cfg.enabled || capturingKey || editor) {
-        modifiers.interrupt();
-        return;
-    }
     // AltGr 在部分布局产生附加 Ctrl。组合期间不触发任何独按。
-    if ((pressedModifiers & ~bit) || down(VK_LWIN) || down(VK_RWIN) ||
-        (key == 13 && down(VK_CONTROL)) || down(VK_LBUTTON) || down(VK_RBUTTON)) {
-        modifiers.interrupt();
-        return;
-    }
-    if (up)
-        modifiers.release(key, GetTickCount64());
-    else
-        modifiers.press(key, GetTickCount64());
+    bool blocked = !cfg.enabled || capturingKey || editor || down(VK_LWIN) || down(VK_RWIN) ||
+                   (key == 13 && down(VK_CONTROL)) || down(VK_LBUTTON) || down(VK_RBUTTON);
+    modifierEdge(key, up, blocked, GetTickCount64());
 }
 
 static bool registerModifiers(HWND window) {

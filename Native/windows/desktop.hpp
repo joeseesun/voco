@@ -1,4 +1,4 @@
-// [INPUT]: 读取 Win32 前台焦点、已配置的 Ctrl 和写作组合键、托盘和计时器。
+// [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
 // [OUTPUT]: 按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -332,6 +332,7 @@ static void previewTranslation(const string& text) {
     current = {};
 }
 #include "mark_shot.hpp"
+static bool locateMark() { return GetCursorPos(&current.point) != FALSE; }
 #include "modifier_keys.hpp"
 #include "modifier_input.hpp"
 struct Gesture {

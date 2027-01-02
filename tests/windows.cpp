@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -55,6 +55,20 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
+    RAWKEYBOARD stroke{};
+    stroke.VKey = VK_CONTROL;
+    check(physicalKey(stroke) == 9, "left Ctrl");
+    stroke.Flags = RI_KEY_E0 | RI_KEY_BREAK;
+    check(physicalKey(stroke) == 4, "right Ctrl release");
+    stroke.VKey = VK_MENU;
+    check(physicalKey(stroke) == 13, "right Alt");
+    stroke.Flags = 0;
+    check(physicalKey(stroke) == 12, "left Alt");
+    stroke.VKey = VK_SHIFT;
+    stroke.MakeCode = 0x36;
+    check(physicalKey(stroke) == 11, "right Shift");
+    stroke.MakeCode = 0x2a;
+    check(physicalKey(stroke) == 10, "left Shift");
     SetConsoleOutputCP(CP_UTF8);
     OleInitialize(nullptr);
     fs::path dir = argv[1];

@@ -191,7 +191,7 @@ static BOOL g_close_hook_installed = NO;
 static NSInteger g_settings_window_number = 0;
 static BOOL g_enabled = YES;
 static int32_t g_output_mode = VOCO_OUTPUT_AUTO;
-static int32_t g_hotkey_mode = 0;      // 0=R-Opt, 1=L-Opt, 2=R-Cmd, 3=Fn, 4=R-Ctrl, 5=Opt+Space, 6=Ctrl+Space, 7=off, 8=L-Cmd, 9=L-Ctrl
+static int32_t g_hotkey_mode = 0;      // 0=R-Opt, 1=L-Opt, 2=R-Cmd, 3=Fn, 4=R-Ctrl, 5=Opt+Space, 6=Ctrl+Space, 7=off, 8=L-Cmd, 9=L-Ctrl, 10=L-Shift, 11=R-Shift
 static BOOL g_hotkey_single_tap = YES;
 static int32_t g_annotation_hotkey = 1;
 static int32_t g_clear_hotkey = 1, g_shot_hotkey = 0;
@@ -1131,6 +1131,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) double lastTapUp;
 @property (nonatomic) BOOL hasLastTap;
 @property (nonatomic) BOOL hotkeyChorded;
+@property (nonatomic) BOOL modifierHeld;
 @property (nonatomic) BOOL annotationKeyArmed;
 @property (nonatomic) NSPoint annotationKeyPoint;
 @property (nonatomic, strong) NSTimer *annotationTapTimer;
@@ -1637,7 +1638,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         self.paletteStart=0;
         self.readyClickSeq++;
-        self.translationArmed=self.rightOptionDown=NO;
+        self.translationArmed=self.rightOptionDown=self.modifierHeld=NO;
         [self.readDown removeAllIndexes];
         if (self.readRecordUntil) [self endReadRecording:nil];
         self.outputTabDown = NO;
@@ -1693,6 +1694,10 @@ static void voco_restore_output_mute(VocoNative *s) {
         if (!g_enabled) return YES;
         CGKeyCode code = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
         CGEventFlags flags = CGEventGetFlags(event);
+        // 同类键共用一个标志位。左右交叠时，中间的按下和松开都不能算独按。
+        BOOL previous = self.modifierHeld;
+        self.modifierHeld = (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
+            kCGEventFlagMaskAlternate | kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn)) != 0;
         if ([self handleTranslationModifier:code flags:flags]) return YES;
         if (self.comboActive) {
             CGEventFlags comboFlag = (g_hotkey_mode == 5) ? kCGEventFlagMaskAlternate : kCGEventFlagMaskControl;
@@ -1702,6 +1707,10 @@ static void voco_restore_output_mute(VocoNative *s) {
                     [self finishListening];
                 }
             }
+        }
+        if (previous && self.modifierHeld) {
+            [self markHotkeyChorded];
+            return YES;
         }
         if ([self handleAnnotationKey:code flags:flags location:loc]) return YES;
         if (self.voiceAnnotationActive) return YES;
@@ -1734,20 +1743,18 @@ static void voco_restore_output_mute(VocoNative *s) {
                 self.hotkeyChorded = (now - self.captureStart) < 0.35 && !self.heardSignal;
                 return YES;
             }
-            {
-                self.hotkeyDownAt = now;
-                [self.hotkeyTimer invalidate];
-                __weak VocoNative *ws = self;
-                self.hotkeyTimer = [NSTimer scheduledTimerWithTimeInterval:0.22 repeats:NO block:^(NSTimer * _Nonnull t) {
-                    (void)t;
-                    VocoNative *s = ws;
-                    if (s && s.hotkeyDown && !s.hotkeyChorded && !s.capturing && !s.finishing && g_enabled) {
-                        voco_diag(@"holdStart trigger=2");
-                        [s beginCaptureWithTrigger:2 btn:0 locked:NO allowCopy:YES];
-                    }
-                }];
-                [[NSRunLoop mainRunLoop] addTimer:self.hotkeyTimer forMode:NSRunLoopCommonModes];
-            }
+            self.hotkeyDownAt = now;
+            [self.hotkeyTimer invalidate];
+            __weak VocoNative *ws = self;
+            self.hotkeyTimer = [NSTimer scheduledTimerWithTimeInterval:0.22 repeats:NO block:^(NSTimer * _Nonnull t) {
+                (void)t;
+                VocoNative *s = ws;
+                if (s && s.hotkeyDown && !s.hotkeyChorded && !s.capturing && !s.finishing && g_enabled) {
+                    voco_diag(@"holdStart trigger=2");
+                    [s beginCaptureWithTrigger:2 btn:0 locked:NO allowCopy:YES];
+                }
+            }];
+            [[NSRunLoop mainRunLoop] addTimer:self.hotkeyTimer forMode:NSRunLoopCommonModes];
         } else {
             BOOL wasHoldCapturing = (self.capturing && !self.finishing && self.activeTrigger == 2 && !self.locked);
             BOOL wasDown = self.hotkeyDown;
@@ -3009,7 +3016,7 @@ void voco_sync_config(
     g_hotkey_mode = hotkey_mode;
     BOOL changedAnnotationKey = g_annotation_hotkey != annotation_hotkey;
     if (!g_enabled) {
-        g_native.rightOptionDown=g_native.translationArmed=NO;
+        g_native.rightOptionDown=g_native.translationArmed=g_native.modifierHeld=NO;
         [g_native closePreview];
     }
     if (changedDictationKey || changedAnnotationKey || g_clear_hotkey != clear_hotkey ||

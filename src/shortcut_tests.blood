@@ -82,3 +82,41 @@ test "最窄窗口明暗主题的标注键盘可选择左右键，关闭与重�
         }
     }
 }
+
+test "两端三个选择器分别发送自己的按键，展开时也可直接收起更多快捷键" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(840.0,900.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        s.platform = platform
+        for panel in [voco.InputPanel.Annotation,.CopyMarks,.ClearMarks] {
+            voco.reset_input_keys(mut s.cfg,platform)
+            s.input_panel = panel
+            let id = if panel is .Annotation { "annotation" } else if panel is .CopyMarks { "copy_annotation_shot" } else { "clear_annotations" }
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let row = base.child("${id}_keys").child("keys")
+            let .Some(r) = scene.rect_of(row.child("ls")) else { assert(false); return }
+            let .Some(m) = scene.rect_of(base.child("other_keys")) else { assert(false); return }
+            let x = r.x+r.w*0.5
+            let y = r.y+r.h*0.5
+            let a = m.x+m.w*0.5
+            let b = m.y+m.h*0.5
+            let tape = ui.Tape { steps: [
+                ui.Input.Move { x,y }, ui.Input.Down { x,y }, ui.Input.Up { x,y },
+                ui.Input.Move { x:a,y:b }, ui.Input.Down { x:a,y:b }, ui.Input.Up { x:a,y:b }
+            ] }
+            let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                if msg is .SetMarkKey(target,key) {
+                    assert(target == state.input_panel)
+                    state.key_notice = key.id()
+                } else if msg is .OpenInputPanel(next) { state.input_panel = next }
+                move cmds
+            })
+            assert(s.key_notice == "left_shift" && s.input_panel is .Closed)
+            s.key_notice = ""
+        }
+    }
+}

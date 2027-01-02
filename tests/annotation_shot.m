@@ -16,6 +16,39 @@ static void tapRightOption(VocoNative *native) {
     modifier(native,61,kCGEventFlagMaskAlternate,NSZeroPoint);
     modifier(native,61,0,NSZeroPoint);
 }
+static void checkCustomKeys(void) {
+    ShotKeys *native = [ShotKeys alloc];
+    g_hotkey_mode = g_clear_hotkey = 7;
+    for (NSNumber *mode in @[@0,@1,@2,@3,@4,@8,@9,@10,@11]) {
+        g_annotation_hotkey = g_shot_hotkey = mode.intValue;
+        CGKeyCode code = voco_hotkey_code(mode.intValue);
+        CGEventFlags flag = voco_hotkey_flag(mode.intValue);
+        NSUInteger before = native.shots;
+        for (int i=0; i<2; i++) {
+            modifier(native,code,flag,NSZeroPoint);
+            modifier(native,code,0,NSZeroPoint);
+        }
+        assert(native.shots==before+1 && !native.capturing && !native.annotationTapTimer);
+    }
+    g_shot_hotkey = 7;
+    g_annotation_hotkey = 11;
+    for (int first=56; first<=60; first+=4) {
+        modifier(native,first,kCGEventFlagMaskShift,NSZeroPoint);
+        modifier(native,116-first,kCGEventFlagMaskShift,NSZeroPoint);
+        modifier(native,56,kCGEventFlagMaskShift,NSZeroPoint);
+        modifier(native,60,0,NSZeroPoint);
+        assert(!native.capturing && !native.annotationKeyArmed);
+    }
+    tapRightOption(native); tapRightOption(native);
+    assert(native.shots==9 && !native.capturing && !native.annotationTapTimer);
+    modifier(native,60,kCGEventFlagMaskShift,NSZeroPoint);
+    modifier(native,60,0,NSZeroPoint);
+    assert(native.annotationSession && native.capturing);
+    [native cancelSessionWithToast:nil];
+    g_hotkey_mode = g_shot_hotkey = 0;
+    g_annotation_hotkey = g_clear_hotkey = 1;
+}
+
 static void checkShotKeys(VocoAnnotation *note) {
     ShotKeys *native = [ShotKeys alloc];
     VocoAnnotationBoard *board = VocoAnnotationBoard.shared;
@@ -34,6 +67,14 @@ static void checkShotKeys(VocoAnnotation *note) {
     modifier(native,61,0,NSZeroPoint);
     assert(native.finishing);
     [native cancelSessionWithToast:nil];
+
+    // 长按已经开始录音后再打组合键，也不提交误录。
+    modifier(native,61,kCGEventFlagMaskAlternate,NSZeroPoint);
+    pump(.26);
+    assert(native.capturing && !native.locked);
+    assert(tabEvent(native,NSZeroPoint,kCGEventKeyDown,kCGEventFlagMaskAlternate,NO));
+    modifier(native,61,0,NSZeroPoint);
+    assert(!native.capturing && !native.finishing && !native.annotationTapTimer);
 
     // 两侧交替、第二次组成快捷键、编辑、转写和朗读录键均不截屏。
     tapLeftOption(native,NSZeroPoint);
@@ -177,5 +218,6 @@ static void testAnnotationShot(void) {
     copyMarkedPNG(png,testBoard,before);
     assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:@"新内容"]);
     puts("OK: real annotation and arrow pixels, negative screen origin, Retina, pasteboard revision, missing frame");
+    checkCustomKeys();
     checkShotKeys(note);
 }

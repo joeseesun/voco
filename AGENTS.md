@@ -64,7 +64,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
-- test.sh 依次执行检查、测试和 lint。
+- test.sh 检查归档与 Windows 修饰键，再执行 Blood 检查、测试和 lint。
 - build.sh 日用构建写入来源提交。用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。local-sign.sh 从内到外签名。
 - README.md 说明使用和构建方式。
 - CONTRIBUTING.md 说明贡献流程。LICENSE 为 AGPL-3.0-only。原始组件保留各自许可。
@@ -104,11 +104,14 @@ Blood 保存默认去向和收纳篮显隐偏好。
 AppKit 单按 Tab 收纳本句。标注不占用 Tab。
 自动隐藏时也显示收纳结果。保存成功后显示数量和回弹。
 语音标注键单独启停录音。第二次按下时定位。
-已有标注时，空闲连按两次左 Option 清屏。
-当前桌面有标注时，空闲连按两次右 Option 复制截图。
+听写、标注、清屏和截图可独立配置或关闭。
+Mac 默认右 Option 听写，左 Option 标注。
+Windows 默认右 Ctrl 听写，左 Ctrl 标注。
+有标注且空闲时，默认双击左侧键清屏，右侧键复制标注所在整屏。
+同键允许单按与双击。相同手势不能重复绑定。
+Mac 通过 ScreenCaptureKit 取底图，单独合成文字和箭头。
 缺少录屏权限时请求授权。未获授权则打开录屏设置。
-ScreenCaptureKit 只截标注所在屏。文字和箭头单独合成。
-左 Option 用于普通听写时，听写优先。
+Windows 使用 WM_INPUT 区分左右键，使用 GDI 复制标注所在屏。
 标注仅驻留内存。识别回调携带会话编号。
 双击保存标注时对比文字。最近输入保留原转写。
 原输入框和标注共用短词纠错。词对单独保存在本机。

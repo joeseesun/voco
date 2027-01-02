@@ -123,7 +123,7 @@ template <class F> static void background(F f) {
 }
 static void toast(const string& msg, int ms = 2600);
 static void onResult(Event e);
-static void submit();
+static void submit(bool markLocated = false);
 static void cancel();
 static void recognize();
 static void showShelf();

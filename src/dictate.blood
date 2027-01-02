@@ -109,7 +109,8 @@ fn section_title(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageI
 }
 
 fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title: str, value: str, panel: voco.InputPanel) {
-    let open = s.input_panel == panel
+    let nested = s.input_panel is .Annotation | .ClearMarks | .CopyMarks
+    let open = s.input_panel == panel || (panel is .More && nested)
     let dark = s.cfg.theme == "dark"
     let label = st_label(p, mut v)
     let val = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.toolbar_active_fg) })
@@ -176,7 +177,7 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
     else { writing_keys(p,s,mut v) }
     divider(p, mut v, "more_line")
     let more = s.input_panel is .More | .Annotation | .ClearMarks | .CopyMarks
-    picker(p, s, mut v, "other_keys", "更多快捷键", if more { "收起" } else { "展开" }, if more { s.input_panel } else { .More })
+    picker(p, s, mut v, "other_keys", "更多快捷键", if more { "收起" } else { "展开" }, .More)
     if !more { return }
     if s.platform is .Mac { shortcut_switch(p,s,mut v,"again","重新粘贴上一句","⌃ ⌥ V",s.writing.paste,2) }
     mark_picker(p,s,mut v,.Annotation,"annotation","语音标注")

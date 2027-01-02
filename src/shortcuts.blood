@@ -136,8 +136,15 @@ pub fn key_conflict(cfg: voco.config.AppConfig, platform: DesktopPlatform, panel
 
 fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) needs { std.sys.Env, std.sys.Fs, voco.bridge.VocoMac } {
     s.key_notice = key_conflict(s.cfg,s.platform,panel,key,twice)
-    if !s.key_notice.is_empty() { return }
-    let old = voco.config.encode_json(s.cfg)
+    if !s.key_notice.is_empty() {
+        if panel is .Keyboard { s.input_panel = .Keyboard }
+        return
+    }
+    let trigger = s.cfg.hotkey_trigger.clone()
+    let mode = s.cfg.hotkey_lock_mode.clone()
+    let annotation = s.cfg.annotation_hotkey.clone()
+    let clear = s.cfg.clear_hotkey.clone()
+    let shot = s.cfg.shot_hotkey.clone()
     match panel {
         .Keyboard => {
             s.cfg.hotkey_trigger = key.id()
@@ -150,7 +157,11 @@ fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) 
         _ => return
     }
     if !voco.config.save(s.cfg) {
-        s.cfg = voco.config.decode_json(old)
+        s.cfg.hotkey_trigger = trigger
+        s.cfg.hotkey_lock_mode = mode
+        s.cfg.annotation_hotkey = annotation
+        s.cfg.clear_hotkey = clear
+        s.cfg.shot_hotkey = shot
         s.key_notice = "保存失败，仍使用原按键"
         return
     }

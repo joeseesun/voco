@@ -6,7 +6,7 @@ struct ModifierGesture {
     // 7 是关闭，0 表示其他按键。Windows 的六个物理键使用桥接编号。
     int held = 0, pending = 0, owner = 0;
     unsigned long long pressed = 0, until = 0;
-    bool second = false, holding = false;
+    bool second = false, holding = false, markLocated = false;
 
     void interrupt() {
         if (holding && current.phase == Session::Recording && !current.locked && current.id == owner)
@@ -61,6 +61,7 @@ struct ModifierGesture {
         pending = 0;
         held = key;
         pressed = now;
+        markLocated = current.phase == Session::Recording && current.mark && key == cfg.mark && locateMark();
         owner = current.phase == Session::Idle ? generation : current.id;
     }
 
@@ -76,7 +77,7 @@ struct ModifierGesture {
         }
         if (current.phase == Session::Recording) {
             if (current.id == owner && current.locked && key == (current.mark ? cfg.mark : cfg.key))
-                submit();
+                submit(markLocated);
             return;
         }
         if (current.phase != Session::Idle || owner != generation || now - pressed > 300)
@@ -99,3 +100,20 @@ struct ModifierGesture {
     }
 };
 static ModifierGesture modifiers;
+
+// 独按必须从所有修饰键均已松开时开始。忽略长按重复和中途取消后的重复。
+static unsigned pressedModifiers;
+static void modifierEdge(int key, bool up, bool blocked, unsigned long long now) {
+    const unsigned bit = 1u << key;
+    const bool repeat = (pressedModifiers & bit) != 0;
+    if (up)
+        pressedModifiers &= ~bit;
+    else
+        pressedModifiers |= bit;
+    if (blocked || (pressedModifiers & ~bit))
+        modifiers.interrupt();
+    else if (up)
+        modifiers.release(key, now);
+    else if (!repeat)
+        modifiers.press(key, now);
+}

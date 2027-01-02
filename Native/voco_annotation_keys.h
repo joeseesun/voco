@@ -17,6 +17,9 @@
         self.hotkeyChorded = YES;
         [self.hotkeyTimer invalidate];
         self.hotkeyTimer = nil;
+        // 按住修饰键稍后再输入字母，仍是组合键，不交付误录内容。
+        if (self.capturing && !self.finishing && self.activeTrigger == 2 && !self.locked)
+            [self cancelSessionWithToast:nil];
     }
 }
 

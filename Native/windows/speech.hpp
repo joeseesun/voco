@@ -1,4 +1,4 @@
-// [INPUT]: 读取 16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
+// [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
 // [OUTPUT]: 仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -354,10 +354,11 @@ static void fail(const string& msg) {
     current = Session{};
     toast(msg);
 }
-static void submit() {
+static void submit(bool markLocated) {
     if (current.phase != Session::Recording)
         return;
-    GetCursorPos(&current.point);
+    if (!markLocated)
+        GetCursorPos(&current.point);
     endMic();
     voco_preview_sound(1);
     recognize();
