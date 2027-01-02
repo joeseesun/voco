@@ -1,5 +1,5 @@
 // [INPUT]: 主线程提供听写阶段、实时文字和音量。AppKit 提供屏幕和窗口状态。
-// [OUTPUT]: 保留段落与列表换行。超过八行才显示可拖动的滚动条。结束回看时通知录音条刷新最新预览。录音条固定位置。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
+// [OUTPUT]: 保留段落与列表换行。超过八行才显示可拖动的滚动条。结束回看时通知录音条刷新最新预览。仅在拖动结束时保存录音条位置。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
 // [POS]: 与朗读和翻译共用面板。文字只用于展示，不写入诊断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -21,10 +21,21 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
     return mode == VocoBubbleChoose || mode == VocoBubbleReady ? 74 : 0;
 }
 
+// ==== 录音条按显示器记住左上角。字幕增高或屏幕缩放时重新限位 ====
+static NSString *const vocoRecordingPositionKey = @"VocoRecordingPosition";
+static NSRect voco_recording_frame(NSPoint top, NSRect area, NSSize size) {
+    CGFloat x = MAX(NSMinX(area), MIN(top.x,NSMaxX(area)-size.width));
+    CGFloat y = MAX(NSMinY(area), MIN(top.y,NSMaxY(area))-size.height);
+    return NSMakeRect(round(x),round(y),size.width,size.height);
+}
+
 @interface VocoBubbleView : NSView
 @property (nonatomic, copy) void (^pickMicrophone)(void);
 @property (nonatomic, copy) void (^resumePreview)(void);
 @property (nonatomic) BOOL draggingScroll;
+@property (nonatomic) BOOL trackingBar, movingBar;
+@property (nonatomic) NSPoint pressPoint, grabOffset;
+@property (nonatomic, copy) NSDictionary *barPosition;
 @property (nonatomic) CGFloat thumbOffset;
 @property (nonatomic) BOOL reviewing;
 @property (nonatomic) NSInteger firstLine;
@@ -35,7 +46,7 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
 - (NSRect)scrollTrack;
 - (NSRect)scrollThumb;
 - (void)layoutCaptions;
-- (BOOL)interactiveAt:(NSPoint)point;
+- (BOOL)canDragBarAt:(NSPoint)point;
 @property (nonatomic) VocoBubbleMode mode;
 @property (nonatomic) BOOL pasteHint;
 @property (nonatomic) double progress;
@@ -77,12 +88,13 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _levels = [NSMutableArray arrayWithObjects:@0,@0,@0,@0,@0,@0,@0, nil];
+        _barPosition = [NSUserDefaults.standardUserDefaults dictionaryForKey:vocoRecordingPositionKey];
         _titleText = @"";
         _bodyText = @"";
     }
     return self;
 }
-// ==== 短句允许点击下方应用。超过八行时正文接收回看手势 ====
+// ==== 设备和滑块优先。其余区域拖动录音条 ====
 - (BOOL)canScroll { return self.mode==VocoBubbleRecord && self.allLines.count>8; }
 - (NSRect)microphoneRect {
     if (self.mode != VocoBubbleRecord || !self.microphone.length) return NSZeroRect;
@@ -98,12 +110,13 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     CGFloat progress = self.firstLine/(CGFloat)(self.allLines.count-8);
     return NSMakeRect(NSMidX(track)-2,NSMinY(track)+(1-progress)*(NSHeight(track)-h),4,h);
 }
-- (BOOL)interactiveAt:(NSPoint)p {
-    return self.draggingScroll || NSPointInRect(p,self.microphoneRect) ||
-        (self.canScroll && NSPointInRect(p,self.bounds) && p.y < NSHeight(self.bounds)-33);
+- (BOOL)canDragBarAt:(NSPoint)p {
+    return self.mode==VocoBubbleRecord && NSPointInRect(p,self.bounds) &&
+        !NSPointInRect(p,self.microphoneRect) && !NSPointInRect(p,self.scrollTrack);
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
+    if (self.mode==VocoBubbleRecord) [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
     for (NSValue *value in @[[NSValue valueWithRect:self.microphoneRect],[NSValue valueWithRect:self.scrollTrack]]) {
         if (!NSIsEmptyRect(value.rectValue)) [self addCursorRect:value.rectValue cursor:NSCursor.pointingHandCursor];
     }
@@ -146,13 +159,40 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
 }
 - (void)mouseDown:(NSEvent *)event {
     if (self.mode != VocoBubbleRecord) { [super mouseDown:event]; return; }
-    [self clickRecordingAt:[self convertPoint:event.locationInWindow fromView:nil]];
+    NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+    if (![self canDragBarAt:local]) { [self clickRecordingAt:local]; return; }
+    self.trackingBar = YES;
+    self.movingBar = NO;
+    self.pressPoint = [self.window convertPointToScreen:event.locationInWindow];
+    self.grabOffset = NSMakePoint(local.x,NSHeight(self.bounds)-local.y);
+}
+- (void)moveBarTo:(NSPoint)point {
+    if (!self.trackingBar || self.mode!=VocoBubbleRecord) return;
+    if (!self.movingBar && hypot(point.x-self.pressPoint.x,point.y-self.pressPoint.y)<3) return;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (!NSPointInRect(point,screen.frame)) continue;
+        self.movingBar = YES;
+        NSRect area = NSInsetRect(screen.visibleFrame,6,6);
+        NSPoint top = NSMakePoint(point.x-self.grabOffset.x,point.y+self.grabOffset.y);
+        NSRect frame = voco_recording_frame(top,area,self.frame.size);
+        self.barPosition = @{@"display":screen.deviceDescription[@"NSScreenNumber"],
+            @"x":@((NSMinX(frame)-NSMinX(area))/NSWidth(area)),
+            @"y":@((NSMaxY(area)-NSMaxY(frame))/NSHeight(area))};
+        [self.window setFrame:frame display:YES];
+        break;
+    }
 }
 - (void)mouseDragged:(NSEvent *)event {
-    if (!self.draggingScroll) { [super mouseDragged:event]; return; }
-    [self dragScrollTo:[self convertPoint:event.locationInWindow fromView:nil].y];
+    if (self.trackingBar) [self moveBarTo:[self.window convertPointToScreen:event.locationInWindow]];
+    else if (self.draggingScroll) [self dragScrollTo:[self convertPoint:event.locationInWindow fromView:nil].y];
+    else [super mouseDragged:event];
 }
 - (void)mouseUp:(NSEvent *)event {
+    if (self.trackingBar) {
+        if (self.movingBar) [NSUserDefaults.standardUserDefaults setObject:self.barPosition forKey:vocoRecordingPositionKey];
+        self.trackingBar = self.movingBar = NO;
+        return;
+    }
     if (!self.draggingScroll) { [super mouseUp:event]; return; }
     self.draggingScroll = NO;
     self.needsDisplay = YES;
@@ -348,9 +388,16 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     if (recording && anchored) anchor.origin.y = NSMaxY(anchor) - NSHeight(self.bubble.frame);
     NSRect frame = voco_bubble_rect(p, NSInsetRect(scr.visibleFrame,6,6), self.bubble.frame.size,anchor);
     if (recording) {
-        NSPoint local = NSMakePoint(p.x-frame.origin.x,p.y-frame.origin.y);
-        BOOL language = self.anchored && local.x>=0 && local.x<148 && local.y>=NSHeight(frame)-34 && local.y<NSHeight(frame);
-        self.panel.ignoresMouseEvents = !language && ![self.bubble interactiveAt:local];
+        self.panel.ignoresMouseEvents = NO;
+        NSDictionary *position = self.bubble.barPosition;
+        if (position) for (NSScreen *screen in NSScreen.screens) {
+            if (![screen.deviceDescription[@"NSScreenNumber"] isEqual:position[@"display"]]) continue;
+            NSRect area = NSInsetRect(screen.visibleFrame,6,6);
+            NSPoint top = NSMakePoint(NSMinX(area)+NSWidth(area)*[position[@"x"] doubleValue],
+                                      NSMaxY(area)-NSHeight(area)*[position[@"y"] doubleValue]);
+            frame = voco_recording_frame(top,area,self.bubble.frame.size);
+            break;
+        }
     }
     if (!NSEqualRects(self.panel.frame,frame)) [self.panel setFrame:frame display:YES];
     if (!self.active) return;
@@ -430,6 +477,7 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     self.bubble.needsDisplay = YES;
 }
 - (void)resetRecording {
+    self.bubble.trackingBar = self.bubble.movingBar = NO;
     self.bubble.draggingScroll = self.bubble.reviewing = NO;
     self.bubble.wheel = 0;
     self.bubble.inputNotice = self.bubble.microphone = nil;
