@@ -1,0 +1,7 @@
+Package {
+    name: "voco"
+    version: "1.1.5"
+    src: "src"
+    caps: []
+    ffi: .Some { value: Ffi { symbols: ["voco_linux_finish"] } }
+}

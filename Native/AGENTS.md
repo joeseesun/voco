@@ -1,6 +1,7 @@
 # Native/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- [linux](linux/AGENTS.md) 实现 GTK 桌面、快捷键和本机听写。
 - [agent](agent/AGENTS.md) 通过本机套接字向 Blood 转发 CLI 和 MCP 请求。
 - [windows](windows/AGENTS.md) 实现 Windows x64 桌面、音频、服务和系统凭据。
 - [Palette](Palette/AGENTS.md) 通过 IMK 提交终稿。独立签名，拒绝安全输入和未完成组字。
