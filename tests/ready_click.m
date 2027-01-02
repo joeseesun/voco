@@ -1,0 +1,195 @@
+// [INPUT]: 模拟面板、窗口、焦点、指针与前台进程。剪贴板使用私有名称。
+// [OUTPUT]: 核对单击粘贴、拒绝误贴、旧点击失效和剪贴板恢复。
+// [POS]: shelf.sh 单独编译。拦截辅助功能查询和所有按键投递。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <objc/runtime.h>
+#include <assert.h>
+
+static NSDictionary *window, *hit, *focus;
+static BOOL switchWindow, secureInput;
+static int requests;
+static NSCursor *pointer;
+static NSPasteboard *board;
+static id privateBoard(id obj, SEL cmd) { return board; }
+static id fakeCursor(id obj, SEL cmd) { return pointer; }
+@interface ClickApp : NSObject
+@property(nonatomic) pid_t processIdentifier;
+@property(nonatomic,copy) NSString *bundleIdentifier;
+@end
+@implementation ClickApp
+@end
+static ClickApp *app;
+static id fakeFront(id obj, SEL cmd) { return app; }
+static AXUIElementRef element(NSDictionary *node) {
+    return (AXUIElementRef)CFBridgingRetain(node);
+}
+static AXError copyAttribute(AXUIElementRef el, CFStringRef key, CFTypeRef *out) {
+    NSDictionary *node = (__bridge NSDictionary *)el;
+    NSString *attr = (__bridge NSString *)key;
+    id value = node[attr];
+    if ([attr isEqual:@"AXFocusedWindow"]) {
+        value = switchWindow && NSThread.isMainThread ? @{@"AXRole":@"AXWindow", @"other":@YES} : window;
+    }
+    if ([attr isEqual:@"AXFocusedUIElement"]) value = focus;
+    *out = CFBridgingRetain(value);
+    return value ? kAXErrorSuccess : kAXErrorNoValue;
+}
+static void interceptKey(CGEventTapLocation location, CGEventRef key) {
+    assert(![app.bundleIdentifier isEqual:@"com.tencent.xinWeChat"]);
+    assert(CGEventGetIntegerValueField(key,kCGKeyboardEventKeycode)==9);
+    assert(CGEventGetFlags(key)==kCGEventFlagMaskCommand);
+    if (CGEventGetType(key)==kCGEventKeyDown) {
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"这句只粘贴一次"]);
+        requests++;
+    }
+}
+#import "../Native/Palette/transport.h"
+static VocoPaletteResult verdict=VocoPaletteSubmitted;
+static VocoPaletteResult testPaletteRequest(NSDictionary *r) {
+    assert([r[@"pid"] intValue]==4242);
+    if (r[@"x"] && !focus) return VocoPaletteBlocked;
+    if (verdict==VocoPaletteSubmitted) requests++;
+    return verdict;
+}
+#define paletteExchange testPaletteRequest
+#define AXUIElementGetTypeID CFDictionaryGetTypeID
+#define AXUIElementCreateSystemWide() element(@{})
+#define AXUIElementCreateApplication(pid) element(@{})
+#define AXUIElementSetMessagingTimeout(...) ((void)0)
+#define AXUIElementGetPid(el,p) (*(p) = 4242, kAXErrorSuccess)
+#define AXUIElementCopyElementAtPosition(sys,x,y,out) (*(out) = element(hit), kAXErrorSuccess)
+#define AXUIElementCopyAttributeValue copyAttribute
+#define AXUIElementCopyAttributeValues(...) kAXErrorNoValue
+#define AXUIElementSetAttributeValue(...) kAXErrorFailure
+#define AXIsProcessTrusted() true
+#define IsSecureEventInputEnabled() secureInput
+#define CGEventPost interceptKey
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+#import "../Native/voco_mac.m"
+#pragma clang diagnostic pop
+#import "../Native/voco_shelf.m"
+#import "../Native/voco_annotations.m"
+
+uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) { return 0; }
+uint64_t blood_ui_set_visible(uint64_t host,uint64_t visible) { return 0; }
+
+static NSDictionary *node(NSString *role, CGRect frame) {
+    return @{@"AXRole":role, @"AXPosition":CFBridgingRelease(AXValueCreate(kAXValueTypeCGPoint,&frame.origin)),
+             @"AXSize":CFBridgingRelease(AXValueCreate(kAXValueTypeCGSize,&frame.size))};
+}
+
+static void pump(double seconds) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (end.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:end];
+}
+static void click(VocoNative *native, CGPoint pt, BOOL expectPaste, BOOL cancel) {
+    int before = requests;
+    native.ready = YES;
+    native.readyClickDown = YES;
+    native.pendingReadyText = @"这句只粘贴一次";
+    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, pt, kCGMouseButtonLeft);
+    assert([native handleEventType:kCGEventLeftMouseUp event:up]);
+    CFRelease(up);
+    if (cancel) [native takeReadyText];
+    pump(0.32);
+    assert(requests == before + expectPaste);
+    assert(native.ready == !(expectPaste || cancel));
+    assert((native.pendingReadyText != nil) == native.ready);
+}
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        g_haptics_enabled = NO;
+        board = [NSPasteboard pasteboardWithUniqueName];
+        method_setImplementation(class_getClassMethod(NSPasteboard.class,@selector(generalPasteboard)),(IMP)privateBoard);
+        method_setImplementation(class_getClassMethod(NSCursor.class,@selector(currentSystemCursor)),(IMP)fakeCursor);
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class,@selector(frontmostApplication)),(IMP)fakeFront);
+        [board setString:@"原始内容" forType:NSPasteboardTypeString];
+        VocoNative *native = [VocoNative alloc];
+        native.axQueue = dispatch_queue_create("test.click",DISPATCH_QUEUE_SERIAL);
+        native.hud = [VocoHUD new];
+        native.hud.bubble.mode = VocoBubbleReady;
+        paletteSelected=YES;
+        app = [ClickApp new];
+        app.bundleIdentifier = @"com.tencent.xinWeChat";
+        app.processIdentifier = 4242;
+        window = hit = node(@"AXWindow",CGRectMake(-1000,100,900,700));
+        CGPoint pt = CGPointMake(-400,710);
+        pointer = [[NSCursor alloc] initWithImage:NSCursor.IBeamCursor.image hotSpot:NSCursor.IBeamCursor.hotSpot];
+        click(native,pt,YES,NO);
+        pump(0.25);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        click(native,CGPointMake(-900,710),NO,NO);
+        click(native,CGPointMake(-400,350),NO,NO);
+        click(native,CGPointMake(-160,775),NO,NO);
+        pointer = NSCursor.pointingHandCursor;
+        click(native,pt,NO,NO);
+        pointer = nil;
+        click(native,pt,NO,NO);
+        pointer = NSCursor.arrowCursor;
+        click(native,pt,NO,NO);
+        assert(native.hud.bubble.pasteHint);
+        if (getenv("VOCO_CLICK_SHOTS")) {
+            VocoBubbleView *view = native.hud.bubble;
+            view.bodyText = native.pendingReadyText;
+            view.frame = NSMakeRect(0,0,240,36);
+            for (int dark=0;dark<2;dark++) {
+                g_dark_theme = dark;
+                NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+                [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+                NSString *path = [@(getenv("VOCO_CLICK_SHOTS")) stringByAppendingPathComponent:dark ? @"dark.png" : @"light.png"];
+                assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+            }
+        }
+        focus = @{@"AXRole":@"AXTextArea",@"AXWindow":window,
+                  @"AXPosition":window[@"AXPosition"],@"AXSize":window[@"AXSize"]};
+        click(native,pt,YES,NO);
+        pointer = NSCursor.IBeamCursor;
+        focus = @{@"AXRole":@"AXTextField",@"AXSubrole":@"AXSecureTextField",@"AXWindow":window};
+        click(native,pt,NO,NO);
+        focus = nil;
+        hit = @{@"AXRole":@"AXButton",@"AXWindow":window};
+        click(native,pt,NO,NO);
+        hit = @{@"AXRole":@"AXWindow",@"AXEnabled":@NO};
+        click(native,pt,NO,NO);
+        hit = window;
+        app.bundleIdentifier = @"test.other";
+        click(native,pt,NO,NO);
+        app.bundleIdentifier = @"com.tencent.xinWeChat";
+        app.processIdentifier = 999;
+        click(native,pt,NO,NO);
+        app.processIdentifier = 4242;
+        secureInput = YES;
+        click(native,pt,NO,NO);
+        secureInput = NO;
+        switchWindow = YES;
+        click(native,pt,NO,NO);
+        switchWindow = NO;
+        click(native,pt,NO,YES);
+        assert(requests == 2);
+        verdict=VocoPaletteAbsent;
+        click(native,pt,NO,NO);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        CGEventRef paste=CGEventCreateKeyboardEvent(NULL,9,true);
+        CGEventSetFlags(paste,kCGEventFlagMaskCommand);
+        assert([native handleEventType:kCGEventKeyDown event:paste]);
+        CFRelease(paste);
+        assert(!native.ready && [[board stringForType:NSPasteboardTypeString] isEqual:@"这句只粘贴一次"]);
+        pump(0.5);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        app.bundleIdentifier = @"test.other";
+        hit = node(@"AXTextArea",CGRectMake(-700,645,590,150));
+        click(native,pt,YES,NO);
+        pump(0.25);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        for (NSWindow *w in NSApp.windows) assert(!w.visible);
+        [board releaseGlobally];
+        puts("OK: window-only click, focused editor, exclusions, focus switch, cancellation, private clipboard");
+    }
+}

@@ -1,6 +1,6 @@
 // [INPUT]: 与听写共用敏感内容和整行复制判断。使用全局键盘事件、前台 AX 焦点与临时剪贴板快照。
 // [OUTPUT]: 录入和匹配朗读键。翻译与朗读共用选区校验。空选区交给 Blood 取终稿。
-// [POS]: 由 VocoNative 引入。翻译不回退到历史。
+// [POS]: 微信只用 AX 选区，不投递复制键。由 VocoNative 引入。翻译不回退到历史。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 - (void)requestRead:(BOOL)selection {
@@ -42,7 +42,7 @@
         if (known && !range.length && !selected) selected=@"";
         if (field) CFRelease(field);
         // 仅复制探测需要等待 Control 松开，避免误发 Control + Command + C。
-        if (!protected && (!selected || unavailable)) {
+        if (!protected && !voco_is_wechat(app) && (!selected || unavailable)) {
             for (int i=0;i<60 && (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)&kCGEventFlagMaskControl);i++) {
                 if (stamp!=r.epoch || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) break;
                 [NSThread sleepForTimeInterval:0.02];
@@ -51,7 +51,7 @@
         dispatch_async(dispatch_get_main_queue(),^{
             if (stamp!=r.epoch) return;
             if (protected) { [r finish:@"无法读取受保护的输入框"]; return; }
-            if ((selected && !unavailable) || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) { deliver(selected); return; }
+            if (voco_is_wechat(app) || (selected && !unavailable) || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) { deliver(selected); return; }
             // 应用未提供选区接口时才探测复制。避免编辑器空选区复制整行。
             NSPasteboard *pb=NSPasteboard.generalPasteboard;
             if (voco_sensitive_clipboard(pb) || voco_is_protected_focused(pid)) {
