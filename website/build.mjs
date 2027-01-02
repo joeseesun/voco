@@ -1,5 +1,5 @@
 // [INPUT]: 读取 features.mjs 功能目录、官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 说明 Linux 离线听写与桌面限制。共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 说明 Linux 听写、标注、朗读与桌面限制。共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -52,7 +52,7 @@ export function render(manifest,out) {
    ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],
    ['怎么判断我的 Mac 该装哪个版本？','打开苹果菜单，选择「关于本机」。看到 Apple M 系列芯片就选 Apple Silicon，看到 Intel 处理器就选 Intel。'],
    ...(platforms.some(p=>p.id==='linux-x64' && p.url)?[
-    ['Linux 版怎么使用？','在 Ubuntu 24.04 x86_64 安装 DEB 后打开 Voco，点击「开始听写」。X11 按 Ctrl + Alt + 空格开始，再按一次结束，默认通过剪贴板粘贴。Wayland 可在系统设置里给 voco --toggle 分配快捷键，听写后手动复制。首版支持本机听写、纠错词典和最近输入，暂不含在线 AI、标注、翻译与朗读。']
+    ['Linux 版怎么使用？','在 Ubuntu 24.04 x86_64 安装 DEB 后打开 Voco，点击「开始听写」。X11 按 Ctrl + Alt + 空格开始，再按一次结束，默认通过剪贴板粘贴。Wayland 可在系统设置里给 voco --toggle 分配快捷键，听写后手动复制。与 Mac 和 Windows 共用设置界面。X11 下按 Ctrl + Alt + M 可标注。朗读使用 eSpeak NG，翻译和 AI 学词需配置文本服务。']
    ]:[]),
    ...(windows?[
     ['Windows 版怎么开始听写？','在 Windows 10 或 11 的 x64 电脑上安装 EXE，允许桌面应用使用麦克风。打开记事本，按住右 Ctrl 说话，松开输入。SenseVoice 随安装包提供，普通听写可以断网使用。关闭设置窗口后，单击托盘里的 V 可重新打开。'],

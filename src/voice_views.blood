@@ -1,10 +1,14 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: Linux 不展示 Windows 模型安装入口。共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
 fn shortcut_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, shelf: bool) {
+    if voco.linux_host() && !s.has_ax {
+        caption(p,mut v,"shortcut_hint","全局快捷键需要 X11 桌面。")
+        return
+    }
     let key = if shelf { s.cfg.shelf_hotkey } else { s.cfg.read_hotkey }
     let off = key == "off"
     let label = st_label(p,mut v)
@@ -94,7 +98,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                         let gst = st_group(p, mut v)
                         v.text("loc_lbl", "离线模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
                         v.spacer("loc_sp", .Fill, .Fixed(1.0))
-                        if s.platform is .Windows {
+                        if s.platform is .Windows && !voco.linux_host() {
                             ghost_btn(p, mut v, "external", if s.external.open { "收起配置" } else { "本机 Qwen3-ASR" }, .ExternalAsr(.Toggle))
                         }
                         icon_quiet_btn(p, mut v, "btn_scan_asr", s.icons.refresh.pick(is_dark), "查找已安装的模型", .ScanLocalAsr)
@@ -170,6 +174,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     if !s.local_asr_status.is_empty() {
                         let lst = st_status(p, mut v, s.local_asr_status)
                         v.text("loc_stat", s.local_asr_status, lst)
+                    } else if voco.linux_host() {
+                        caption(p,mut v,"local_linux","模型随 Linux 版安装，无需另外下载。")
                     } else if s.platform is .Windows && !s.external.open {
                         caption(p, mut v, "loc_cap", "未找到模型时，点「本机 Qwen3-ASR」手动添加。")
                     } else if s.local_asr_expanded {
@@ -185,12 +191,20 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
             let segment = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(2.0) })
             if s.input_panel is .Language { v.key(.Escape,ui.Mods {},.OpenInputPanel(.Closed)) }
-            group_label(p,mut v,"output_title","语言与输出")
-            v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
-                output_settings(p,s,mut v,segment)
-                divider(p,mut v,"replay_line")
-                shortcut_switch(p,s,mut v,"again","重新粘贴上一句",if s.platform is .Windows { "Ctrl + Alt + V" } else { "⌃ ⌥ V" },s.writing.paste,2)
-                if !s.tools.status.is_empty() { caption(p,mut v,"error",s.tools.status) }
+            if voco.linux_host() {
+                if s.has_ax {
+                    v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
+                        shortcut_switch(p,s,mut v,"again","显示上次听写","Ctrl + Alt + V",s.writing.paste,2)
+                    }
+                }
+            } else {
+                group_label(p,mut v,"output_title","语言与输出")
+                v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
+                    output_settings(p,s,mut v,segment)
+                    divider(p,mut v,"replay_line")
+                    shortcut_switch(p,s,mut v,"again","重新粘贴上一句",if s.platform is .Windows { "Ctrl + Alt + V" } else { "⌃ ⌥ V" },s.writing.paste,2)
+                    if !s.tools.status.is_empty() { caption(p,mut v,"error",s.tools.status) }
+                }
             }
             if !is_cloud {
                 // Vocabulary & AI Proofread
@@ -233,11 +247,13 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.col("tts_sec", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                 v.col("read_keys", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
                     shortcut_row(p,s,mut v,false)
-                    v.text("read_hint", read_shortcut_hint(s), sec_st)
+                    if !voco.linux_host() || s.has_ax { v.text("read_hint", read_shortcut_hint(s), sec_st) }
                 }
-                v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                    mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", if s.platform is .Windows { "使用系统音色，文字留在本机" } else { "支持中英文，文字留在本机" }, local, .SelectTtsEngine(local_idx))
-                    mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
+                if !voco.linux_host() {
+                    v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                        mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", if s.platform is .Windows { "使用系统音色，文字留在本机" } else { "支持中英文，文字留在本机" }, local, .SelectTtsEngine(local_idx))
+                        mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
+                    }
                 }
                 v.col("tts_form", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
                     v.row("tf_top", ui.Box { align: .Center }) { mut v =>

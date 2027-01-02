@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 按票据隔离语境判定、词对使用事件和历史学词。实时预览只发送原文。记录逐句处理来源。遵守仅本机处理偏好。保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
+// [OUTPUT]: Linux 收纳快捷键定位到共用收纳篮。按票据隔离语境判定、词对使用事件和历史学词。实时预览只发送原文。记录逐句处理来源。遵守仅本机处理偏好。保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -194,6 +194,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             b_buf = Vec.filled((-kind).to_u64(), 0)
             continue
         }
+        if kind == 100 && linux_host() { s.tab = .Shelf; continue }
         if kind == voco.bridge.EV_CONTEXT {
             start_judgment(mut s,int_v,event_text(a_buf),event_text(b_buf))
             continue

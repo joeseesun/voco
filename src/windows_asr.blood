@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Windows 扫描结果、外部识别草稿和已保存的常用词。
-// [OUTPUT]: 从生效配置复制草稿，提交后才切换。合并本机候选。按编号接收 WAV 测试。显式启用后才保存程序和模型。
+// [OUTPUT]: Linux 不扫描 Windows 程序。从生效配置复制草稿，提交后才切换。合并本机候选。按编号接收 WAV 测试。显式启用后才保存程序和模型。
 // [POS]: 设置与听写共用程序参数。扫描和测试不改变生效配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -43,7 +43,7 @@ fn external_terms(raw: str) -> str {
 }
 
 fn restore_external(mut s: AppState) {
-    if !(s.platform is .Windows) { return }
+    if linux_host() || !(s.platform is .Windows) { return }
     s.external.exe = s.cfg.asr_exe.clone()
     s.external.extra = s.cfg.asr_extra.clone()
     if !s.cfg.asr_recent.is_empty() { s.external.model = s.cfg.asr_recent[0].clone() }
