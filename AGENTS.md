@@ -10,14 +10,14 @@ Windows 仅覆盖设置布局和快捷键约束。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
-- [packaging](packaging/AGENTS.md) 生成本地签名 DMG。
+- [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。
 - [tests](tests/AGENTS.md) 覆盖朗读、云端识别协议、收纳、标注与剪贴板交互。
 - [website](website/AGENTS.md) 生成官网和实机演示。按平台同步 GitHub 正式安装包。
-- [.github](.github/AGENTS.md) 提供问题模板和 Intel 验包流程。
+- [.github](.github/AGENTS.md) 提供问题模板、Windows 构建和 Intel 验包流程。
 
 ## 构建边界
 
-- package.blood 从 src 加载 Blood 源码。声明入口、能力和 macOS 链接依赖。
+- package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。
 - test.sh 依次执行检查、测试和 lint。

@@ -21,8 +21,9 @@ $blood = (Get-ChildItem $build -Filter blood.exe -Recurse | Select-Object -First
 $lib = 'sherpa-onnx-v1.13.3-win-x64-shared-MD-Release-no-tts-lib'
 Get-VerifiedFile "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/$lib.tar.bz2" "$build/sdk.tbz" '89dd130647641b3ff11c15f78e2d0f40a7fcbe67e65ec7c41c4a7a420e8e397d'
 tar -xf "$build/sdk.tbz" -C $build
-Get-ChildItem "$build/$lib" -Recurse -File | ForEach-Object FullName
-Get-Command clang, lld-link
+& $blood pkg fetch
 & $blood load --stage-only .
 & $blood check
+Copy-Item "$build/$lib/lib/*.lib" $build -Force
+Get-VerifiedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp" "$build/json.hpp" "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
 & $blood build voco.main -o "$build/Voco.exe"
