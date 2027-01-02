@@ -1,5 +1,5 @@
 // [INPUT]: 读取官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 网页与文本共用 Windows 签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 按平台版本介绍标注快捷键。网页与文本共用 Windows 签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -33,13 +33,20 @@ export function render(manifest,out) {
    ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
   ]
   const windows=platforms.find(p=>p.id==='windows' && p.url)
-  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3'].includes(p.version)
+  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4'].includes(p.version)
     ? '未签名 · 安装前请核对 SHA-256' : ''
   const enhanced=windows && windows.version.split('.').reduce((n,v)=>1000*n+Number(v),0)>=1001002
   const patch=windows?.patch
   const upgrade=windows?.version==='1.1.2'?'从 1.1.1 增量升级':'增量升级'
   const patchLink=patch?'<div class="agent"><small>已安装 Windows 版？ <a class="releases" href="'+esc(patch.url)+'">'+upgrade+' · '+(patch.bytes/1048576).toFixed(1)+' MB</a>　请先退出 Voco，再安装到原目录。</small><details><summary>增量包 SHA-256</summary><code style="overflow-wrap:anywhere">'+patch.sha256+'</code></details></div>':''
+  const customKeys=p=>p.url && p.version.localeCompare('1.1.4','en',{numeric:true})>=0
+  const shortcuts=[]
+  if(platforms.some(p=>p.id.startsWith('mac-') && customKeys(p)))
+    shortcuts.push('Mac 默认单按左 Option 标注，右 Option 听写。有标注时，双击左 Option 清屏，双击右 Option 复制标注所在的整屏。')
+  if(windows && customKeys(windows))
+    shortcuts.push('Windows 默认单按左 Ctrl 标注，右 Ctrl 听写。有标注时，双击左 Ctrl 清屏，双击右 Ctrl 复制标注所在的整屏。')
   const faq=[
+   ...(shortcuts.length ? [['如何自定义标注快捷键？',shortcuts.join('')+'在「输入方式 → 更多快捷键」可以换键或关闭。单按和双击可以共用一个键。截图会包含同屏的其他内容，分享前请检查。']] : []),
    ['第一次使用 Mac 版，需要哪些权限？','听写需要麦克风，向其他应用输入文字和读取选区需要辅助功能权限。请根据系统提示为 Voco 授权。可以先在备忘录里试一句。'],
    ['语音和文字会上传吗？','使用本机离线识别和本机整理时，普通听写留在电脑上。云端识别会发送音频，云端朗读会发送正文。翻译和 AI 改写会将本次所需的文字交给你配置的服务。'],
    ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],

@@ -1,5 +1,5 @@
 // [INPUT]: 模拟面板、窗口、焦点、指针与前台进程。剪贴板使用私有名称。
-// [OUTPUT]: 核对单击粘贴、拒绝误贴、旧点击失效和剪贴板恢复。
+// [OUTPUT]: 核对无焦点元素时的原生听写、单击粘贴、误点和剪贴板恢复。
 // [POS]: shelf.sh 单独编译。拦截辅助功能查询和所有按键投递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -119,6 +119,16 @@ int main(void) {
         app = [ClickApp new];
         app.bundleIdentifier = @"com.tencent.xinWeChat";
         app.processIdentifier = 4242;
+        // ==== 自绘输入框无 AX 焦点。会话缺失时禁止补发，重建后只提交一次 ====
+        NSInteger initialChange=board.changeCount;
+        double since=paletteClock();
+        verdict=VocoPaletteAbsent;
+        assert(!voco_paste_at_target(@"会话未就绪",4242,NO,nil,since,NULL,YES,1));
+        assert(!requests && board.changeCount==initialChange);
+        verdict=VocoPaletteSubmitted;
+        assert(voco_paste_at_target(@"新录音",4242,NO,nil,paletteClock(),NULL,YES,2));
+        assert(requests==1 && board.changeCount==initialChange);
+        requests=0;
         window = hit = node(@"AXWindow",CGRectMake(-1000,100,900,700));
         CGPoint pt = CGPointMake(-400,710);
         pointer = [[NSCursor alloc] initWithImage:NSCursor.IBeamCursor.image hotSpot:NSCursor.IBeamCursor.hotSpot];
