@@ -1,11 +1,18 @@
 #!/bin/bash
 # [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
-# [OUTPUT]: 按架构内嵌可选输入面板。打包标准版更新器、Pokka、听写提示音和许可。校验应用身份和权限说明，再签名。
+# [OUTPUT]: 日用构建校验已装提交，签名前写入来源。按架构内嵌可选输入面板。打包标准版更新器、Pokka、听写提示音和许可。校验应用身份和权限说明，再签名。
 # [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/blood:$PATH"
+
+# ==== 日用版保留来源提交，普通测试和发行构建仍支持独立源码包 ====
+daily_commit=""
+if [[ "${VOCO_DAILY:-0}" == 1 ]]; then
+  daily_commit="$(git rev-parse HEAD)"
+  python3 packaging/check_integration.py --daily "$daily_commit"
+fi
 
 export VOCO_ARCH="${VOCO_ARCH:-$(uname -m)}"
 case "$VOCO_ARCH" in
@@ -81,6 +88,10 @@ for binary in "$app/Contents/MacOS/Voco" "$app"/Contents/Frameworks/*.dylib; do
 done
 bash Native/Palette/build.sh "$app/Contents/Helpers" --embed
 python3 packaging/check_mac_identity.py "$app"
+if [[ -n "$daily_commit" ]]; then
+  python3 packaging/check_integration.py --daily "$daily_commit"
+  plutil -insert VocoSourceCommit -string "$daily_commit" "$app/Contents/Info.plist"
+fi
 bash local-sign.sh "$app"
 rm -rf "$dest/Voco.app"
 mv "$app" "$dest/Voco.app"

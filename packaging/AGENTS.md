@@ -8,6 +8,7 @@
 - background.swift 用 AppKit 绘制灰阶纸雕、文字和声波。
 - layout.py 指定 ULMO 压缩。将图标与快捷方式对齐到背景。
 - vad.py 从固定 Silero 图导出 16 kHz 分支。校验 ONNX 结构。
+- check_integration.py 核对分支、工作树与归档。日用构建复核远程和已装提交。
 - check_mac_identity.py 校验源配置与 Mac 成品的应用名、标识符、可执行文件和本地化权限说明。
 - make-dmg.sh 合并两套分辨率，生成、签名并校验磁盘映像。
 
