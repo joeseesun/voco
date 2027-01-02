@@ -156,7 +156,7 @@ fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) 
         .More => reset_input_keys(mut s.cfg,s.platform)
         _ => return
     }
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         s.cfg.hotkey_trigger = trigger
         s.cfg.hotkey_lock_mode = mode
         s.cfg.annotation_hotkey = annotation
@@ -221,13 +221,13 @@ fn save_shortcut(mut s: AppState, key: str) needs { voco.bridge.VocoMac, std.sys
         let previous = s.cfg.shelf_hotkey.clone()
         if !sync_shelf_key(key) { s.shortcut_status = "快捷键不可用或已被占用，请换一个。"; return }
         s.cfg.shelf_hotkey = key.clone()
-        if voco.config.save(s.cfg) { s.shelf_key_blocked = false; return }
+        if voco.config.save(s.cfg,s.config_source) { s.shelf_key_blocked = false; return }
         s.cfg.shelf_hotkey = move previous
         let _ = sync_shelf_key(if s.shelf_key_blocked { "off" } else { s.cfg.shelf_hotkey })
     } else {
         let previous = s.cfg.read_hotkey.clone()
         s.cfg.read_hotkey = key.clone()
-        if voco.config.save(s.cfg) {
+        if voco.config.save(s.cfg,s.config_source) {
             sync_read_key(s.cfg.read_hotkey)
             if s.shelf_key_blocked { init_shelf_key(mut s) }
             return
@@ -239,7 +239,7 @@ fn save_shortcut(mut s: AppState, key: str) needs { voco.bridge.VocoMac, std.sys
 
 test "收纳篮快捷键兼容旧设置、跨平台默认、关闭和冲突" {
     let s = AppState {}
-    s.cfg = voco.config.decode_json("{}")
+    s.cfg = voco.config.decode_json("{}")?
     assert(s.cfg.shelf_hotkey=="⌥ B")
     s.cfg.read_hotkey = "⌥ B"
     assert(!shortcut_conflict(s,true,"⌥ B").is_empty())
@@ -253,7 +253,7 @@ test "收纳篮快捷键兼容旧设置、跨平台默认、关闭和冲突" {
     assert(!shortcut_conflict(s,true,"Ctrl + Alt + Y").is_empty())
     for key in ["Ctrl + Shift + K","off"] {
         s.cfg.shelf_hotkey = key.clone()
-        let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))
+        let cfg = voco.config.decode_json(voco.config.encode_json(s.cfg))?
         windows_settings(mut cfg)
         assert(cfg.shelf_hotkey==key)
     }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
+// [OUTPUT]: 配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -39,6 +39,12 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         v.row("feedback",ui.Box { w:.Fill,align:.Center,gap:10.0 }) { mut v =>
             ghost_btn(p,mut v,"sounds","提示音与录音反馈",.SelectTab(.Sounds))
             ghost_btn(p,mut v,"format","文字整理",.SelectTab(.Format))
+        }
+        if s.config_source is .Unreadable {
+            v.col("config_error", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.text("warning", "无法读取配置，已暂停保存。修复或移走 config.json 后重启 Voco。", mut_st)
+                ghost_btn(p, mut v, "open_config", "打开配置目录", .OpenConfigFolder)
+            }
         }
         // Appearance & System
         v.col("sys_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>

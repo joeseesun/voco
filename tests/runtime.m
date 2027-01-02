@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 验证两种协议的输出上限。合成首尾弱信号并区分静音和断流。验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -564,6 +564,14 @@ static void testRuntimeQueue(void) {
     assert(voco_valid_endpoint([NSURL URLWithString:@"http://localhost:1234/"]));
     Method m = class_getClassMethod(NSURLSessionConfiguration.class,@selector(ephemeralSessionConfiguration));
     originalConfig = method_setImplementation(m,(IMP)fakeConfig);
+    for (NSString *proto in @[@"openai", @"anthropic"]) {
+        NSDictionary *body = [proto isEqual:@"openai"]
+            ? @{@"choices":@[@{@"finish_reason":@"length", @"message":@{@"content":@"半句"}}]}
+            : @{@"stop_reason":@"max_tokens", @"content":@[@{@"text":@"半句"}]};
+        NSString *error = nil;
+        NSData *json = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        assert(!voco_extract_ai_reply(200,json,proto,&error) && [error containsString:@"长度限制"]);
+    }
     testLivePolish();
     g_ai_active_sid = 321;
     voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","");

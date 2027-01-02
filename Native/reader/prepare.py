@@ -1,5 +1,5 @@
 # [INPUT]: 使用固定摘要的官方 NeuTTS wheel 与 Pokka Rust 构建。
-# [OUTPUT]: 默认只打包 Pokka。可选 NeuTTS 和许可。生成词典与音色摘要，支持离线升级包。
+# [OUTPUT]: 第三个参数指定 Cargo 目录。默认只打包 Pokka。可选 NeuTTS 和许可。生成词典与音色摘要，支持离线升级包。
 # [POS]: 在应用签名前运行。构建机无需安装 Python 推理依赖。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import hashlib
@@ -18,7 +18,8 @@ res = app / "Resources"
 lib.mkdir(exist_ok=True)
 target = sys.argv[2]
 shutil.copy2(here / "pokka.json", res)
-shutil.copy2(here / "target" / target / "release/libvoco_pokka.dylib", lib)
+cargo_dir = Path(sys.argv[3]) if len(sys.argv) > 3 else here / "target"
+shutil.copy2(cargo_dir / target / "release/libvoco_pokka.dylib", lib)
 if os.environ.get("VOCO_NEUTTS") != "1":
     sys.exit(0)
 if target != "aarch64-apple-darwin":

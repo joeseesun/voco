@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、已启用的朗读方案，或用户正在试听的草稿。
-// [OUTPUT]: 向系统同步朗读键。Windows 默认用系统朗读。区分朗读密钥来源，隔离更换草稿。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
+// [OUTPUT]: 配置不可读时阻止更换朗读方案。保存朗读组合键。向系统同步朗读键。Windows 默认用系统朗读。区分朗读密钥来源，隔离更换草稿。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
 // [POS]: 统一全局键、最近输入和试听入口。浏览与试听不改变正文去向。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -149,6 +149,10 @@ fn preview_voice(mut s: AppState, j: u64) needs { voco.bridge.VocoMac } {
 }
 
 fn save_reading(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Fs, std.sys.Env } {
+    if s.config_source is .Unreadable {
+        s.tts_status = "配置无法读取，请先在通用设置中修复"
+        return
+    }
     let engines = voco.presets.tts_presets(s.platform is .Windows)
     let p = engines[s.selected_tts_idx]
     let base = s.edit_tts_base.trim().clone()
@@ -180,7 +184,7 @@ fn save_reading(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Fs, std.sy
     s.cfg.tts_model = p.model.clone()
     s.cfg.tts_voice = s.edit_tts_voice.clone()
     s.cfg.tts_base_url = move base
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         let (id, voice, model, url, confirmed) = move old
         s.cfg.tts_engine = move id
         s.cfg.tts_voice = move voice
@@ -199,18 +203,18 @@ test "旧版朗读方案不外发选区，主动启用的云服务重启后保�
     cfg.tts_engine = "deepseek"
     cfg.tts_voice = "wei"
     cfg.read_hotkey = "option_shift_r"
-    let legacy = voco.config.decode_json(voco.config.encode_json(cfg))
+    let legacy = voco.config.decode_json(voco.config.encode_json(cfg))?
     assert(legacy.tts_engine == "neutts" && legacy.read_hotkey == "⌥ ⇧ R")
     cfg.tts_confirmed = true
     cfg.tts_voice = "stella"
     cfg.read_hotkey = "off"
-    let saved = voco.config.decode_json(voco.config.encode_json(cfg))
+    let saved = voco.config.decode_json(voco.config.encode_json(cfg))?
     assert(saved.tts_engine == "deepseek" && saved.tts_voice == "stella")
     assert(saved.read_hotkey == "off")
     cfg.read_hotkey = "option_r"
-    assert(voco.config.decode_json(voco.config.encode_json(cfg)).read_hotkey == "⌥ R")
+    assert(voco.config.decode_json(voco.config.encode_json(cfg))?.read_hotkey == "⌥ R")
     cfg.read_hotkey = "⌃ ⇧ A"
-    assert(voco.config.decode_json(voco.config.encode_json(cfg)).read_hotkey == "⌃ ⇧ A")
+    assert(voco.config.decode_json(voco.config.encode_json(cfg))?.read_hotkey == "⌃ ⇧ A")
     cfg.tts_engine = "system"
-    assert(voco.config.decode_json(voco.config.encode_json(cfg)).tts_engine == "neutts")
+    assert(voco.config.decode_json(voco.config.encode_json(cfg))?.tts_engine == "neutts")
 }

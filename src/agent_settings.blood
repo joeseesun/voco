@@ -1,5 +1,5 @@
 // [INPUT]: 读取工具路径、保存的模型、原生进程回执。
-// [OUTPUT]: 进入工具页后分批读取版本。为测试和听写读取同一份工具配置。请求模型列表和连接测试。按编号回填对应工具。
+// [OUTPUT]: 选择工具路径与默认命令。进入工具页后分批读取版本。为测试和听写读取同一份工具配置。请求模型列表和连接测试。按编号回填对应工具。
 // [POS]: 设置页的异步请求独立于听写。切换模型后丢弃旧测试。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -105,7 +105,7 @@ fn save_agent_choice(mut s: AppState, i: u64, value: str, effort: bool) needs { 
     }
     voco.config.upsert_provider(mut s.cfg, move entry)
     s.agents[i].test_ticket = 0
-    s.agents[i].status = if voco.config.save(s.cfg) { "" } else { "保存失败，仅本次有效" }
+    s.agents[i].status = if voco.config.save(s.cfg, s.config_source) { "" } else { "保存失败，仅本次有效" }
 }
 
 test "两个工具交错返回时保留各自的状态，旧回执不能覆盖新测试" {
@@ -134,4 +134,34 @@ test "工具测试和听写共用已保存的模型与深度，未配置时保�
     cfg.providers = [voco.config.SavedProvider { id: id.clone(), model: " alpha ", effort: " high " }]
     let args = voco.agents.build_prompt_args(agent_options(cfg, id), "OK")
     assert(args.len() == 6 && args[1] == "OK" && args[3] == "alpha" && args[5] == "high")
+}
+
+fn pick_agent_path(mut s: AppState, i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if i < s.agents.len() {
+        let picked = voco.bridge.pick_executable()
+        if !picked.is_empty() {
+            let ag_id = s.agents[i].id.clone()
+            let entry = voco.config.get_saved_provider(s.cfg, ag_id) ?? voco.config.SavedProvider { id: ag_id.clone(), protocol: "cli" }
+            entry.cli_path = picked
+            voco.config.upsert_provider(mut s.cfg, move entry)
+            let saved = voco.config.save(s.cfg, s.config_source)
+            s.agents = voco.agents.scan_agents(s.cfg)
+            probe_versions(mut s)
+            s.expanded_agent_idx = 999
+            for j in 0..s.agents.len() {
+                if s.agents[j].id == ag_id {
+                    s.agents[j].status = if saved { "✓ 已更新程序位置" } else { "保存失败，仅本次有效" }
+                }
+            }
+        }
+    }
+}
+
+fn set_agent_default(mut s: AppState, i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if i < s.agents.len() {
+        let ag_id = s.agents[i].id.clone()
+        s.cfg.default_provider = ag_id.clone()
+        s.cfg.default_model = voco.config.effective_agent_model(s.cfg, ag_id)
+        if !voco.config.save(s.cfg, s.config_source) { s.agents[i].status = "保存失败，仅本次有效" }
+    }
 }

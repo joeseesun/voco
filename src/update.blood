@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: 切页取消组合键录入。保存截图范围后同步原生层。Windows 进入识别页重新扫描，本机选择与草稿分开。切页初始化键位、设备和写作草稿。离开词典清除试写。试听指定音色不改偏好。保存本机 Agent 授权。关闭文字预览时同时关闭 AI 实时润色。打开设备菜单或切换实时预览。换键前检查触发方式和占用。分发收纳篮设置与内容操作。分发词对编辑与确认删除。转发 桌面更新操作。Windows 恢复 Alt + R。直接提交异步请求。草稿改变时撤销旧回执。外链点击后交给系统打开。分发勾选与导出。切换搜索时清除勾选。切换离线模型列表的展开状态。分发教程控制与节拍。保存音效并试听。分发模型重试、工具探测和模型选择。通过 on_msg 更新状态并排队后续命令。
+// [OUTPUT]: 保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -75,18 +75,18 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .ToggleEnabled => {
             s.cfg.enabled = !s.cfg.enabled
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .ToggleTheme => {
             let next_dark = s.cfg.theme != "dark"
             s.cfg.theme = if next_dark { "dark" } else { "light" }
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             voco.bridge.VocoMac.set_window_theme(if next_dark { 1 } else { 0 })
         }
         .SetThemeDark(is_dark) => {
             s.cfg.theme = if is_dark { "dark" } else { "light" }
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             voco.bridge.VocoMac.set_window_theme(if is_dark { 1 } else { 0 })
         }
         .HideWindow => {
@@ -104,13 +104,13 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .PickInput => voco.bridge.VocoMac.pick_input()
         .ToggleLivePolish => {
             s.cfg.live_polish = !s.cfg.live_polish
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .ToggleLivePreview => {
             s.cfg.live_preview = !s.cfg.live_preview
             if !s.cfg.live_preview { s.cfg.live_polish = false }
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .RequestMic => voco.bridge.VocoMac.request_mic_permission()
@@ -187,13 +187,13 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             let langs = voco.presets.all_langs()
             if i < langs.len() {
                 s.cfg.dictation_lang = langs[i].code()
-                let _ = voco.config.save(s.cfg)
+                save_preference(s)
                 sync_native(s)
             }
         }
         .SetOutput(mode) => {
             select_output(mut s.cfg, mode)
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .SetHotkey(key) => set_input_key(mut s, .Keyboard, key, s.cfg.hotkey_lock_mode == "double")
@@ -201,7 +201,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .SetShotScope(scope) => {
             let old = s.cfg.shot_scope
             s.cfg.shot_scope = scope
-            if voco.config.save(s.cfg) { sync_native(s) }
+            if voco.config.save(s.cfg,s.config_source) { sync_native(s) }
             else {
                 s.cfg.shot_scope = old
                 voco.bridge.VocoMac.hud_toast(c"未能保存截图范围，已保留原设置")
@@ -214,12 +214,12 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .SetHoldMs(ms) => {
             s.cfg.hold_preset_ms = ms
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .SetQuickBtn(i) => {
             s.cfg.quick_button = match i { 0 => "side", 1 => "middle", _ => "off" }
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .ToggleAgentAccess => set_agent_access(mut s, if s.cfg.agent_access { .Off } else { .Read })
@@ -228,95 +228,78 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .CopyAgentPath => copy_agent_connection(s, false)
         .CopyMcpConfig => copy_agent_connection(s, true)
-        .ToggleAutoLearn => {
-            s.cfg.auto_learn = !s.cfg.auto_learn
-            if voco.config.save(s.cfg) { sync_native(s) }
-            else {
-                s.cfg.auto_learn = !s.cfg.auto_learn
-                voco.bridge.VocoMac.hud_toast(c"未能保存「记住我改过的词」的设置")
+        .ToggleAutoLearn => toggle_learning(mut s)
+        .Terms(action) => update_terms(mut s, move action)
+        .OpenConfigFolder => {
+            voco.bridge.with_cstr(voco.config.config_dir()) { path =>
+                if voco.bridge.VocoMac.open_config_folder(path) == 0 {
+                    voco.bridge.VocoMac.hud_toast(c"无法打开配置目录，请检查访问权限")
+                }
             }
         }
-        .Terms(action) => update_terms(mut s, move action)
         .OpenRecoveryFolder => {
             if s.cfg.keep_recent && voco.bridge.VocoMac.open_recovery_folder() == 0 {
                 voco.bridge.VocoMac.hud_toast(c"无法打开保存文件夹，请检查目录和访问权限")
             }
         }
-        .ToggleKeepRecent => {
-            s.cfg.keep_recent = !s.cfg.keep_recent
-            if voco.config.save(s.cfg) {
-                s.recovery_error = false
-                configure_recovery(s)
-                sync_history(s)
-            } else {
-                s.cfg.keep_recent = !s.cfg.keep_recent
-                voco.bridge.VocoMac.hud_toast(c"未能保存「本地保存输入记录」的设置")
-            }
-        }
+        .ToggleKeepRecent => toggle_recovery(mut s)
         .ToggleFillerScrub => {
             s.cfg.filler_scrub = !s.cfg.filler_scrub
             sync_native(s)
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
         }
         .ToggleAppAware => {
             s.cfg.app_aware = !s.cfg.app_aware
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
         }
-        .ToggleLaunchLogin => {
-            s.cfg.launch_at_login = !s.cfg.launch_at_login
-            voco.bridge.VocoMac.set_launch_at_login(if s.cfg.launch_at_login { 1 } else { 0 })
-            let _ = voco.config.save(s.cfg)
-        }
+        .ToggleLaunchLogin => toggle_login(mut s)
         .ToggleHaptics => {
             s.cfg.haptics_enabled = !s.cfg.haptics_enabled
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .ToggleSound => {
             s.cfg.sound_enabled = !s.cfg.sound_enabled
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .SetSoundStyle(style) => {
             s.cfg.sound_style = style
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
             voco.bridge.VocoMac.preview_style(s.cfg.sound_style.to_i32(),0)
         }
         .SetSoundLevel(level) => {
             s.cfg.sound_level = level
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
             voco.bridge.VocoMac.preview_style(s.cfg.sound_style.to_i32(),0)
         }
         .PreviewSound(style, cue) => voco.bridge.VocoMac.preview_style(style.to_i32(), cue)
         .ToggleMuteDuringRecord => {
             s.cfg.mute_during_record = !s.cfg.mute_during_record
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             sync_native(s)
         }
         .SaveProxy => {
-            s.cfg.proxy = s.edit_proxy.trim().clone()
-            let _ = voco.config.save(s.cfg)
-            sync_native(s)
-            s.basic_status = "✓ 已保存"
+            if save_proxy(mut s) { sync_native(s) }
         }
         .SelectIconDefault => {
             s.cfg.active_icon = "default"
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             apply_app_icon(s)
         }
         .SelectIconComic => {
             if s.cfg.comic_unlocked {
                 s.cfg.active_icon = "comic"
-                let _ = voco.config.save(s.cfg)
+                save_preference(s)
                 apply_app_icon(s)
             }
         }
         .UnlockComicFromTip => {
             voco.config.unlock_comic_icon(mut s.cfg)
             s.cfg.active_icon = "comic"
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
             apply_app_icon(s)
         }
         .TapAboutLogo => {
@@ -325,30 +308,11 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
                 s.logo_taps = 0
                 voco.config.unlock_comic_icon(mut s.cfg)
                 s.cfg.active_icon = if s.cfg.active_icon == "comic" { "default" } else { "comic" }
-                let _ = voco.config.save(s.cfg)
+                save_preference(s)
                 apply_app_icon(s)
             }
         }
-        .QuickDeepSeek => {
-            let has_ds = voco.bridge.kc_has("llm.deepseek") || voco.bridge.kc_has("asr.deepseek")
-            if has_ds {
-                voco.config.apply_deepseek_everywhere(mut s.cfg)
-                let _ = voco.config.save(s.cfg)
-                sync_native(s)
-                load_llm_draft(mut s, 0)
-                load_asr_draft(mut s, 2)
-                refresh_configured_llm_ids(mut s)
-                s.llm_status = "✓ 语音识别和 AI 模型已切换到 DeepSeek"
-            } else {
-                s.cfg.default_provider = "deepseek"
-                s.cfg.default_model = "deepseek-flash"
-                s.cfg.asr_mode = "local"
-                let _ = voco.config.save(s.cfg)
-                sync_native(s)
-                load_llm_draft(mut s, 0)
-                s.llm_status = "请填写 DeepSeek 密钥并保存，或选择本机 AI 工具"
-            }
-        }
+        .QuickDeepSeek => quick_deepseek(mut s)
         .ScanAgents => {
             s.agents = voco.agents.scan_agents(s.cfg)
             probe_versions(mut s)
@@ -356,39 +320,13 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .SetConcurrency(n) => {
             s.cfg.cli_max_concurrency = voco.config.clamp_concurrency(n)
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
         }
         .ToggleAgentCatalog => s.catalog_open = !s.catalog_open
-        .PickAgentPath(i) => {
-            if i < s.agents.len() {
-                let picked = voco.bridge.pick_executable()
-                if !picked.is_empty() {
-                    let ag_id = s.agents[i].id.clone()
-                    let entry = voco.config.get_saved_provider(s.cfg, ag_id) ?? voco.config.SavedProvider { id: ag_id.clone(), protocol: "cli" }
-                    entry.cli_path = picked
-                    voco.config.upsert_provider(mut s.cfg, move entry)
-                    let saved = voco.config.save(s.cfg)
-                    s.agents = voco.agents.scan_agents(s.cfg)
-                    probe_versions(mut s)
-                    s.expanded_agent_idx = 999
-                    for j in 0..s.agents.len() {
-                        if s.agents[j].id == ag_id {
-                            s.agents[j].status = if saved { "✓ 已更新程序位置" } else { "保存失败，仅本次有效" }
-                        }
-                    }
-                }
-            }
-        }
+        .PickAgentPath(i) => pick_agent_path(mut s, i)
         .TestAgent(i) => probe_agent(mut s, i, false)
         .RefreshAgentModels(i) => probe_agent(mut s, i, true)
-        .SetAgentDefault(i) => {
-            if i < s.agents.len() {
-                let ag_id = s.agents[i].id.clone()
-                s.cfg.default_provider = ag_id.clone()
-                s.cfg.default_model = voco.config.effective_agent_model(s.cfg, ag_id)
-                if !voco.config.save(s.cfg) { s.agents[i].status = "保存失败，仅本次有效" }
-            }
-        }
+        .SetAgentDefault(i) => set_agent_default(mut s, i)
         .ToggleAgentEditor(i) => {
             if s.expanded_agent_idx == i {
                 s.expanded_agent_idx = 999
@@ -437,26 +375,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .EditAsrKey(change) => edit_asr_key(mut s, change)
         .ReplaceAsrKey(replace) => reset_asr_input(mut s, replace)
         .FetchProviderModels => start_probe(mut s, true)
-        .SelectApiProviderDefault(i) => {
-            let provs = voco.presets.llm_presets()
-            if i < provs.len() {
-                let p = provs[i]
-                let ready = !p.needs_key || is_llm_configured_cached(s, p.id)
-                if ready {
-                    let mdl = voco.config.effective_provider_model(s.cfg, p.id)
-                    s.cfg.default_provider = p.id.clone()
-                    s.cfg.default_model = mdl
-                    let _ = voco.config.save(s.cfg)
-                    load_llm_draft(mut s, i)
-                    s.llm_status = "✓ 已切换为 ${p.name}"
-                } else {
-                    load_llm_draft(mut s, i)
-                    s.provider_view_mode = 2
-                    s.fetch_models_status = ""
-                    s.edit_model_search = ""
-                }
-            }
-        }
+        .SelectApiProviderDefault(i) => select_default_provider(mut s, i)
         .PickFetchedModel(j) => {
             if j < s.fetched_models.len() {
                 invalidate_provider(mut s, true)
@@ -465,35 +384,8 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .ToggleLocalAsrList => s.local_asr_expanded = !s.local_asr_expanded
         .ExternalAsr(action) => update_external(mut s, move action)
-        .ScanLocalAsr => {
-            refresh_local_models(mut s)
-            if s.platform is .Windows { s.local_asr_expanded = true }
-            let ready_cnt = 0u64
-            for i in 0..s.local_asr_models.len() {
-                if s.local_asr_models[i].ready { ready_cnt += 1 }
-            }
-            s.local_asr_status = "✓ 本机有 ${ready_cnt} 个可用模型"
-        }
-        .SelectLocalAsr(i) => {
-            if i < s.local_asr_models.len() {
-                let m = s.local_asr_models[i]
-                if m.engine == "qwen3" && s.platform is .Windows {
-                    let path = m.path.clone()
-                    update_external(mut s, .Model(move path))
-                } else if m.ready {
-                    s.cfg.asr_mode = "local"
-                    s.cfg.local_asr_id = m.id.clone()
-                    s.cfg.local_asr_path = m.path.clone()
-                    s.cfg.local_asr_engine = m.engine.clone()
-                    s.browsing_cloud = false
-                    let _ = voco.config.save(s.cfg)
-                    sync_native(s)
-                    s.local_asr_status = "✓ 已切换为 ${m.name}"
-                } else if m.downloadable && s.downloading_asr_id != m.id {
-                    start_model_download(mut s, m.id)
-                }
-            }
-        }
+        .ScanLocalAsr => scan_local_asr(mut s)
+        .SelectLocalAsr(i) => select_local_asr(mut s, i)
         .DownloadLocalAsr(i) => {
             if i < s.local_asr_models.len() && s.local_asr_models[i].downloadable {
                 let id = s.local_asr_models[i].id.clone()
@@ -521,68 +413,16 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
                 s.edit_llm_model = cur.models[j].clone()
             }
         }
-        .SaveLlm(set_def) => {
-            invalidate_provider(mut s, true)
-            let provs = voco.presets.llm_presets()
-            let cur = provs[s.selected_llm_idx]
-            match voco.services.validate_base_url(s.edit_llm_base) {
-                .Err(e) => s.llm_status = e
-                .Ok(clean_url) => {
-                    let k = s.llm_key_input.value.trim().clone()
-                    if k.is_empty() && s.llm_has_key && draft_address_changed(s, cur.id) {
-                        s.llm_status = "地址已更改，请重新填写密钥或移除旧密钥"
-                        return move cmds
-                    }
-                    if !k.is_empty() {
-                        if !valid_asr_key(k) { s.llm_status = "请检查密钥中的空格和换行"; return move cmds }
-                        if !voco.bridge.kc_set("llm.${cur.id}", k) {
-                            s.llm_status = "密钥保存失败"
-                            return move cmds
-                        }
-                        s.llm_has_key = true
-                        reset_llm_key(mut s)
-                    }
-                    let mdl = s.edit_llm_model.trim().clone()
-                    voco.config.upsert_provider(mut s.cfg, voco.config.SavedProvider {
-                        id: cur.id.clone()
-                        protocol: s.edit_llm_protocol.clone()
-                        base_url: clean_url
-                        model: mdl.clone()
-                        cli_path: ""
-                        effort: ""
-                    })
-                    if set_def {
-                        s.cfg.default_provider = cur.id.clone()
-                        s.cfg.default_model = mdl
-                    }
-                    let saved = voco.config.save(s.cfg)
-                    refresh_configured_llm_ids(mut s)
-                    s.llm_status = if !saved { "设置保存失败，仅本次生效" } else if set_def { "✓ 已保存并设为默认" } else { "✓ 已保存" }
-                }
-            }
-        }
+        .SaveLlm(set_def) => save_llm(mut s, set_def)
         .TestLlm => start_probe(mut s, false)
-        .ClearLlmKey => {
-            invalidate_provider(mut s)
-            reset_llm_key(mut s)
-            let provs = voco.presets.llm_presets()
-            let cur = provs[s.selected_llm_idx]
-            if voco.bridge.kc_del("llm.${cur.id}") {
-                s.llm_has_key = cur.id == "deepseek" && voco.bridge.kc_has("asr.deepseek")
-                refresh_configured_llm_ids(mut s)
-                if cur.id == "deepseek" && s.cfg.asr_provider == cur.id && !s.llm_has_key {
-                    select_asr_mode(mut s, false)
-                }
-                s.llm_status = if s.llm_has_key { "已改用「识别与输出」的密钥" } else { "已清除密钥" }
-            } else { s.llm_status = "密钥移除失败" }
-        }
+        .ClearLlmKey => clear_llm_key(mut s)
         .SetAsrModeCloud(is_cloud) => select_asr_mode(mut s, is_cloud)
         .SelectAsrProvider(i) => {
             if i != s.selected_asr_idx { load_asr_draft(mut s, i) }
         }
         .ToggleAsrProofread => {
             s.cfg.asr_proofread = !s.cfg.asr_proofread
-            let _ = voco.config.save(s.cfg)
+            save_preference(s)
         }
         .SaveAsr => save_asr(mut s)
         .ClearAsrKey => clear_asr_key(mut s)
@@ -606,7 +446,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .PickTtsVoice(j) => preview_voice(mut s, j)
         .SetTtsRate(i) => {
             s.cfg.tts_rate = rate_from_idx(i)
-            s.tts_status = if voco.config.save(s.cfg) { "下次朗读使用新语速" } else { "语速仅本次生效" }
+            s.tts_status = if voco.config.save(s.cfg, s.config_source) { "下次朗读使用新语速" } else { "语速仅本次生效" }
         }
         .SaveTts => save_reading(mut s)
         .ClearTtsKey => clear_tts_key(mut s)

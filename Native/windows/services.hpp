@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: 拒绝输出超限的 AI 回复。Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -102,13 +102,19 @@ static string reply(const Response& r, const string& proto) {
         if (proto == "doubao")
             return field(j.at("result"), "text");
         if (proto == "anthropic") {
+            if (field(j, "stop_reason") == "max_tokens")
+                return {};
             for (const auto& item : j.at("content"))
                 if (field(item, "type") == "text")
                     return field(item, "text");
             return {};
         }
-        if (j.contains("choices"))
-            return field(j.at("choices").at(0).at("message"), "content");
+        if (j.contains("choices")) {
+            const auto& first = j.at("choices").at(0);
+            if (field(first, "finish_reason") == "length")
+                return {};
+            return field(first.at("message"), "content");
+        }
         return field(j, "text");
     } catch (const Json::exception&) {
         return {};
