@@ -113,8 +113,8 @@ if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -Err
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
 & $iscc /Qp /DPatch packaging/windows.iss
-$installer = Get-Item "$build/release/Voco-1.1.5-windows-x64.exe"
-$patch = Get-Item "$build/release/Voco-1.1.5-windows-x64-patch.exe"
+$installer = Get-Item "$build/release/Voco-1.1.6-windows-x64.exe"
+$patch = Get-Item "$build/release/Voco-1.1.6-windows-x64-patch.exe"
 if ($patch.Length -gt $installer.Length * 0.9) { throw 'Insufficient patch savings' }
 foreach ($file in @($installer,$patch)) {
     $sha = (Get-FileHash $file).Hash.ToLower()
@@ -122,6 +122,6 @@ foreach ($file in @($installer,$patch)) {
     Write-Host "$sha  $($file.Name)"
 }
 if ($env:GITHUB_ACTIONS) {
-    Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.4/Voco-1.1.4-windows-x64.exe' "$build/base.exe" 'dd71d3243dfdd37c1b57ce920982c28629d62861e8ab06d39895724113fb1852'
+    Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.5/Voco-1.1.5-windows-x64.exe' "$build/base.exe" 'c7622df47ec0a8752aaf560f433e5f835a269bb4caee5474448f9c4411ae0517'
     & ./tests/install-windows.ps1 $installer.FullName $build $patch.FullName "$build/$archive/check.exe"
 }

@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 覆盖 Linux 安装说明、独立标签、错包与撤回。验证全部演示和两端截图、锚点、缓存与文字版。检查 1.1.5 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 覆盖 Linux 安装说明、独立标签、错包与撤回。验证全部演示和两端截图、锚点、缓存与文字版。检查 1.1.6 的安装包未签名提示。验证自定义快捷键说明随版本回退。校验三端同版、Windows 升级和降级、选中改写快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -149,14 +149,20 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
     }
     for(const p of unified.platforms.filter(p=>p.url)) assert.ok(get(file).includes(p.url))
   }
-  list.unshift(release('1.1.5',arm,intel,'windows-x64.exe','windows-x64-patch.exe'))
-  const withPatch=await run()
-  assert.equal(withPatch.platforms[2].version,'1.1.5')
-  for(const file of ['index.html','index.md','llms.txt','llms-full.txt']){
-    assert.equal(get(file).match(/未签名/g)?.length,1)
-    assert.ok(get(file).includes(withPatch.platforms[2].url))
+  for (const version of ['1.1.5','1.1.6']) {
+    list.unshift(release(version,arm,intel,'windows-x64.exe','windows-x64-patch.exe'))
+    const withPatch=await run()
+    assert.equal(withPatch.platforms[2].version,version)
+    for(const file of ['index.html','index.md','llms.txt','llms-full.txt']){
+      assert.equal(get(file).match(/未签名/g)?.length,1)
+      assert.ok(get(file).includes(withPatch.platforms[2].url))
+      if (file!=='llms.txt') {
+        assert.match(get(file),/语音识别 ASR/)
+        assert.match(get(file),/mcp --read-only/)
+      }
+    }
+    list.shift()
   }
-  list.shift()
   list.shift()
   list.shift()
   await run()

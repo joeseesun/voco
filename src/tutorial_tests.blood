@@ -122,7 +122,7 @@ test "关于页按平台和更新进度提供操作，定制版保留更新入�
     assert(scene.rect_of(panel.child("actions")) is .None)
     s.update_phase = 0
     s.platform = .Windows
-    s.update_status = "1.1.5 已就绪，退出时安装"
+    s.update_status = "1.1.6 已就绪，退出时安装"
     for id in ["check","cancel","download","cancel","restart","manual"] {
         scene.invalidate()
         let _ = scene.step_with(s,mut shell,text,draw)

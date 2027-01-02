@@ -63,7 +63,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 
 ## 构建边界
 
-- package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
+- package.blood 从 src 加载 Blood 源码。声明入口、能力和三端链接依赖。Linux 宿主转接窗口唤醒。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
 - test.sh 验证应用场景。Mac 的构建和测试共用工作树内的 .voco-sdk/cargo。隔离测试 CLI 和 MCP。检查归档与 Windows 修饰键，再执行 Blood 检查、测试和 lint。

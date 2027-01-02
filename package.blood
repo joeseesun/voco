@@ -1,6 +1,6 @@
 Package {
     name: "voco"
-    version: "1.1.5"
+    version: "1.1.6"
     windows: Windows { icon: "assets/Voco.ico", product: "Voco", description: "Voco 语音输入", company: "Qiaomu" }
     src: "src"
     entry: "voco.main"
@@ -15,6 +15,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
         linux: Link {
+            c_sources: ["Native/voco_linux.c"]
             libs: ["voco-linux", "voco_agent", "pthread", "dl", "m"]
             lib_dirs: ["build/linux/bridge"]
         }

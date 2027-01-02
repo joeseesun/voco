@@ -7,13 +7,13 @@
 ## 桌面端发版
 
 在 [joeseesun/voco](https://github.com/joeseesun/voco/releases) 发布正式 Release。使用 v1.0.0 这样的版本标签。
-签名与公证由桌面端发版流程完成。Linux 使用独立标签 linux-v1.1.5，不更改 GitHub Latest。各平台可分批上传，官网无需手工改版号。
+签名与公证由桌面端发版流程完成。Linux 使用独立标签 linux-v1.1.6，不更改 GitHub Latest。各平台可分批上传，官网无需手工改版号。
 
 | 平台 | 首选附件名示例 | 其他识别方式 |
 | --- | --- | --- |
 | Mac · Apple Silicon | Voco-1.0.0-macos-arm64.dmg | aarch64、Apple-Silicon，支持 PKG |
 | Mac · Intel | Voco-1.0.0-macos-x86_64.dmg | x64、Intel，支持 PKG |
-| Linux x86_64 | Voco-1.1.5-linux-x64.deb | 只匹配 Linux 标签的同版 DEB。便携版另见发布页。 |
+| Linux x86_64 | Voco-1.1.6-linux-x64.deb | 只匹配 Linux 标签的同版 DEB。便携版另见发布页。 |
 | Windows | Voco-1.0.0-windows-x64.exe | 支持 MSI，ZIP 要带 windows 或 win 标记 |
 
 - 安装包名称以 Voco 和分隔符开头。如带版本，须与标签一致。不要把未标架构的 Voco.dmg 当作两种 Mac 包。

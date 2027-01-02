@@ -1,11 +1,13 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 识别 X11 终端，按单行粘贴。同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。待复制结果优先于提示。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 后台启动时唤醒 Blood 处理桌面和本机请求。识别 X11 终端，按单行粘贴。同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。待复制结果优先于提示。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
 #include <X11/Xatom.h>
 #include <unistd.h>
 #include <cmath>
+#include <thread>
+#include <atomic>
 namespace desktop {
 static GApplication *app=nullptr;
 static GtkWidget *hud,*caption,*heading,*copyButton,*meter;
@@ -573,7 +575,25 @@ extern "C" void voco_linux_capture(int action) {
     else if(action==2) stop(true);
     else toggle(false,action==1);
 }
-void voco_init_runtime(uint64_t) {
+// ==== 隐藏启动时 Blood 暂停绘制，GTK 与本机接口仍依赖主线程的 Tick ====
+namespace desktop {
+static std::thread wakeThread;
+static std::atomic<bool> hidden{false};
+static uint64_t host;
+static uint64_t (*setVisible)(uint64_t,uint64_t);
+
+static void stopWake() {
+    hidden=false;
+    if(wakeThread.joinable()) wakeThread.join();
+}
+void revealSettings() {
+    if(hidden && setVisible(host,1)) stopWake();
+}
+}
+
+extern "C" void voco_linux_init(uint64_t handle,
+        uint64_t (*post)(uint64_t,uint64_t,uint64_t,int64_t,int64_t),
+        uint64_t (*visible)(uint64_t,uint64_t)) {
     gtk_init(nullptr,nullptr);
     // 主窗口已载入字形。外部程序沿用桌面原来的字体配置。
     if(auto *file=g_getenv("VOCO_FONTCONFIG_PREVIOUS")) g_setenv("FONTCONFIG_FILE",file,TRUE);
@@ -589,8 +609,20 @@ void voco_init_runtime(uint64_t) {
     }
     createHud();
     updateCheck(false);
+    if(str(g_getenv("VOCO_ACTION"))=="--background") {
+        host=handle;
+        setVisible=visible;
+        hidden=true;
+        wakeThread=std::thread([handle,post] {
+            while(hidden) {
+                post(handle,1,0,0,0);
+                std::this_thread::sleep_for(100ms);
+            }
+        });
+    }
 }
 void voco_shutdown_runtime() {
+    stopWake();
     if(capture) g_subprocess_force_exit(capture);
     if(task.valid()) task.wait();
     voco_tts_stop();

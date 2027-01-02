@@ -1,8 +1,8 @@
-// [INPUT]: 对照 1.1.5 发布说明、应用教程和双平台设置。
+// [INPUT]: 对照 1.1.6 发布说明、应用教程和双平台设置。
 // [OUTPUT]: 每条功能关联一段 Mac GIF 和一组设置图。网页与文字版共用此目录。
 // [POS]: 功能按用途排列，下载状态与版本回退由 build.mjs 独立判断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-export const edition = '1.1.5'
+export const edition = '1.1.6'
 export const groups = [
   ['input','语音输入','从第一句话开始',[
     ['tap','dictate','按一下说话，再按一下输入','Mac 按右 Option 开始听写，再按一次把文字送到光标处。也能按住说、松开结束，按 Esc 取消。'],
@@ -41,10 +41,10 @@ export const groups = [
     ['appearance','basic','换外观，随时暂停听写','切换浅色、深色和应用图标，设置开机启动与网络代理。关闭设置后仍可在菜单栏或托盘暂停输入和标注，随时恢复。']
   ]],
   ['local','模型隐私','选择哪些内容留在电脑上',[
-    ['offline','voice','不连网，也能听写','Mac 首次下载 SenseVoice，准备期间可用 Apple 听写。Windows 自带 SenseVoice，可选 TinyASR、Whisper 或本机 Qwen3-ASR。'],
+    ['offline','voice','不连网，也能听写','打开「语音识别 ASR」选择本地或云端模型。Mac 首次下载 SenseVoice，准备期间可用 Apple 听写。Windows 自带 SenseVoice，可选 TinyASR、Whisper 或本机 Qwen3-ASR。'],
     ['privacy','privacy','一键切到「仅本机处理」','固定使用 SenseVoice，停用云端转写、在线文本处理、翻译、云端朗读和 CLI / MCP 访问。模型下载、更新检查和手动测试仍可联网。'],
     ['tools','connection','接入自己的模型和本机工具','连接 AI 服务，测试后再保存。也能用已登录的 Codex、Claude Code 等工具改写，设置并发上限。工具是否联网取决于各自配置。'],
-    ['agent','agent','让 Agent 协助整理词典','CLI 和 MCP 默认关闭。授权后可查询本机记录和词对，提取纠错候选。写入需另行开启，MCP 还需使用 --write。']
+    ['agent','agent','让 Agent 协助整理词典','1.1.6 新配置默认允许同一账户下的本机程序通过 CLI 和 MCP 查询听写原稿、终稿与词对，增删手动词对。可在「模型与连接」关闭访问，或用 mcp --read-only 限制单个连接。']
   ]]
 ]
 

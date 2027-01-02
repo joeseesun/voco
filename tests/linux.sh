@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 验证后台 CLI 请求不打开窗口，二次启动恢复设置。模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证中文标题、共享 Blood 各设置页、安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -22,7 +22,7 @@ grep -E '[a-zA-Z]{3}' en.txt
 if voco --transcribe missing.wav; then exit 1; fi
 mkdir -p "$XDG_CONFIG_HOME/Voco"
 echo '{"auto":false}' > "$XDG_CONFIG_HOME/Voco/updates.json"
-echo '{"asr_terms":"开饭→开放","sound_enabled":false}' > "$XDG_CONFIG_HOME/Voco/config.json"
+echo '{"asr_terms":"开饭→开放","sound_enabled":false,"agent_access":true,"agent_write":true}' > "$XDG_CONFIG_HOME/Voco/config.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 voco --transcribe "$zh" | grep -F 开放
 pulseaudio --start --exit-idle-time=-1
@@ -36,7 +36,9 @@ pid=$!
 sleep 1
 wait_for() {
   for _ in {1..120}; do
-    if [[ "$(voco --status)" == "$1" ]]; then echo "$1"; return; fi
+    local current
+    current=$(timeout 5 voco --status) || { echo "查询 $1 超时或失败"; return 1; }
+    if [[ "$current" == "$1" ]]; then echo "$1"; return; fi
     kill -0 "$pid" || { wait "$pid"; exit 1; }
     sleep .12
   done
@@ -141,6 +143,21 @@ for tab in history corrections writing models about annotation tts voice basic a
   voco --quit
   wait "$pid"
 done
+echo '检查后台启动'
+timeout -k 2 30 voco --background &
+pid=$!
+sleep 1
+wait_for idle
+sleep 1
+echo '检查后台 CLI'
+timeout 8 voco-cli status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["writable"]'
+if xdotool search --onlyvisible --name '^Voco$'; then exit 1; fi
+echo 'PASS agent access in background'
+timeout 5 voco
+timeout 5 xdotool search --sync --onlyvisible --name '^Voco$'
+echo 'PASS restored settings'
+timeout 5 voco --quit
+wait "$pid"
 echo 'X11 passed'
 weston --backend=x11-backend.so --width=1024 --height=720 --use-pixman --socket=voco-test --idle-time=0 --log=weston.log &
 server=$!

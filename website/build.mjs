@@ -1,5 +1,5 @@
 // [INPUT]: 读取 features.mjs 功能目录、官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 说明 Linux 听写、标注、朗读与桌面限制。共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.5 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 说明 Linux 听写、标注、朗读与桌面限制。共享动图、截图与文字指南。按平台版本介绍标注快捷键。网页与文本共用 Windows 1.1.1 至 1.1.6 的未签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -27,7 +27,7 @@ export function render(manifest,out) {
   if(umami) assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(umami))
   else assert(process.argv.includes('--analytics-outage'),'Umami ID 缺失。共享服务故障期间显式使用 --analytics-outage。')
   const windows=platforms.find(p=>p.id==='windows' && p.url)
-  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4','1.1.5'].includes(p.version)
+  const signatureHint=p=>p.id==='windows' && ['1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6'].includes(p.version)
     ? '未签名 · 安装前请核对 SHA-256' : ''
   const enhanced=windows && windows.version.split('.').reduce((n,v)=>1000*n+Number(v),0)>=1001002
   const patch=windows?.patch

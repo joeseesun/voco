@@ -5,7 +5,7 @@
 - windows-public.pem 发布者的 RSA 公钥。Windows 与 Linux 按平台验签。
 - sign-windows.py --linux 单独签署 Linux 清单。在发布机复核两个安装包，再签署更新清单。私钥在用户目录。
 - windows.iss 升级时移除已改名的旧许可文件。增量包复用已校验的识别模型与词表。完整包将 x64 应用、动态库与模型封装为当前用户的安装包。
-- windows.ps1 纯测试使用 Blood VM。原生测试使用构建目录中的 DLL。静态链接本机传输库，随包提供 voco-cli.exe。校验 Blood、Sherpa ONNX 和 zlib。构建 TinyASR DLL。用已发布的 1.1.4 核验增量还原。隔离测试目录和安装目录。生成 Windows 安装包与摘要。
+- windows.ps1 纯测试使用 Blood VM。原生测试使用构建目录中的 DLL。静态链接本机传输库，随包提供 voco-cli.exe。校验 Blood、Sherpa ONNX 和 zlib。构建 TinyASR DLL。用已发布的 1.1.5 核验增量还原。隔离测试目录和安装目录。生成 Windows 安装包与摘要。
 - background.swift 用 AppKit 绘制灰阶纸雕、文字和声波。
 - layout.py 指定 ULMO 压缩。将图标与快捷方式对齐到背景。
 - vad.py 从固定 Silero 图导出 16 kHz 分支。校验 ONNX 结构。
