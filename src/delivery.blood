@@ -1,4 +1,4 @@
-// [INPUT]: 读取已保存的应用场景。读取项目词典、配置、普通听写草稿与可选的本地快照。
+// [INPUT]: 场景解析器区分手动绑定和自动匹配。读取已保存的应用场景。读取项目词典、配置、普通听写草稿与可选的本地快照。
 // [OUTPUT]: 返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
 // [POS]: 词表和场景只执行一次。原生层决定粘贴位置与超时回退。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -32,7 +32,7 @@ fn local_draft(cfg: voco.config.AppConfig, text: str, context: str) -> str {
     let terms = voco.core.parse_vocabulary(cfg.asr_terms)
     let spelled = voco.core.apply_local_spelling(replaced, terms)
     let scrubbed = if cfg.filler_scrub { voco.core.scrub_fillers(spelled) } else { spelled }
-    if cfg.app_aware && context == "chat" {
+    if context == "chat" {
         voco.core.apply_chat_polish(scrubbed)
     } else { scrubbed }
 }
@@ -47,7 +47,7 @@ fn prepare_delivery(mut s: AppState, sid: i32, text: str, bid: str) needs { voco
     let ai = s.cfg.asr_proofread && !s.cfg.default_provider.starts_with("cli-") && draft.len() >= 48 && ctx != "code"
     let request = false
     voco.bridge.with_cstr(draft) { cs =>
-        let flags = draft_flags(ai,if s.cfg.app_aware { ctx } else { "" })
+        let flags = draft_flags(ai,ctx)
         request = voco.bridge.VocoMac.accept_draft(sid, cs, flags) != 0
     }
     s.last_app_ctx = ctx.clone()

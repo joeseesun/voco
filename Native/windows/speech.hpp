@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
@@ -586,19 +586,40 @@ void voco_complete_ai(const char* text, const char* err) {
 void voco_complete_cloud_asr(int id, const char* text, const char* err) {
     emit(CLOUD, text, err, id);
 }
+static void bindAppRule(Session& s) {
+    s.cloud=cfg.cloud;
+    s.offlineModel=cfg.offlineModel;
+    if (s.mark || s.bundle.empty() || !cfg.writing.contains("rules")) return;
+    for (const auto& row : cfg.writing["rules"]) {
+        if (!row.contains("kind") || row["kind"]!=1 ||
+            _wcsicmp(wide(field(row,"value")).c_str(),wide(s.bundle).c_str())) continue;
+        s.rule=row;
+        auto scene=field(row,"scene");
+        s.scene=scene=="chat" ? 1 : scene=="writing" ? 2 : scene=="code" ? 3 : 0;
+        if (row.contains("asr")) {
+            const auto& asr=row["asr"];
+            auto provider=field(asr,"provider");
+            if (!provider.empty()) {
+                s.cloud=provider!="local";
+                s.offlineModel=!s.cloud && field(asr,"model")!="sensevoice-builtin";
+            }
+        }
+        break;
+    }
+}
+int voco_session_model(int id, int translation, char* out, int cap) {
+    if (current.id!=id || current.phase!=(translation ? Session::Waiting : Session::Decoding)) return -1;
+    const char* key=translation ? "translation" : "asr";
+    if (!current.rule.contains(key) || (translation && !current.styleInstruction.empty())) return 0;
+    auto n=put(out,cap,current.rule[key].dump());
+    return n ? n : -1;
+}
 static string renderInstruction(bool* styleOnly = nullptr) {
     if (current.mark || current.collect || !current.target)
         return {};
     string target = current.translation ? field(cfg.writing, "target") : "", style;
-    if (cfg.writing.contains("rules"))
-        for (auto& row : cfg.writing["rules"]) {
-            if (row.contains("kind") && row["kind"] == 1 && !_wcsicmp(wide(field(row, "value")).c_str(), wide(current.bundle).c_str())) {
-                if (!current.translation)
-                    target = field(row, "target");
-                style = field(row, "style");
-                break;
-            }
-        }
+    if (!current.translation) target=field(current.rule,"target");
+    style=field(current.rule,"style");
     if (target.empty() && style.empty())
         return {};
     if (styleOnly) *styleOnly = target.empty();

@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务预设、识别草稿、配置与凭据库。
-// [OUTPUT]: 同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
+// [OUTPUT]: 按本句指定的服务和模型提交音频。同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
 // [POS]: 浏览和编辑只改变草稿。保存后才切换听写引擎。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -154,9 +154,8 @@ fn clear_asr_key(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.
     sync_native(s)
 }
 
-fn start_cloud_asr(s: AppState, session: i32) needs { voco.bridge.VocoMac } {
-    let id = s.cfg.asr_provider
-    if s.cfg.asr_mode == "cloud" && id != "local" {
+fn start_cloud_asr(session: i32, id: str, saved: str) needs { voco.bridge.VocoMac } {
+    if id != "local" {
         if voco.presets.find_asr_preset(id) is .Some(p) {
             let key = if p.needs_key { voco.bridge.kc_get("asr.${id}") } else { "" }
             if key.is_empty() && id == "deepseek" { key = voco.bridge.kc_get("llm.deepseek") }
@@ -165,7 +164,7 @@ fn start_cloud_asr(s: AppState, session: i32) needs { voco.bridge.VocoMac } {
                 return
             }
             if voco.services.asr_endpoint(p.base_url, p.protocol) is .Ok(url) {
-                let model = voco.presets.asr_model_for(p, id, s.cfg.asr_model)
+                let model = voco.presets.asr_model_for(p, id, saved)
                 voco.bridge.cloud_asr_async(session, url, p, key, model)
                 return
             }

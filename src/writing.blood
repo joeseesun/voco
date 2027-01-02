@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -12,6 +12,8 @@ pub struct WritingRule {
     pub target: str = ""
     pub style: str = ""
     pub scene: str = ""
+    pub asr: RuleModel = RuleModel {}
+    pub translation: RuleModel = RuleModel {}
     pub project: str = ""
 }
 
@@ -33,7 +35,9 @@ pub struct WritingEditor {
     pub editing: u64 = 99999
     pub removing: u64 = 99999
     pub unavailable: bool = false
-    pub languages: bool = false
+    pub panel: str = ""
+    pub asr_ids: Vec<str> = []
+    pub revision: u64 = 0
     pub icons: Vec<RuleIcon> = []
 }
 
@@ -49,7 +53,8 @@ pub enum WritingAction {
     AddCorrection
     RemoveCorrection(u64)
     PickApp
-    Languages
+    Panel(str)
+    Model(str,str,str)
     Scene(str)
     AppLanguage(str)
     Style(str)
@@ -84,7 +89,7 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
 }
 
 fn copy_rule(r: WritingRule) -> WritingRule {
-    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), project: r.project.clone() }
+    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
 }
 
 fn copy_writing(w: Writing) -> Writing {
@@ -102,7 +107,7 @@ fn same_rule(a: WritingRule, b: WritingRule) -> bool {
 
 // ==== 只有编辑草稿分栏。保存时保留纠错顺序，沿用原格式。 ====
 fn edit_rule(mut editor: WritingEditor, rule: WritingRule, index: u64) {
-    editor.languages = false
+    editor.panel = ""
     editor.editing = index
     editor.draft = copy_rule(rule)
     editor.corrections = []
@@ -202,7 +207,7 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
                 let data = voco.bridge.buf_to_str(buf.view_of(), n)
                 let parts = data.split("\n")
                 if parts.len() == 2 {
-                    s.tools.languages = false
+                    s.tools.panel = ""
                     s.tools.editing = 99999
                     s.tools.draft = WritingRule { kind: 1, name: parts[0].clone(), value: parts[1].clone() }
                     for i in 0..s.writing.rules.len() {
@@ -213,10 +218,24 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             return
         }
         .Scene(v) => { s.tools.draft.scene = move v; return }
-        .Languages => { s.tools.languages = !s.tools.languages; return }
-        .AppLanguage(v) => { s.tools.languages = false; s.tools.draft.target = move v; return }
+        .Panel(id) => {
+            if id == "asr" {
+                s.tools.asr_ids = []
+                for p in voco.presets.asr_presets() { if cloud_ready(p.id) { s.tools.asr_ids.push(p.id.clone()) } }
+            }
+            s.tools.panel = if s.tools.panel == id { "" } else { id.clone() }
+            return
+        }
+        .Model(key,provider,model) => {
+            let choice = RuleModel { provider,model }
+            if key == "asr" { s.tools.draft.asr = move choice }
+            else { s.tools.draft.translation = move choice }
+            s.tools.panel = ""
+            return
+        }
+        .AppLanguage(v) => { s.tools.panel = ""; s.tools.draft.target = move v; return }
         .Style(v) => { s.tools.draft.style = move v; return }
-        .Link(v) => { s.tools.draft.project = move v; return }
+        .Link(v) => { s.tools.panel = ""; s.tools.draft.project = move v; return }
         .Edit(i) => {
             if i < s.writing.rules.len() { edit_rule(mut s.tools, s.writing.rules[i], i) }
             return
@@ -281,6 +300,11 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             reset = true
         }
     }
+    if !store_writing(mut s,move next) { return }
+    if reset { edit_rule(mut s.tools, WritingRule { kind: t }, 99999) }
+}
+
+fn store_writing(mut s: AppState, move next: Writing) -> bool needs { std.sys.Env, voco.bridge.VocoMac } {
     let json = std.json.encode_pretty(next)
     let ok = false
     voco.bridge.with_cstr(writing_path()) { pc =>
@@ -289,9 +313,10 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             if ok { voco.bridge.VocoMac.writing_sync(jc) }
         }
     }
-    if !ok { s.tools.status = "保存失败，仍使用原设置"; return }
+    if !ok { s.tools.status = "保存失败，仍使用原设置"; return false }
     s.writing = move next
-    if reset { edit_rule(mut s.tools, WritingRule { kind: t }, 99999) }
+    s.tools.revision += 1
+    true
 }
 
 fn project_terms(w: Writing, bid: str) -> str {

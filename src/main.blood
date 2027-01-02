@@ -438,9 +438,10 @@ pub fn main() -> u8 {
         let host = sh.core.host_handle()
         sync_rule_icons(mut state,host)
         sh.run_with(mut scene, mut state, 120u64, voco.ui_views.draw, |mut s, move m, move cmds| {
+            let revision = s.tools.revision
             let refresh = m is .SelectTab(.Rules) | .Write(.PickApp) | .Write(.Page(_)) | .Write(.Remove(_)) | .Write(.Save) | .Write(.Edit(_))
             let next = on_msg(mut s, move m, move cmds)
-            if refresh { sync_rule_icons(mut s,host) }
+            if refresh || revision != s.tools.revision { sync_rule_icons(mut s,host) }
             move next
         })
         let _ = voco.bridge.VocoMac.agent_enable(0)

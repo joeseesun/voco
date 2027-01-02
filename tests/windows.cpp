@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -250,10 +250,32 @@ int wmain(int argc, wchar_t** argv) {
     check(rulePixels(executable(), pixels), "local application icon");
     check(voco_application_icon("Editor.exe", pixels, 4) == 0, "icon buffer limit");
     check(voco_chat_period("马上到。") && !voco_chat_period("可以吗？马上到。"), "chat punctuation");
-    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁"}]})");
+    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁",
+        "scene":"writing","asr":{"provider":"local","model":"tinyasr-zh"},
+        "translation":{"provider":"deepseek","model":"deepseek-flash"}}]})");
+    current = Session{};
+    current.id = 74;
+    current.phase = Session::Recording;
     current.target = (HWND)1;
-    current.bundle = "Editor.exe";
+    current.bundle = "editor.EXE";
+    bindAppRule(current);
+    check(current.offlineModel && !current.cloud && current.scene==2, "app defaults");
+    auto area=sceneRect(client);
+    check(!IsRectEmpty(&area) && !canDragBar(client,{area.left+1,area.top+1}), "scene excludes drag");
+    chooseScene(73,1);
+    check(current.scene==2,"ignore stale scene menu");
+    chooseScene(74,1);
+    char appId[128]{}, appName[128]{}, modelJson[256]{};
+    int sceneId=-1;
+    check(voco_poll_event(appId,128,appName,128,&sceneId)==VOCO_EV_SCENE && sceneId==1 &&
+          string(appId)=="editor.EXE" && string(appName)=="editor", "scene binds original app");
+    current.phase = Session::Decoding;
+    check(voco_session_model(73,0,modelJson,256)<0 && voco_session_model(74,0,modelJson,256)>0 &&
+          field(parse(modelJson),"model")=="tinyasr-zh", "recording retains ASR");
+    current.phase = Session::Waiting;
     current.translation = true;
+    check(voco_session_model(74,1,modelJson,256)>0 && field(parse(modelJson),"model")=="deepseek-flash",
+          "recording retains translation");
     check(renderInstruction() == "output:Translate into 日语. Style: 简洁.", "writing rule and translation");
     cfg.writing["rules"].push_back({{"kind", 0}, {"name", "马上到"}, {"value", "仅在本机展开"}});
     current.translation = false;

@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: 录音条选择按起录应用保存。转写和翻译按会话取模型。在交付聊天终稿前复核句末标点。Windows 文件选择与测试接口在 Mac 返回未启用。菜单栏可暂停和恢复听写与标注。复用听写规则预览纠错和提取候选。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -963,8 +963,11 @@ static BOOL g_sv_ready = NO;
 static dispatch_queue_t g_sv_queue = nil;
 
 static NSString *const kSenseVoiceId = @"sensevoice-builtin";
+static BOOL voco_sv_available(void) {
+    return voco_lang_supports_sv(g_lang_code) && g_sv_ready && g_sv_handle;
+}
 static BOOL voco_use_sensevoice(void) {
-    return g_asr_backend_mode == 0 && voco_lang_supports_sv(g_lang_code) && g_sv_ready && g_sv_handle;
+    return g_asr_backend_mode == 0 && voco_sv_available();
 }
 
 static NSData *voco_trim_silence_pcm16(NSData *pcm) {
@@ -1156,6 +1159,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) NSInteger holdMissCount;
 @property (nonatomic) double finishStartedAt;
 @property (nonatomic, copy) NSString *lastFrontBundleId;
+@property (nonatomic, copy) NSString *recordingAppName;
 @property (nonatomic) pid_t sourcePID;
 @property (nonatomic) double paletteStart;
 @property (nonatomic, strong) id sourceField;
@@ -2289,6 +2293,53 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.hud.bubble.resumePreview = nil;
     self.polish = nil;
 }
+- (void)refreshRecordingPolish {
+    [self endPolish];
+    __weak VocoNative *ws=self;
+    NSUInteger sid=self.sessionId;
+    if (self.plan.scene!=3 && vocoLivePolish && !self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
+        !self.plan.translating && !self.plan.literal && !IsSecureEventInputEnabled() &&
+        !voco_is_protected_ax((__bridge AXUIElementRef)self.sourceField)) {
+        self.polish = [VocoLivePolish new];
+        self.hud.bubble.resumePreview = self.polish.refresh = ^{
+            VocoNative *s = ws;
+            if (s.sessionId==sid && s.capturing && !s.finishing && !s.hud.bubble.reviewing) [s showRecordingStatus];
+        };
+    }
+}
+- (void)selectRecordingScene:(NSMenuItem *)item {
+    if (!self.capturing || self.finishing || self.sessionId!=[item.representedObject unsignedIntegerValue] ||
+        !self.lastFrontBundleId.length || item.tag<0 || item.tag>3 || self.plan.scene==item.tag) return;
+    self.hud.bubble.scene=self.plan.scene=item.tag;
+    self.hud.bubble.needsDisplay=YES;
+    voco_push_event(VOCO_EV_SCENE,self.lastFrontBundleId.UTF8String,self.recordingAppName.UTF8String,(int32_t)item.tag);
+    [self refreshRecordingPolish];
+    [self showRecordingStatus];
+}
+- (NSMenu *)recordingSceneChoices {
+    NSMenu *menu=[NSMenu new];
+    NSMenuItem *title=[menu addItemWithTitle:[NSString stringWithFormat:@"%@ · 记住这次选择",self.recordingAppName] action:nil keyEquivalent:@""];
+    title.enabled=NO;
+    title.tag=-1;
+    NSArray *labels=@[@"自动判断",@"聊天　短句省略句号",@"文档　保留句末标点",@"代码　跳过自动精校"];
+    for (NSInteger i=0;i<4;i++) {
+        NSMenuItem *item=[menu addItemWithTitle:labels[i] action:@selector(selectRecordingScene:) keyEquivalent:@""];
+        item.target=self;
+        item.tag=i;
+        item.image=voco_scene_icon(i);
+        item.representedObject=@(self.sessionId);
+        if (i==self.plan.scene) item.state=NSControlStateValueOn;
+    }
+    return menu;
+}
+- (void)openRecordingScenes {
+    if (!self.capturing || self.finishing || self.recordingMenu || !self.hud.bubble.pickScene) return;
+    NSMenu *menu=[self recordingSceneChoices];
+    self.recordingMenu=menu;
+    NSRect button=self.hud.bubble.sceneRect;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(button),NSMinY(button)) inView:self.hud.bubble];
+    self.recordingMenu=nil;
+}
 - (void)showRecordingStatus {
     NSString *title;
     NSColor *accent = voco_emphasis();
@@ -2307,7 +2358,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     NSString *caption = self.liveText.length && (!self.appleFinished || !self.previewCaption.length)
         ? self.liveText : self.previewCaption;
     if (!accent && caption.length && vocoLivePreview) title = self.locked ? @"听写中 · 再按结束" : @"听写中 · 松开结束";
-    if (accent) [self endPolish];
+    if (accent) { [self endPolish]; self.hud.bubble.pickScene=nil; }
     if (self.polish && caption.length) {
         caption = [self.polish display:caption];
         if (self.hud.bubble.reviewing) return;
@@ -2367,8 +2418,16 @@ static void voco_restore_output_mute(VocoNative *s) {
         [self.hud toast:@"请在设置中允许麦克风权限"];
         return;
     }
-    // ==== 默认模型尚未就绪时，先确认本次能用 Apple 听写 ====
-    if (g_asr_backend_mode != 2 && !voco_use_sensevoice()) {
+    NSRunningApplication *frontApp = NSWorkspace.sharedWorkspace.frontmostApplication;
+    NSString *bid = frontApp.processIdentifier != getpid() ? (frontApp.bundleIdentifier ?: @"") : @"";
+    VocoOutputPlan *plan=voco_output_plan(self.voiceAnnotationActive ? nil : bid,trigger==VocoTriggerTranslate);
+    BOOL useSV=plan.backend==0 && voco_sv_available();
+    BOOL local=[plan.asr[@"provider"] isEqual:@"local"] && plan.backend!=1;
+    if (local && plan.backend==0 && !useSV) {
+        [self.hud toast:@"此应用指定的 SenseVoice 暂不可用，请检查模型和语言"];
+        return;
+    }
+    if (plan.backend != 2 && !useSV) {
         SFSpeechRecognizerAuthorizationStatus auth = SFSpeechRecognizer.authorizationStatus;
         if (auth == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
             [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
@@ -2386,9 +2445,9 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     [self prepareCaptureWithTrigger:trigger btn:btn locked:locked];
     NSUInteger sid = self.sessionId;
-    NSRunningApplication *frontApp = [NSWorkspace sharedWorkspace].frontmostApplication;
-    self.lastFrontBundleId = (frontApp && frontApp.processIdentifier != getpid()) ? (frontApp.bundleIdentifier ?: @"") : @"";
-    self.plan=voco_output_plan(self.lastFrontBundleId,trigger==VocoTriggerTranslate);
+    self.lastFrontBundleId = bid;
+    self.recordingAppName=frontApp.localizedName ?: bid;
+    self.plan=plan;
     voco_mute_output_if_needed(self);
     voco_haptic(NSHapticFeedbackPatternGeneric);
     voco_play_cue(VocoCueStart);
@@ -2450,11 +2509,11 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.waitingForApple = NO;
     self.appleFinished = NO;
     self.recognizer = [[SFSpeechRecognizer alloc] initWithLocale:loc];
-    if (!self.recognizer.isAvailable && g_asr_backend_mode != 2 && !voco_use_sensevoice()) {
+    if (!self.recognizer.isAvailable && plan.backend != 2 && !useSV) {
         [self cancelSessionWithToast:@"Apple 听写暂不可用，请稍后重试"];
         return;
     }
-    self.speechReq = self.recognizer.isAvailable ? [SFSpeechAudioBufferRecognitionRequest new] : nil;
+    self.speechReq = self.recognizer.isAvailable && (!local || self.recognizer.supportsOnDeviceRecognition) ? [SFSpeechAudioBufferRecognitionRequest new] : nil;
     self.speechReq.shouldReportPartialResults = YES;
     if (self.recognizer.supportsOnDeviceRecognition) {
         self.speechReq.requiresOnDeviceRecognition = YES;
@@ -2513,15 +2572,13 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     [self watchInput:actual];
     self.hud.bubble.pickMicrophone = ^{ [ws openRecordingMenu]; };
-    if (vocoLivePolish && !self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
-        !self.plan.translating && !self.plan.literal && !IsSecureEventInputEnabled() &&
-        !voco_is_protected_ax((__bridge AXUIElementRef)self.sourceField)) {
-        self.polish = [VocoLivePolish new];
-        self.hud.bubble.resumePreview = self.polish.refresh = ^{
-            VocoNative *s = ws;
-            if (s.sessionId==sid && s.capturing && !s.finishing && !s.hud.bubble.reviewing) [s showRecordingStatus];
-        };
+    if (!self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
+        !self.plan.translating && self.lastFrontBundleId.length) {
+        self.hud.bubble.scene=self.plan.scene;
+        self.hud.bubble.pickScene=^{ [ws openRecordingScenes]; };
+        [self.hud.panel invalidateCursorRectsForView:self.hud.bubble];
     }
+    [self refreshRecordingPolish];
     [self showRecordingStatus];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
         VocoNative *s=ws;
@@ -2540,7 +2597,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [self discardWarmingInput];
     [self unwatchInput];
     self.captionPrefix = nil;
-    self.hud.bubble.pickMicrophone = nil;
+    self.hud.bubble.pickScene = self.hud.bubble.pickMicrophone = nil;
     if (self.engine) voco_diag([NSString stringWithFormat:@"HUD caption system=%d local=%d voice=%d",
         self.liveText.length>0,self.previewCaption.length>0,self.heardSignal]);
     self.previewCaption=nil;
@@ -2588,13 +2645,13 @@ static void voco_restore_output_mute(VocoNative *s) {
     [self armRecognitionTimeout:sid];
 
     // Mode 2 delegates to Blood (Cloud ASR or external local CrispASR/Whisper)
-    if (g_asr_backend_mode == 2 && pcm.length >= 3200) {
+    if (self.plan.backend == 2 && pcm.length >= 3200) {
         voco_push_event(VOCO_EV_CLOUD_ASR_REQ, (self.liveText ?: @"").UTF8String, NULL, (int32_t)sid);
         return;
     }
 
     // Mode 0: Local SenseVoice second pass (chunked for long recordings)
-    if (voco_use_sensevoice() && pcm.length >= 3200) {
+    if (self.plan.backend == 0 && voco_sv_available() && pcm.length >= 3200) {
         __weak VocoNative *ws = self;
         const void *handle = g_sv_handle;
         dispatch_async(g_sv_queue, ^{
@@ -2604,7 +2661,8 @@ static void voco_restore_output_mute(VocoNative *s) {
                 if (!s || s.sessionId != sid || !s.finishing) return;
                 NSString *chosen = s.liveText ?: @"";
                 if (svText.length > 0) {
-                    if ([g_lang_code isEqualToString:@"zh"] || chosen.length == 0) {
+                    if ([s.plan.asr[@"model"] isEqual:@"sensevoice-builtin"]) chosen=svText;
+                    else if ([g_lang_code isEqualToString:@"zh"] || chosen.length == 0) {
                         chosen = (chosen.length >= 14 && svText.length * 2 < chosen.length) ? chosen : svText;
                     }
                 }
@@ -3208,6 +3266,18 @@ void voco_clear_audio(void) {
 void voco_retry_failed(int32_t index) {
     NSArray *keys = voco_recording_keys();
     if (index >= 0 && index < keys.count) [g_native retryRecording:keys[index]];
+}
+
+int32_t voco_session_model(int32_t sid, int32_t translation, char *out, int32_t cap) {
+    if (!g_native.finishing || (int32_t)g_native.sessionId!=sid || !out || cap<2) return -1;
+    VocoOutputPlan *plan=g_native.plan;
+    NSDictionary *model=translation ? (plan.target.length ? plan.translation : nil) : plan.asr;
+    if (!model) return 0;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:model options:0 error:nil];
+    if (!data || data.length>=(NSUInteger)cap) return -1;
+    memcpy(out,data.bytes,data.length);
+    out[data.length]=0;
+    return (int32_t)data.length;
 }
 
 int32_t voco_accept_draft(int32_t session_id, const char *text, int32_t flags) {

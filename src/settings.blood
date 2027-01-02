@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
+// [OUTPUT]: 固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -241,11 +241,14 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
             draw_pages(p,s,mut v)
             if s.tab is .History { history_toolbar(p, s, mut v) }
             if s.tab is .Corrections { term_toolbar(p, s, mut v) }
-            v.scroll(tab_name(s.tab), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.tab is .Rules { rule_header(p,s,mut v) }
+            let scroll = if s.tab is .Rules && !s.tools.draft.value.is_empty() { "rule_${s.tools.panel}" } else { tab_name(s.tab) }
+            v.scroll(scroll, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("body_inner", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets { left: 26.0, top: 4.0, right: 26.0, bottom: 24.0 } }) { mut v =>
                     match s.tab {
                         .Dictate | .Recording | .Annotate => draw_dictate_tab(p, s, mut v)
-                        .Writing | .Rules | .Dictionary => draw_writing(p,s,mut v)
+                        .Rules => draw_rules(p,s,mut v)
+                        .Writing | .Dictionary => draw_writing(p,s,mut v)
                         .Format | .Sounds | .Privacy => draw_preferences(p,s,mut v)
                         .Translation => draw_translation(p,s,mut v)
                         .Basic => draw_basic_tab(p, s, mut v)

@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
+// [OUTPUT]: 说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -270,7 +270,7 @@ fn draw_preferences(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
         v.col("format",ui.Box { w:.Fill,style:group }) { mut v =>
             toggle_row(p,mut v,"fil_row","自动整理口述内容","去掉重复和口头禅，改口时以最后说的为准",s.cfg.filler_scrub,.ToggleFillerScrub)
             divider(p,mut v,"line")
-            toggle_row(p,mut v,"aa_row","根据应用调整文字","聊天、写文档或写代码时，使用不同的标点和润色方式",s.cfg.app_aware,.ToggleAppAware)
+            toggle_row(p,mut v,"aa_row","自动匹配应用场景","手动选过的场景优先。代码编辑器默认跳过自动精校",s.cfg.app_aware,.ToggleAppAware)
         }
         group_label(p,mut v,"ai_title","AI 排版")
         v.col("ai",ui.Box { w:.Fill,style:group }) { mut v =>

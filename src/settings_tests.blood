@@ -569,20 +569,26 @@ test "翻译改写按平台呈现，三个写作编辑页均可保存" {
             let pane = base.child(tab_name(s.tab)).child("body_inner")
             scene.invalidate()
             let _ = scene.step_with(s,mut shell,text,draw)
-            let .Some(r) = scene.rect_of(pane.child("form_${i}").child("actions").child("save")) else { assert(false); return }
-            assert(r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+            if i != 1 {
+                let .Some(r) = scene.rect_of(pane.child("form_${i}").child("actions").child("save")) else { assert(false); return }
+                assert(r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+            }
             if i == 1 {
-                let form = pane.child("form_1")
+                let form = base.child("rule_").child("body_inner")
                 s.tools.draft = voco.WritingRule { kind:1,name:"微信",value:"Weixin.exe" }
-                s.tools.languages = true
+                s.tools.panel = ""
                 scene.invalidate()
                 let _ = scene.step_with(s,mut shell,text,draw)
                 for id in ["","chat","writing","code"] {
                     assert(scene.rect_of(form.child("scene").child("scene_${id}")) is .Some(_))
                 }
-                assert(scene.rect_of(form.child("lang_1").child("to_5")) is .Some(_))
+                assert(scene.rect_of(base.child("rule_header").child("save")) is .Some(_))
+                s.tools.panel = "language"
+                scene.invalidate()
+                let _ = scene.step_with(s,mut shell,text,draw)
+                assert(scene.rect_of(base.child("rule_language").child("body_inner").child("lang_1").child("to_5")) is .Some(_))
                 assert(scene_label(s.tools.draft) == "自动 · 聊天")
-                s.tools.languages = false
+                s.tools.panel = ""
                 s.tools.draft = voco.WritingRule {}
             }
         }

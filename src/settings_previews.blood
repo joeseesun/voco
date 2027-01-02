@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。
-// [OUTPUT]: 检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -62,6 +62,26 @@ test "设置导航离屏画面仅使用合成数据" {
                 let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
                 let _ = sh.present_offscreen(mut scene,k,false)
                 assert(sh.screenshot("${dir}/${os}-${i}.png"))
+                if tab is .Rules {
+                    s.tools.draft.scene = "chat"
+                    s.tools.draft.asr = RuleModel { provider:"local",model:"sensevoice-builtin" }
+                    s.tools.draft.translation = RuleModel { provider:"deepseek",model:"deepseek-flash" }
+                    s.configured_llm_ids = ["deepseek","openai"]
+                    s.tools.asr_ids = ["groq"]
+                    s.writing.rules.push(copy_rule(s.tools.draft))
+                    s.tools.editing = s.writing.rules.len()-1
+                    s.writing.rules.push(WritingRule { kind:1,name:"Terminal",value:if win { "WindowsTerminal.exe" } else { "com.apple.Terminal" },scene:"code" })
+                    sync_rule_icons(mut s,sh.core.host_handle())
+                    for panel in ["edit","asr","translation","list","empty"] {
+                        if panel == "list" { s.tools.draft=WritingRule { kind:1 } }
+                        if panel == "empty" { s.writing.rules=[] }
+                        s.tools.panel=if panel=="asr" || panel=="translation" { panel.clone() } else { "" }
+                        scene.invalidate()
+                        let frame=scene.step_host_with(s,mut sh,voco.ui_views.draw)
+                        let _ = sh.present_offscreen(mut scene,frame,false)
+                        assert(sh.screenshot("${dir}/${os}-${panel}.png"))
+                    }
+                }
             }
         }
     }

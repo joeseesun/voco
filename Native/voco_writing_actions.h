@@ -1,5 +1,5 @@
 // [INPUT]: 接收快捷键、听写草稿、朗读选区和带会话编号的模型响应。
-// [OUTPUT]: 翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
+// [OUTPUT]: 选中翻译按原选区进程解析模型。翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
 // [POS]: 由 VocoNative 引入。复用原有录音、终稿交付与播放器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -168,7 +168,9 @@
     [self closePreview];
     self.sessionId++;
     self.collectSession=NO;
-    self.plan=voco_output_plan(nil,YES);
+    NSString *bid=[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
+    self.plan=voco_output_plan(bid,YES);
+    self.plan.style=nil;
     self.plan.preview=YES;
     id field=CFBridgingRelease(voco_focused_ax(pid));
     self.translationSpan=[VocoSpan span:selected field:(__bridge AXUIElementRef)field pid:pid];

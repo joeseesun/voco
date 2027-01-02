@@ -1,5 +1,5 @@
 // [INPUT]: 使用隔离的录音替身、假模型响应、局部文本与私有剪贴板。
-// [OUTPUT]: 验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
+// [OUTPUT]: 验证会话模型在切换应用后不变。验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
 // [POS]: 通过 shelf.m 运行。不启动录音，不调用外部服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface WritingTestNative : TestDelivery
@@ -47,6 +47,21 @@ static void testWriting(void) {
     WritingTestNative *s=[WritingTestNative alloc];
     s.hud=[VocoHUD new];
     g_native=s;
+    NSDictionary *saved=g_writing;
+    g_writing=@{@"rules":@[@{@"kind":@1,@"value":@"test.app",@"scene":@"chat",
+        @"asr":@{@"provider":@"local",@"model":@"tinyasr-zh"},
+        @"translation":@{@"provider":@"deepseek",@"model":@"deepseek-flash"}}]};
+    s.plan=voco_output_plan(@"test.app",YES);
+    s.finishing=YES;
+    g_writing=saved;
+    char choice[512]={0};
+    assert(s.plan.backend==2 && s.plan.scene==1);
+    assert(voco_session_model((int)s.sessionId+1,0,choice,sizeof choice)<0);
+    assert(voco_session_model((int)s.sessionId,0,choice,sizeof choice)>0 && strstr(choice,"tinyasr-zh"));
+    assert(voco_session_model((int)s.sessionId,1,choice,sizeof choice)>0 && strstr(choice,"deepseek-flash"));
+    s.plan.target=nil;
+    assert(voco_session_model((int)s.sessionId,1,choice,sizeof choice)==0);
+    s.plan=nil; s.finishing=NO;
     CGEventFlags opt=kCGEventFlagMaskAlternate, shift=kCGEventFlagMaskShift, ctrl=kCGEventFlagMaskControl;
     NSPoint point=NSZeroPoint;
     modifier(s,56,shift,point); modifier(s,61,opt|shift,point);

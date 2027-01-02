@@ -1,0 +1,362 @@
+// [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
+// [OUTPUT]: 显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn scene_name(scene: str) -> str {
+    match scene { "chat" => "聊天", "code" => "代码", "writing" => "文档", _ => "自动" }
+}
+
+fn scene_label(r: voco.WritingRule) -> str {
+    let name = scene_name(voco.rule_scene(r))
+    if r.scene.is_empty() { "自动 · ${name}" } else { name }
+}
+
+fn rule_font(mut v: ui.View<voco.Msg>, ink: ui.Color, size: f32) -> ui.StyleId {
+    v.style(ui.Style { font:ui.Font.sized(size,ui.FACE_SEMIBOLD),color:.Some(ink) })
+}
+
+fn rule_fit(mut v: ui.View<voco.Msg>, name: str, width: f32, size: f32) -> str {
+    let font = ui.Font.sized(size,ui.FACE_SEMIBOLD)
+    if v.measure_text(name,font) <= width { return name.clone() }
+    let result = ""
+    let i = 0u64
+    while (i < name.len()) {
+        let ch = first_utf8_char(name[i..name.len()])
+        let next = "${result}${ch}"
+        if v.measure_text(next,font) > width-16.0 { break }
+        result = move next
+        i += ch.len()
+    }
+    "${result}…"
+}
+
+fn has_rules(s: voco.AppState) -> bool {
+    for r in s.writing.rules { if r.kind == 1 { return true } }
+    false
+}
+
+fn rule_header(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    if s.tools.unavailable { return }
+    let r = s.tools.draft
+    let panel = s.tools.panel
+    let title = rule_font(mut v,p.text,17.0)
+    let editing = !r.value.is_empty()
+    if !editing && !has_rules(s) { return }
+    v.row("rule_header",ui.Box { w:.Fill,align:.Center,gap:9.0,pad:ui.Insets { left:26.0,right:26.0,top:8.0,bottom:10.0 } }) { mut v =>
+        if !editing {
+            v.text("title","我的应用",title)
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            primary_btn(p,mut v,"add","＋ 添加应用",.Write(.PickApp))
+        } else if !panel.is_empty() {
+            icon_quiet_btn(p,mut v,"back",s.icons.chevron_left.pick(s.cfg.theme=="dark"),"返回",.Write(.Panel("")))
+            v.text("title",match panel { "asr" => "转写模型", "translation" => "翻译模型", "language" => "输出语言", _ => "场景词典" },title)
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            let app = rule_fit(mut v,r.name,186.0,13.0)
+            draw_icon(mut v,"icon",voco.rule_icon(s,r.value),22.0)
+            v.text("name",app,st_secondary(p,mut v))
+            v.key(.Escape,ui.Mods {},.Write(.Panel("")))
+        } else {
+            let app = rule_fit(mut v,r.name,230.0,17.0)
+            v.row("pick",ui.Box { gap:8.0,align:.Center }) { mut v =>
+                draw_icon(mut v,"icon",voco.rule_icon(s,r.value),40.0)
+                v.text("name",app,title)
+                draw_icon(mut v,"change",s.icons.chevron_down.pick(s.cfg.theme=="dark"),13.0)
+            }
+            v.on_click(.Write(.PickApp))
+            v.describe_label("更换应用")
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            quiet_btn(p,mut v,"cancel","取消",.Write(.Page(1)))
+            primary_btn(p,mut v,"save","保存",.Write(.Save))
+            v.key(.Escape,ui.Mods {},.Write(.Page(1)))
+        }
+    }
+}
+
+fn scene_icon(mut v: ui.View<voco.Msg>, scene: str, ink: ui.Color) {
+    v.canvas_static("symbol",ui.Size { w:22.0,h:22.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { ink,width:1.65 }
+        if scene == "chat" {
+            c.arc(ui.canvas.Pt { x:11.0,y:10.5 },8.4,2.82,8.37,st)
+            c.line(ui.canvas.Pt { x:3.0,y:13.2 },ui.canvas.Pt { x:2.0,y:19.5 },st)
+            c.line(ui.canvas.Pt { x:2.0,y:19.5 },ui.canvas.Pt { x:7.0,y:17.8 },st)
+            for x in [7.4f32,11.0,14.6] { c.arc(ui.canvas.Pt { x,y:10.5 },0.55,0.0,6.283,ui.canvas.StrokeStyle { ink,width:1.1 }) }
+        } else if scene == "writing" {
+            let points = [ui.canvas.Pt { x:4.0,y:2.0 },ui.canvas.Pt { x:13.0,y:2.0 },ui.canvas.Pt { x:18.0,y:7.0 },ui.canvas.Pt { x:18.0,y:20.0 },ui.canvas.Pt { x:4.0,y:20.0 }]
+            for i in 0..5u64 { c.line(points[i],points[(i+1)%5],st) }
+            for y in [10.0f32,14.0] { c.line(ui.canvas.Pt { x:7.5,y },ui.canvas.Pt { x:14.0,y },st) }
+        } else if scene == "code" {
+            for sign in [-1.0f32,1.0] {
+                for y in [6.0f32,16.0] { c.line(ui.canvas.Pt { x:11.0+sign*5.5,y },ui.canvas.Pt { x:11.0+sign*10.0,y:11.0 },st) }
+            }
+            c.line(ui.canvas.Pt { x:13.0,y:3.0 },ui.canvas.Pt { x:9.0,y:19.0 },st)
+        } else {
+            for y in [5.0f32,11.0,17.0] {
+                let x = if y==11.0 { 14.5 } else { 7.5 }
+                c.line(ui.canvas.Pt { x:2.0,y },ui.canvas.Pt { x:x-2.0,y },st)
+                c.arc(ui.canvas.Pt { x,y },2.0,0.0,6.283,st)
+                c.line(ui.canvas.Pt { x:x+2.0,y },ui.canvas.Pt { x:20.0,y },st)
+            }
+        }
+    }
+}
+
+fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let r = s.tools.draft
+    let auto = scene_name(voco.rule_scene(r))
+    v.row("scene",ui.Box { w:.Fill,gap:9.0 }) { mut v =>
+        for id in ["","chat","writing","code"] {
+            let active = r.scene == id
+            let ink = if active { p.primary_fg } else { p.secondary }
+            let tile = v.style(ui.Style {
+                bg:.Some(if active { p.primary_bg } else { p.surface })
+                hover_bg:.Some(if active { p.primary_hover } else { p.surface_hover })
+                pressed_bg:.Some(if active { p.primary_press } else { p.surface_press })
+                radius:11.0
+            })
+            let label = rule_font(mut v,ink,13.0)
+            let name = scene_name(id)
+            v.col("scene_${id}",ui.Box { w:.Fill,h:.Fixed(73.0),align:.Center,justify:.Center,gap:7.0,style:tile }) { mut v =>
+                scene_icon(mut v,id,ink)
+                v.text("name",name,label)
+            }
+            v.on_click(.Write(.Scene(id.clone())))
+            v.describe_label(name)
+            v.describe_radio(active)
+        }
+    }
+    let hint = match voco.rule_scene(r) {
+        "chat" => "「马上到。」变成「马上到」，保留问号和感叹号。"
+        "code" => "跳过自动精校和实时 AI 排版，保留代码和命令的写法。"
+        _ => "保留完整标点，按「文字整理」中的偏好排版。"
+    }
+    let prefix = if r.scene.is_empty() { "自动识别为${auto}　" } else { "" }
+    caption(p,mut v,"effect",if !s.cfg.app_aware && r.scene.is_empty() { "自动调整已关闭，手动选择场景仍然生效。" } else { "${prefix}${hint}" })
+}
+
+fn rule_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageId, label: str, value: str) {
+    let hover = v.style(ui.Style { hover_bg:.Some(p.surface_hover),pressed_bg:.Some(p.surface_press),radius:7.0 })
+    let text = st_body(p,mut v)
+    let note = st_secondary(p,mut v)
+    let summary = rule_fit(mut v,value,280.0,12.0)
+    v.row(key,ui.Box { w:.Fill,h:.Fixed(if s.platform is .Windows { 38.0 } else { 42.0 }),gap:9.0,align:.Center,style:hover,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
+        draw_icon(mut v,"icon",icon,15.0)
+        v.text("label",label,text)
+        v.spacer("fill",.Fill,.Fixed(1.0))
+        v.text("value",summary,note)
+        v.text("arrow","›",rule_font(mut v,p.muted,16.0))
+    }
+    v.on_click(.Write(.Panel(key.clone())))
+    v.describe_label("${label}，${value}")
+}
+
+fn model_label(s: voco.AppState, m: voco.RuleModel) -> str {
+    if m.provider.is_empty() { return "跟随全局" }
+    if m.provider == "local" {
+        for item in s.local_asr_models { if item.id == m.model { return item.name.clone() } }
+        return "本机模型不可用"
+    }
+    m.model.clone()
+}
+
+fn rule_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let list = st_card_grouped(p,mut v)
+    let line = v.style(ui.Style { hover_bg:.Some(p.surface),pressed_bg:.Some(p.surface_press),radius:9.0 })
+    let title = rule_font(mut v,p.text,14.0)
+    let note = st_muted(p,mut v)
+    let label = st_body(p,mut v)
+    if !has_rules(s) {
+        v.col("empty",ui.Box { w:.Fill,gap:14.0,align:.Center,pad:ui.Insets.xy(0.0,63.0) }) { mut v =>
+            v.row("demo",ui.Box { w:.Fill,justify:.Center,gap:16.0 }) { mut v =>
+                for id in ["chat","writing","code"] {
+                    let tile = v.style(ui.Style { bg:.Some(p.surface),radius:13.0 })
+                    v.row(id,ui.Box { w:.Fixed(46.0),h:.Fixed(46.0),style:tile,align:.Center,justify:.Center }) { mut v => scene_icon(mut v,id,p.text) }
+                }
+            }
+            v.text("title","让每个应用记住你的写法",rule_font(mut v,p.text,17.0))
+            v.text("help","在录音条切换场景，Voco 会自动记住。也可以在这里指定模型。",note)
+            primary_btn(p,mut v,"add","＋ 添加应用",.Write(.PickApp))
+        }
+        return
+    }
+    v.col("apps",ui.Box { w:.Fill,style:list }) { mut v =>
+        let first = true
+        for i in 0..s.writing.rules.len() {
+            let r = s.writing.rules[i]
+            if r.kind != 1 { continue }
+            if !first { divider(p,mut v,"line_${i}") }
+            first = false
+            let detail = ""
+            let asr = if r.asr.provider.is_empty() { "" } else { model_label(s,r.asr) }
+            for value in [r.target.clone(),r.style.clone(),r.project.clone(),asr,r.translation.model.clone()] {
+                if !value.is_empty() { detail = if detail.is_empty() { value.clone() } else { "${detail} · ${value}" } }
+            }
+            let name = rule_fit(mut v,r.name,235.0,14.0)
+            let short = rule_fit(mut v,detail,235.0,12.0)
+            v.row("item_${i}",ui.Box { w:.Fill,h:.Fixed(64.0),align:.Center,gap:11.0,style:line,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
+                draw_icon(mut v,"app",voco.rule_icon(s,r.value),36.0)
+                v.col("details",ui.Box { w:.Fill,gap:4.0 }) { mut v =>
+                    v.text("name",name,title)
+                    if !short.is_empty() { v.text("summary",short,note) }
+                }
+                v.text("scene",scene_label(r),label)
+                v.text("arrow","›",rule_font(mut v,p.muted,17.0))
+            }
+            v.on_click(.Write(.Edit(i)))
+            v.describe_label("编辑${name}的应用规则")
+        }
+    }
+    caption(p,mut v,"tip","录音条切换的场景会保存在这里，只影响当时使用的应用。")
+}
+
+fn model_option(p: Palette, mut v: ui.View<voco.Msg>, key: str, title: str, source: str, on: bool, move msg: voco.Msg) {
+    let style = v.style(ui.Style { bg:.Some(if on { p.surface } else { p.card }),hover_bg:.Some(p.surface_hover),pressed_bg:.Some(p.surface_press),radius:8.0,pad:ui.Insets.xy(12.0,0.0) })
+    let name = rule_fit(mut v,title,290.0,13.0)
+    v.row(key,ui.Box { w:.Fill,h:.Fixed(37.0),gap:9.0,align:.Center,style }) { mut v =>
+        radio_dot(p,mut v,"dot",on)
+        v.text("name",name,st_body(p,mut v))
+        v.spacer("fill",.Fill,.Fixed(1.0))
+        v.text("source",source,st_muted(p,mut v))
+    }
+    v.on_click(move msg)
+    v.describe_label("${source} ${title}")
+    v.describe_radio(on)
+}
+
+fn rule_picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    let r = s.tools.draft
+    let panel = s.tools.panel
+    if panel == "language" {
+        model_option(p,mut v,"none","不翻译","原语言",r.target.is_empty(),.Write(.AppLanguage("")))
+        language_choices(p,s,mut v,true)
+        caption(p,mut v,"hint","选择语言后，普通听写会自动翻译。手动翻译优先使用本次选择的语言。")
+        return
+    }
+    if panel == "dict" {
+        model_option(p,mut v,"default","跟随默认词典","",r.project.is_empty(),.Write(.Link("")))
+        for i in 0..s.writing.rules.len() {
+            let item = s.writing.rules[i]
+            if item.kind == 2 {
+                model_option(p,mut v,"dict_${i}",item.name,"",r.project==item.name,.Write(.Link(item.name.clone())))
+            }
+        }
+        caption(p,mut v,"help","在「词典与纠错」中创建和修改场景词典。")
+        ghost_btn(p,mut v,"create","管理场景词典",.SelectTab(.Dictionary))
+        return
+    }
+    let asr = panel == "asr"
+    let m = if asr { r.asr } else { r.translation }
+    caption(p,mut v,"hint",if asr { "云端转写会发送录音。指定的本机模型不可用时，不会改用云端。" } else { "翻译听写或选中文字时，会将原文发送给所选服务。" })
+    let global = if asr { if s.cfg.asr_mode == "cloud" { s.cfg.asr_model.clone() } else { model_label(s,voco.RuleModel { provider:"local",model:s.cfg.local_asr_id.clone() }) } }
+        else { voco.config.effective_provider_model(s.cfg,s.cfg.default_provider) }
+    let current = rule_fit(mut v,global,178.0,12.0)
+    model_option(p,mut v,"global","跟随全局",current,m.provider.is_empty(),.Write(.Model(panel.clone(),"","")))
+    if asr {
+        group_label(p,mut v,"local","本机转写")
+        for i in 0..s.local_asr_models.len() {
+            let local = s.local_asr_models[i]
+            if local.ready {
+                model_option(p,mut v,"local_${i}",local.name,if local.id=="apple" { "系统" } else { "离线" },m.provider=="local" && m.model==local.id,.Write(.Model("asr","local",local.id.clone())))
+            }
+        }
+        for service in voco.presets.asr_presets() {
+            if !s.tools.asr_ids.contains(service.id) { continue }
+            let source = if service.id=="local-server" { "本机服务" } else { "云端" }
+            group_label(p,mut v,"provider_${service.id}",service.name)
+            for i in 0..service.models.len() {
+                let id = service.models[i]
+                model_option(p,mut v,"${service.id}_${i}",id,source,m.provider==service.id && m.model==id,.Write(.Model("asr",service.id.clone(),id.clone())))
+            }
+        }
+    } else {
+        for service in voco.presets.llm_presets() {
+            if service.needs_key && !is_llm_configured_ui(s,service.id) { continue }
+            let saved = voco.config.effective_provider_model(s.cfg,service.id)
+            if saved.is_empty() && service.models.is_empty() { continue }
+            group_label(p,mut v,"provider_${service.id}",service.name)
+            let models: Vec<str> = []
+            if !saved.is_empty() { models.push(saved.clone()) }
+            for id in service.models { if !id.is_empty() && !models.contains(id) { models.push(id.clone()) } }
+            for i in 0..models.len() {
+                let id = models[i]
+                model_option(p,mut v,"${service.id}_${i}",id,if id==saved { "服务默认" } else { "" },m.provider==service.id && m.model==id,.Write(.Model("translation",service.id.clone(),id.clone())))
+            }
+        }
+    }
+    caption(p,mut v,"more",if asr { "在「语音输入」中添加更多识别模型。" } else { "在「模型与连接」中添加更多 AI 服务。" })
+}
+
+fn draw_rules(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    if s.tools.unavailable { caption(p,mut v,"error","无法读取写作设置。原文件已保留，请检查文件夹权限。"); return }
+    if !s.tools.status.is_empty() { caption(p,mut v,"status",s.tools.status) }
+    let r = s.tools.draft
+    if r.value.is_empty() { rule_list(p,s,mut v); return }
+    if !s.tools.panel.is_empty() { rule_picker(p,s,mut v); return }
+    let dark = s.cfg.theme == "dark"
+    scene_choices(p,s,mut v)
+    let group = st_card_grouped(p,mut v)
+    v.col("writing",ui.Box { w:.Fill,style:group }) { mut v =>
+        v.row("style",ui.Box { w:.Fill,h:.Fixed(49.0),gap:8.0,align:.Center,pad:ui.Insets.xy(4.0,0.0) }) { mut v =>
+            draw_icon(mut v,"icon",s.icons.feather.pick(dark),15.0)
+            v.text("label","写作风格",st_body(p,mut v))
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            let strip = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(2.0) })
+            v.row("options",ui.Box { w:.Fixed(269.0),style:strip }) { mut v =>
+                for style in ["","简洁","正式","要点列表"] {
+                    seg_btn(p,mut v,"style_${style}",if style.is_empty() { "默认" } else { style },style==r.style,.Write(.Style(style.clone())))
+                }
+            }
+        }
+        divider(p,mut v,"line")
+        rule_row(p,s,mut v,"language",s.icons.languages.pick(dark),"输出语言",if r.target.is_empty() { "不翻译" } else { r.target })
+        divider(p,mut v,"line2")
+        rule_row(p,s,mut v,"dict",s.icons.globe.muted(dark),"场景词典",if r.project.is_empty() { "跟随默认" } else { r.project })
+    }
+    if !r.style.is_empty() || !r.target.is_empty() { caption(p,mut v,"privacy","指定语言或写作风格后，听写文字会发送给相应的 AI 服务。") }
+    v.col("models",ui.Box { w:.Fill,style:group }) { mut v =>
+        rule_row(p,s,mut v,"asr",s.icons.audio_lines.muted(dark),"转写模型",model_label(s,r.asr))
+        divider(p,mut v,"line")
+        rule_row(p,s,mut v,"translation",s.icons.cpu.muted(dark),"翻译模型",model_label(s,r.translation))
+    }
+    if s.tools.editing < s.writing.rules.len() {
+        let i = s.tools.editing
+        quiet_btn(p,mut v,"delete",if s.tools.removing==i { "确认删除这条规则" } else { "删除规则" },.Write(.Remove(i)))
+    }
+}
+
+test "两平台小窗口点选场景和翻译模型，保持转写选择" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let pane = ui.key("root").child("pane")
+    let form = pane.child("rule_").child("body_inner")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let s = voco.AppState { tab:.Rules,platform:platform,has_mic:true,has_ax:true }
+        s.configured_llm_ids = ["deepseek"]
+        s.tools.draft = voco.WritingRule { kind:1,name:"示例",value:"demo",asr:voco.RuleModel { provider:"local",model:"apple" } }
+        for key in [form.child("scene").child("scene_chat"),form.child("models").child("translation"),
+                    pane.child("rule_translation").child("body_inner").child("deepseek_1")] {
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let .Some(r) = scene.rect_of(key) else { assert(false); return }
+            let x = r.x+r.w*0.5
+            let y = r.y+r.h*0.5
+            assert(x < 704.0 && y < 520.0)
+            let tape = ui.Tape { steps:[ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+            let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                if msg is .Write(action) {
+                    if action is .Scene(id) { state.tools.draft.scene = id.clone() }
+                    if action is .Panel(panel) { state.tools.panel = panel.clone() }
+                    if action is .Model(kind,provider,model) {
+                        assert(kind=="translation")
+                        state.tools.draft.translation = voco.RuleModel { provider:provider.clone(),model:model.clone() }
+                    }
+                }
+                move cmds
+            })
+        }
+        assert(s.tools.draft.scene == "chat" && s.tools.draft.asr.model == "apple")
+        assert(s.tools.draft.translation.model == "deepseek-v4-pro")
+    }
+}

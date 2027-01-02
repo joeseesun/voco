@@ -1,5 +1,5 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 显示应用图标、场景选项与生效示例。分开绘制翻译改写、快捷短语、应用规则和场景词典。按应用预览同一句话。仅 Windows 显示选中改写组合键。
+// [OUTPUT]: 绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
 // [POS]: 预览不写入配置。词典和应用规则共用 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -98,87 +98,6 @@ fn project_fields(p: Palette, editor: voco.WritingEditor, mut v: ui.View<voco.Ms
     v.describe_label("英文拼写")
 }
 
-fn scene_name(scene: str) -> str {
-    match scene {
-        "chat" => "聊天"
-        "code" => "代码"
-        _ => "文档"
-    }
-}
-
-fn scene_label(r: voco.WritingRule) -> str {
-    let name = scene_name(voco.rule_scene(r))
-    if r.scene.is_empty() { "自动 · ${name}" } else { name }
-}
-
-fn scene_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
-    let r = s.tools.draft
-    let auto = scene_name(voco.core.app_context_category(r.value))
-    let label = if r.value.is_empty() { "自动" } else { "自动 · ${auto}" }
-    let note = st_muted(p,mut v)
-    v.row("scene",ui.Box { w:.Fill,gap:5.0,align:.Center }) { mut v =>
-        v.text("what","使用场景",note)
-        for id in ["","chat","writing","code"] {
-            pill_btn(p,mut v,"scene_${id}",if id.is_empty() { label } else { scene_name(id) },r.scene == id,.Write(.Scene(id.clone())))
-        }
-    }
-    if !s.cfg.app_aware {
-        ghost_btn(p,mut v,"enable","已关闭场景调整，前往「文字整理」开启",.SelectTab(.Format))
-    } else {
-        let example = if r.value.is_empty() && r.scene.is_empty() { "选应用后自动匹配场景，也可以手动指定。" }
-            else { match voco.rule_scene(r) {
-                "chat" => "短消息省略句末句号，保留问号和感叹号。  「马上到。」→「马上到」"
-                "code" => "跳过自动精校和实时 AI 排版，保留代码和命令的写法。"
-                _ => "保留句末标点，按「文字整理」中的设置排版。"
-            } }
-        caption(p,mut v,"effect",example)
-    }
-}
-
-fn dictionary_choices(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
-    let note = st_muted(p,mut v)
-    let selected = s.tools.draft.project
-    let ids: Vec<u64> = []
-    for i in 0..s.writing.rules.len() {
-        if s.writing.rules[i].kind == 2 { ids.push(i) }
-    }
-    let index = 0u64
-    for row in 0..(ids.len()+1) {
-        let start = index
-        v.row("dict_${row}",ui.Box { w:.Fill,gap:5.0,align:.Center }) { mut v =>
-            if row == 0 {
-                v.text("label","场景词典",note)
-                if ids.is_empty() {
-                    ghost_btn(p,mut v,"create_dictionary","创建词典",.SelectTab(.Dictionary))
-                    return
-                }
-                pill_btn(p,mut v,"global","跟随默认",selected.is_empty(),.Write(.Link("")))
-            }
-            let budget = if row == 0 { 300.0 } else { 440.0 }
-            while (index < ids.len()) {
-                let i = ids[index]
-                let name = s.writing.rules[i].name
-                let label = voco.core.history_title(name)
-                let width = v.measure_text(label,ui.Font.sized(12.0,ui.FACE_MEDIUM))+26.0
-                if width > budget && (row == 0 || index > start) { break }
-                pill_btn(p,mut v,"link_${i}",label,selected == name,.Write(.Link(name.clone())))
-                index += 1
-                if width >= budget { break }
-                budget -= width
-            }
-        }
-        if index >= ids.len() { break }
-    }
-}
-
-fn rule_detail(r: voco.WritingRule) -> str {
-    let detail = scene_label(r)
-    for value in [r.target.clone(),r.style.clone(),r.project.clone()] {
-        if !value.is_empty() { detail = "${detail} · ${value}" }
-    }
-    move detail
-}
-
 fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let r = s.tools.draft
     let page = r.kind
@@ -190,7 +109,6 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if s.tools.unavailable { caption(p,mut v,"error","无法读取写作设置。原文件已保留，请检查文件夹权限。"); return }
     let hint = match page {
         0 => "例如，单独说「我的邮箱」就输入邮箱地址。短语只保存在本机。"
-        1 => "每个应用可单独设置场景、翻译语言、写作风格和词典。"
         _ => "可为指定应用改词，例如把「苹果」写成 Apple。其他应用跟随默认词典。"
     }
     caption(p,mut v,"usage",hint)
@@ -226,33 +144,11 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         let item = s.writing.rules[i]
         if item.kind == page {
             count += 1
-            if (page == 1 && voco.same_app(item.value,r.value)) || (page == 0 && item.name == r.name) { exists = true }
+            if page == 0 && item.name == r.name { exists = true }
         }
     }
-    v.col("form_${page}",ui.Box { w: .Fill, gap: if page == 1 { 7.0 } else { 10.0 }, style: group }) { mut v =>
-        if page == 1 {
-            let icon = if r.value.is_empty() { s.icons.plus.pick(s.cfg.theme == "dark") } else { voco.rule_icon(s,r.value) }
-            icon_ghost_lbl_btn(p,mut v,"pick",icon,if r.name.is_empty() { "选择应用…" } else { voco.core.history_title(r.name) },.Write(.PickApp),22.0)
-            scene_choices(p,s,mut v)
-            divider(p,mut v,"style_line")
-            v.row("language",ui.Box { w:.Fill,gap:5.0,align:.Center }) { mut v =>
-                v.text("what","输出语言",note)
-                pill_btn(p,mut v,"native","不翻译",r.target.is_empty(),.Write(.AppLanguage("")))
-                let open = s.tools.languages
-                let label = if r.target.is_empty() { "选择语言" } else { r.target }
-                let chevron = if open { s.icons.chevron_up } else { s.icons.chevron_down }
-                icon_ghost_lbl_btn(p,mut v,"languages",chevron.pick(s.cfg.theme == "dark"),label,.Write(.Languages))
-            }
-            if s.tools.languages { language_choices(p,s,mut v,true) }
-            v.row("style",ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                v.text("what","写作风格",note)
-                for style in ["","简洁","正式","要点列表"] {
-                    pill_btn(p,mut v,"style_${style}",if style.is_empty() { "默认" } else { style },r.style == style,.Write(.Style(style.clone())))
-                }
-            }
-            dictionary_choices(p,s,mut v)
-            caption(p,mut v,"privacy","指定翻译语言或写作风格后，听写文字会发送给所选的 AI 服务。")
-        } else if page == 2 {
+    v.col("form_${page}",ui.Box { w: .Fill, gap: 10.0, style: group }) { mut v =>
+        if page == 2 {
             project_fields(p,s.tools,mut v)
         } else {
             v.field("name","说出的短语，例如「我的邮箱」",r.name,ui.FieldSpec { style: field, h: .Fixed(34.0) }) { move val => .Write(.Name(move val)) }
@@ -275,11 +171,10 @@ fn draw_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         let item = s.writing.rules[i]
         if item.kind != page { continue }
         v.row("item_${i}",ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_style }) { mut v =>
-            if page == 1 { draw_icon(mut v,"app_icon",voco.rule_icon(s,item.value),26.0) }
             v.col("details",ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(0.0,9.0) }) { mut v =>
                 let name = voco.core.history_title(item.name)
                 v.text("name",if page == 2 && item.name == s.writing.project { "${name} · 默认词典" } else { name },text)
-                let desc = if page == 1 { rule_detail(item) } else if page == 2 { item.value.replace("=>"," → ").replace("->"," → ") } else { item.value.clone() }
+                let desc = if page == 2 { item.value.replace("=>"," → ").replace("->"," → ") } else { item.value.clone() }
                 v.text("detail",voco.core.history_title(desc),note)
             }
             if page == 2 {

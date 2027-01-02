@@ -1,5 +1,5 @@
 // [INPUT]: 使用 Blood 的写作规则、前台应用标识和 AX 局部文字。
-// [OUTPUT]: 按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
+// [OUTPUT]: 锁定本句场景、转写模型和翻译模型。按应用标识从系统取图标。记录本句的聊天标点偏好。生成单句输出方案。替换译文前核验原输入框和选区。
 // [POS]: 原生层只保存运行快照。持久化、模型调用由 Blood 负责。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -74,6 +74,9 @@ static NSString *voco_phrase(NSString *text) {
 @interface VocoOutputPlan : NSObject
 @property(nonatomic,copy) NSString *target,*style,*input,*instruction;
 @property(nonatomic) BOOL preview, translating, literal, chat;
+@property(nonatomic,copy) NSDictionary *asr,*translation;
+@property(nonatomic) NSInteger scene;
+@property(nonatomic) int backend;
 @end
 @implementation VocoOutputPlan
 @end
@@ -81,9 +84,22 @@ static NSString *voco_phrase(NSString *text) {
 static VocoOutputPlan *voco_output_plan(NSString *bid, BOOL translate) {
     VocoOutputPlan *plan=[VocoOutputPlan new];
     plan.translating=translate;
+    plan.backend=g_asr_backend_mode;
     if (translate) plan.target=voco_language(g_writing[@"target"]) ?: @"英语";
     for (NSDictionary *rule in g_writing[@"rules"]) {
         if ([rule[@"kind"] intValue]!=1 || !bid.length || ![rule[@"value"] isEqual:bid]) continue;
+        plan.asr=rule[@"asr"];
+        plan.translation=rule[@"translation"];
+        NSUInteger scene=[@[@"",@"chat",@"writing",@"code"] indexOfObject:rule[@"scene"] ?: @""];
+        plan.scene=scene==NSNotFound ? 0 : scene;
+        NSString *provider=plan.asr[@"provider"], *model=plan.asr[@"model"];
+        if (provider.length) {
+            plan.backend=2;
+            if ([provider isEqual:@"local"]) {
+                if ([model isEqual:@"sensevoice-builtin"]) plan.backend=0;
+                if ([model isEqual:@"apple"]) plan.backend=1;
+            }
+        }
         if (!translate) plan.target=voco_language(rule[@"target"]);
         NSString *style=rule[@"style"];
         if (style.length && [@[@"简洁",@"正式",@"要点列表"] containsObject:style]) plan.style=style;

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 从本机 EXE 提取图标。按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -147,10 +147,7 @@ int voco_application_icon(const char* app, uint8_t* rgba, int cap) {
     }
     return 0;
 }
-int voco_pick_application(char* out, int cap) {
-    fs::path path = choose();
-    if (path.empty())
-        return 0;
+static void cacheRuleIcon(const fs::path& path) {
     auto cache = ruleCache(path.filename().wstring());
     uint8_t rgba[ruleBytes]{};
     if (!cache.empty() && rulePixels(path, rgba)) {
@@ -158,6 +155,12 @@ int voco_pick_application(char* out, int cap) {
         fs::create_directories(cache.parent_path(), ec);
         if (!ec) saveFile(cache, string(reinterpret_cast<char*>(rgba), ruleBytes));
     }
+}
+int voco_pick_application(char* out, int cap) {
+    fs::path path = choose();
+    if (path.empty())
+        return 0;
+    cacheRuleIcon(path);
     return put(out, cap, utf(path.stem()) + "\n" + utf(path.filename()));
 }
 int voco_keychain_set(const char* account, const char* secret) {

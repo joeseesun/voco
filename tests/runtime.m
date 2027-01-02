@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 验证录音条场景命中、会话和菜单回执。核对录音条拖动与位置恢复。核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -70,7 +70,12 @@ static void testCaptionReview(VocoNative *s) {
     assert(NSHeight(view.bounds)==42+8*21 && !NSIsEmptyRect(view.scrollThumb));
     assert(!NSIntersectsRect(view.microphoneRect,view.scrollTrack));
     assert([view canDragBarAt:NSMakePoint(20,NSHeight(view.bounds)-18)]);
-    assert([view canDragBarAt:NSMakePoint(184,NSHeight(view.bounds)-18)]);
+    NSPoint chip=NSMakePoint(184,NSHeight(view.bounds)-18);
+    assert(![view canDragBarAt:chip] && [view canDragBarAt:NSMakePoint(90,chip.y)]);
+    void (^picker)(void)=view.pickScene;
+    view.pickScene=nil;
+    assert([view canDragBarAt:chip]);
+    view.pickScene=picker;
     assert(NSMinY(view.scrollThumb)==NSMinY(view.scrollTrack));
     assert(![view canDragBarAt:captionCenter(view.scrollThumb)]);
     [view clickRecordingAt:captionCenter(view.scrollThumb)];
@@ -199,7 +204,32 @@ static void testRecordingHUD(void) {
     assert(!s.hud.bubble.bodyText.length);
     [s acceptCaption:@"本地临时字幕" session:s.sessionId];
     assert(!s.liveText.length && [s.hud.bubble.bodyText isEqual:@"本地临时字幕"]);
+    s.lastFrontBundleId=@"demo.chat";
+    s.recordingAppName=@"示例应用";
+    s.plan=voco_output_plan(s.lastFrontBundleId,NO);
+    VocoBubbleView *bubble=s.hud.bubble;
+    __block NSInteger opened=0;
+    bubble.pickScene=^{ opened++; };
+    bubble.microphone=@"USB Mic";
+    NSPoint scenePoint=captionCenter(bubble.sceneRect);
+    assert(![bubble canDragBarAt:scenePoint] && !NSIntersectsRect(bubble.sceneRect,bubble.microphoneRect));
+    [bubble clickRecordingAt:scenePoint];
+    assert(opened==1);
+    NSMenu *sceneMenu=[s recordingSceneChoices];
+    NSMenuItem *chat=[sceneMenu itemWithTag:1];
+    assert(chat && [sceneMenu itemWithTag:0].state==NSControlStateValueOn);
+    [s selectRecordingScene:chat];
+    assert(s.capturing && !s.finishing && bubble.scene==1 && s.plan.scene==1);
+    char bid[128],app[128]; int32_t sceneId;
+    assert(voco_poll_event(bid,128,app,128,&sceneId)==VOCO_EV_SCENE && sceneId==1);
+    assert(!strcmp(bid,"demo.chat") && !strcmp(app,"示例应用"));
+    NSMenuItem *stale=[sceneMenu itemWithTag:2];
+    stale.representedObject=@(s.sessionId+1);
+    [s selectRecordingScene:stale];
+    assert(s.plan.scene==1 && !voco_events_pending());
     testCaptionLayout(s);
+    assert(NSIsEmptyRect(bubble.sceneRect));
+    puts("OK: scene menu changes active recording only, binds original app, ignores stale choice");
     s.liveText=@"系统实时字幕";
     [s showRecordingStatus];
     [s acceptCaption:@"迟到" session:s.sessionId];

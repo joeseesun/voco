@@ -1,5 +1,5 @@
 // [INPUT]: 主线程提供听写阶段、实时文字和音量。AppKit 提供屏幕和窗口状态。
-// [OUTPUT]: 保留段落与列表换行。超过八行才显示可拖动的滚动条。结束回看时通知录音条刷新最新预览。仅在拖动结束时保存录音条位置。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
+// [OUTPUT]: 分隔场景、麦克风和拖动区。保留段落与列表换行。超过八行才显示可拖动的滚动条。结束回看时通知录音条刷新最新预览。仅在拖动结束时保存录音条位置。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
 // [POS]: 与朗读和翻译共用面板。文字只用于展示，不写入诊断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -29,8 +29,44 @@ static NSRect voco_recording_frame(NSPoint top, NSRect area, NSSize size) {
     return NSMakeRect(round(x),round(y),size.width,size.height);
 }
 
+static NSArray<NSString *> *voco_scene_labels(void) {
+    return @[@"自动",@"聊天",@"文档",@"代码"];
+}
+static NSImage *voco_scene_icon(NSInteger index) {
+    NSString *symbol=@[@"slider.horizontal.3",@"bubble.left",@"doc.text",@"chevron.left.forwardslash.chevron.right"][index];
+    return [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:voco_scene_labels()[index]];
+}
+
+// ==== 只在主线程绘制。按场景和明暗复用图标，避免随音量逐帧创建 ====
+static NSImage *voco_hud_scene_icon(NSInteger scene, BOOL light, NSColor *fg) {
+    static NSImage *icons[8];
+    NSInteger slot=scene+(light ? 4 : 0);
+    if (icons[slot]) return icons[slot];
+    NSImage *symbol=voco_scene_icon(scene);
+    return icons[slot]=[NSImage imageWithSize:NSMakeSize(15,15) flipped:NO drawingHandler:^BOOL(NSRect dst) {
+        [symbol drawInRect:dst];
+        [fg setFill];
+        NSRectFillUsingOperation(dst,NSCompositingOperationSourceIn);
+        return YES;
+    }];
+}
+
+static void voco_hud_chevron(CGFloat x, CGFloat cy, NSColor *color) {
+    NSBezierPath *arrow = [NSBezierPath bezierPath];
+    [arrow moveToPoint:NSMakePoint(x-3.5,cy+1.5)];
+    [arrow lineToPoint:NSMakePoint(x,cy-2)];
+    [arrow lineToPoint:NSMakePoint(x+3.5,cy+1.5)];
+    [color setStroke];
+    arrow.lineWidth=1.4;
+    arrow.lineCapStyle=NSLineCapStyleRound;
+    [arrow stroke];
+}
+
 @interface VocoBubbleView : NSView
 @property (nonatomic, copy) void (^pickMicrophone)(void);
+@property (nonatomic, copy) void (^pickScene)(void);
+@property (nonatomic) NSInteger scene;
+- (NSRect)sceneRect;
 @property (nonatomic, copy) void (^resumePreview)(void);
 @property (nonatomic) BOOL draggingScroll;
 @property (nonatomic) BOOL trackingBar, movingBar;
@@ -96,9 +132,14 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
 }
 // ==== 设备和滑块优先。其余区域拖动录音条 ====
 - (BOOL)canScroll { return self.mode==VocoBubbleRecord && self.allLines.count>8; }
+- (NSRect)sceneRect {
+    if (self.mode!=VocoBubbleRecord || !self.pickScene) return NSZeroRect;
+    return NSMakeRect(154,NSHeight(self.bounds)-31,74,26);
+}
 - (NSRect)microphoneRect {
     if (self.mode != VocoBubbleRecord || !self.microphone.length) return NSZeroRect;
-    return NSMakeRect(NSWidth(self.bounds)-164,NSHeight(self.bounds)-31,156,26);
+    CGFloat left=self.pickScene ? 232 : NSWidth(self.bounds)-164;
+    return NSMakeRect(left,NSHeight(self.bounds)-31,NSWidth(self.bounds)-8-left,26);
 }
 - (NSRect)scrollTrack {
     return self.canScroll ? NSMakeRect(NSWidth(self.bounds)-14,10,14,NSHeight(self.bounds)-46) : NSZeroRect;
@@ -112,12 +153,12 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
 }
 - (BOOL)canDragBarAt:(NSPoint)p {
     return self.mode==VocoBubbleRecord && NSPointInRect(p,self.bounds) &&
-        !NSPointInRect(p,self.microphoneRect) && !NSPointInRect(p,self.scrollTrack);
+        !NSPointInRect(p,self.sceneRect) && !NSPointInRect(p,self.microphoneRect) && !NSPointInRect(p,self.scrollTrack);
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
     if (self.mode==VocoBubbleRecord) [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
-    for (NSValue *value in @[[NSValue valueWithRect:self.microphoneRect],[NSValue valueWithRect:self.scrollTrack]]) {
+    for (NSValue *value in @[[NSValue valueWithRect:self.sceneRect],[NSValue valueWithRect:self.microphoneRect],[NSValue valueWithRect:self.scrollTrack]]) {
         if (!NSIsEmptyRect(value.rectValue)) [self addCursorRect:value.rectValue cursor:NSCursor.pointingHandCursor];
     }
 }
@@ -147,7 +188,9 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     [self scrollToLine:lround(MAX(0,MIN(1,progress))*(self.allLines.count-8))];
 }
 - (void)clickRecordingAt:(NSPoint)p {
-    if (NSPointInRect(p,self.microphoneRect)) {
+    if (NSPointInRect(p,self.sceneRect)) {
+        if (self.pickScene) self.pickScene();
+    } else if (NSPointInRect(p,self.microphoneRect)) {
         if (self.pickMicrophone) self.pickMicrophone();
     } else if (NSPointInRect(p,self.scrollTrack)) {
         NSRect thumb = self.scrollThumb;
@@ -263,6 +306,16 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
         NSColor *secondary = [fg colorWithAlphaComponent:0.70];
         NSString *headingText = self.inputNotice ?: self.titleText;
         CGFloat right = self.microphone.length ? NSMinX(mic) : NSMaxX(r)-8;
+        if (self.pickScene) {
+            NSRect chip=self.sceneRect;
+            right=NSMinX(chip)-3;
+            [[fg colorWithAlphaComponent:dark ? .12 : .065] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(chip,0,1) xRadius:7 yRadius:7] fill];
+            NSImage *icon=voco_hud_scene_icon(self.scene,useLightSurface,fg);
+            [icon drawAtPoint:NSMakePoint(NSMinX(chip)+7,cy-7) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+            [voco_scene_labels()[self.scene] drawAtPoint:NSMakePoint(NSMinX(chip)+28,cy-8) withAttributes:heading];
+            voco_hud_chevron(NSMaxX(chip)-12,cy,secondary);
+        }
         [headingText drawInRect:NSMakeRect(41,cy-9,right-42,17) withAttributes:heading];
         if (self.canScroll) {
             [[fg colorWithAlphaComponent:self.draggingScroll ? 0.60 : self.reviewing ? 0.43 : 0.25] setFill];
@@ -274,15 +327,7 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
             [self.microphone drawInRect:NSMakeRect(NSMinX(mic)+2,cy-9,NSWidth(mic)-23,17)
                 withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],
                     NSForegroundColorAttributeName:secondary,NSParagraphStyleAttributeName:style}];
-            NSBezierPath *arrow = [NSBezierPath bezierPath];
-            CGFloat x = NSMaxX(mic)-11;
-            [arrow moveToPoint:NSMakePoint(x-3.5,cy+1.5)];
-            [arrow lineToPoint:NSMakePoint(x,cy-2)];
-            [arrow lineToPoint:NSMakePoint(x+3.5,cy+1.5)];
-            [secondary setStroke];
-            arrow.lineWidth=1.4;
-            arrow.lineCapStyle=NSLineCapStyleRound;
-            [arrow stroke];
+            voco_hud_chevron(NSMaxX(mic)-11,cy,secondary);
         }
         for (NSUInteger i=0; i<self.captionLines.count; i++) {
             [self.captionLines[i] drawAtPoint:NSMakePoint(14,cy-34-i*21)
@@ -483,7 +528,8 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     self.bubble.inputNotice = self.bubble.microphone = nil;
     self.bubble.bodyText = @"";
     self.bubble.allLines = self.bubble.captionLines = @[];
-    self.bubble.pickMicrophone = self.bubble.resumePreview = nil;
+    self.bubble.pickMicrophone = self.bubble.pickScene = self.bubble.resumePreview = nil;
+    self.bubble.scene=0;
     self.panel.ignoresMouseEvents = YES;
 }
 - (void)hide {
