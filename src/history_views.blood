@@ -1,5 +1,5 @@
 // [INPUT]: 由当前请求编号决定忙碌状态。使用最近输入、重试状态、搜索词和临时选择。
-// [OUTPUT]: 绘制固定工具栏、最新一条和可勾选的记录列表。
+// [OUTPUT]: 单条与多选删除均需确认。绘制固定工具栏、最新一条和可勾选的记录列表。
 // [POS]: 浏览时单列最新一条。搜索与导出时按同一结果绘制全部记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -11,14 +11,14 @@ fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let mut_st = st_muted(p, mut v)
     let card_st = st_card(p, mut v)
     let searching = !s.edit_history_search.trim().is_empty()
+    if s.recovery_error {
+        caption(p, mut v, "recovery_err", "无法读取或保存输入记录。请检查剩余空间和文件夹权限。")
+    }
     if s.selection.active || searching {
         history_list(p, s, mut v, 0)
         return
     }
     if s.confirming_clear { v.key(.Escape, ui.Mods {}, .AskClearHistory(false)) }
-    if s.recovery_error {
-        caption(p, mut v, "recovery_err", "无法读取或保存输入记录。请检查剩余空间和文件夹权限。")
-    }
     if s.history.entries.is_empty() && s.failed_count == 0 {
         caption(p, mut v, "empty", "还没有输入记录。听写后，文字会出现在这里。")
         return
@@ -51,6 +51,7 @@ fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.text("latest", "最新一条", mut_st)
                 v.spacer("space", .Fill, .Fixed(1.0))
                 if s.last_latency_ms > 0 { v.text("speed", "识别用时 ${s.last_latency_ms} 毫秒", mut_st) }
+                delete_record(p, s, mut v, 0)
             }
             v.text("text", s.last_text, body_st)
             if !s.dictate_status.is_empty() {
@@ -83,6 +84,15 @@ fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     }
 }
 
+fn delete_record(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, idx: u64) {
+    if s.selection.confirming && s.selection.has(idx) {
+        ghost_btn(p, mut v, "confirm_delete", "确认删除", .DeleteHistory)
+        quiet_btn(p, mut v, "keep", "取消", .History(.Keep))
+    } else {
+        quiet_btn(p, mut v, "delete", "删除", .History(.AskDelete(idx)))
+    }
+}
+
 fn history_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if s.history.entries.is_empty() { return }
     let active = s.selection.active
@@ -93,7 +103,7 @@ fn history_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let pad = ui.Insets { left: 26.0, right: 26.0, top: 2.0, bottom: 10.0 }
     v.col("history_tools", ui.Box { w: .Fill, gap: 10.0, pad }) { mut v =>
         v.row("search", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            if s.history.entries.len() >= 4 {
+            if s.history.entries.len() >= 4 || !s.edit_history_search.is_empty() {
                 v.field("hist_search", "搜索输入记录…", s.edit_history_search, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move val =>
                     .EditField { field: .HistorySearch, value: move val }
                 }
@@ -104,12 +114,20 @@ fn history_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             if active {
                 quiet_btn(p, mut v, "cancel", "取消", .History(.Cancel))
             } else if hits > 0 {
-                ghost_btn(p, mut v, "select", "多选导出", .History(.Start))
+                ghost_btn(p, mut v, "select", "多选", .History(.Start))
             }
         }
+        if s.selection.confirming { v.key(.Escape, ui.Mods {}, .History(.Keep)) }
+        else if active { v.key(.Escape, ui.Mods {}, .History(.Cancel)) }
         if active {
-            v.key(.Escape, ui.Mods {}, .History(.Cancel))
             v.row("batch", ui.Box { w: .Fill, gap: 8.0, h: .Fixed(32.0), align: .Center }) { mut v =>
+                if s.selection.confirming {
+                    v.text("ask", "删除选中的 ${count} 条记录及原文？", muted)
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    ghost_btn(p, mut v, "confirm_delete", "确认删除", .DeleteHistory)
+                    quiet_btn(p, mut v, "keep", "取消", .History(.Keep))
+                    return
+                }
                 if hits > 0 {
                     let label = if count == hits { "取消全选" } else if s.edit_history_search.trim().is_empty() { "全选" } else { "全选结果" }
                     ghost_btn(p, mut v, "all", label, .History(.ToggleAll))
@@ -119,8 +137,9 @@ fn history_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 if count > 0 {
                     ghost_btn(p, mut v, "md", "导出 Markdown", .ExportHistory(.Markdown))
                     ghost_btn(p, mut v, "pdf", "导出 PDF", .ExportHistory(.Pdf))
+                    ghost_btn(p, mut v, "delete", "删除", .History(.AskBatch))
                 } else if hits > 0 {
-                    v.text("hint", "选择记录后可导出 Markdown 或 PDF", muted)
+                    v.text("hint", "勾选后可导出或删除", muted)
                 }
             }
         }
@@ -184,6 +203,7 @@ fn history_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, first: u
                     v.describe_label(if copied { "已复制" } else { "复制终稿" })
                     icon_square_btn(p, mut v, "pin", s.icons.inbox.muted(dark), "收纳", 16.0, .PinHistory(idx))
                     v.describe_label("存入收纳篮")
+                    delete_record(p, s, mut v, idx)
                 }
             }
         }

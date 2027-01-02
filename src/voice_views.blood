@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 提供纠错词对页入口。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -356,22 +356,11 @@ fn draw_dictionary(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         if !s.dictionary_readable || s.dictionary_write_failed {
             v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留" } else { "无法保存修改，请检查文件夹权限" }, sec)
         }
-        if count == 0 { return }
         divider(p, mut v, "line")
         v.row("summary", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            v.text("count", "已记住 ${count} 个词", sec)
+            v.text("count", "已记住 ${count} 组词对", sec)
             v.spacer("space", .Fill, .Fixed(1.0))
-            quiet_btn(p, mut v, "show", if s.show_dictionary { "收起" } else { "查看" }, .ShowDictionary)
-        }
-        if !s.show_dictionary { return }
-        for i in 0..count {
-            let term = s.dictionary.entries[i]
-            divider(p, mut v, "divider_${i}")
-            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                v.text("term", "${term.wrong}  →  ${term.right}", sec)
-                v.spacer("space", .Fill, .Fixed(1.0))
-                quiet_btn(p, mut v, "remove", "移除", .ForgetTerm(term.wrong.clone()))
-            }
+            ghost_btn(p, mut v, "show", "管理纠错词对", .SelectTab(.Corrections))
         }
     }
 }

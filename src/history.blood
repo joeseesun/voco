@@ -1,5 +1,5 @@
 // [INPUT]: 读取配对历史、当前搜索词和临时勾选。
-// [OUTPUT]: 按显示顺序提取完整终稿。向本机保存面板提交快照。
+// [OUTPUT]: 按选择删除原文与终稿。按显示顺序提取完整终稿。向本机保存面板提交快照。
 // [POS]: 选择只驻留内存。新增听写时按原文和终稿保留勾选。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -10,12 +10,16 @@ pub enum HistoryAction {
     Cancel
     Toggle(u64)
     ToggleAll
+    AskDelete(u64)
+    AskBatch
+    Keep
 }
 
 @derive(Copy)
 pub enum HistoryFormat { Markdown, Pdf }
 
 pub struct HistorySelection {
+    pub confirming: bool = false
     pub active: bool = false
     pub rows: Vec<u64> = []
 }
@@ -26,6 +30,8 @@ pub fn HistorySelection.has(sel: HistorySelection, index: u64) -> bool {
 }
 
 fn record_history(mut s: AppState, text: str, raw: str) {
+    cancel_deletion(mut s)
+    s.confirming_clear = false
     let selected = voco.core.TranscriptHistory {}
     for i in s.selection.rows {
         selected.entries.push(s.history.entries[i].clone())
@@ -54,6 +60,7 @@ fn selected_finals(s: AppState) -> Vec<str> {
 
 fn search_history(mut s: AppState, move query: str) {
     if query != s.edit_history_search {
+        cancel_deletion(mut s)
         s.selection.rows.clear()
         s.confirming_clear = false
         s.edit_history_search = move query
@@ -61,13 +68,21 @@ fn search_history(mut s: AppState, move query: str) {
 }
 
 pub fn history_action(mut s: AppState, action: HistoryAction) {
-    if !s.selection.active && !(action is .Start) { return }
+    cancel_deletion(mut s)
+    if !s.selection.active && !(action is .Start | .AskDelete(_)) { return }
     match action {
         .Start => {
             s.confirming_clear = false
             s.selection = HistorySelection { active: true }
         }
         .Cancel => s.selection = HistorySelection {}
+        .Keep => ()
+        .AskDelete(i) => {
+            if s.selection.active || i >= s.history.entries.len() { return }
+            s.confirming_clear = false
+            s.selection = HistorySelection { confirming: true, rows: [i] }
+        }
+        .AskBatch => s.selection.confirming = !s.selection.rows.is_empty()
         .Toggle(i) => {
             if i >= s.history.entries.len() { return }
             for j in 0..s.selection.rows.len() {
@@ -84,6 +99,47 @@ pub fn history_action(mut s: AppState, action: HistoryAction) {
             else { s.selection.rows = move hits }
         }
     }
+}
+
+fn cancel_deletion(mut s: AppState) {
+    s.selection.confirming = false
+    if !s.selection.active { s.selection.rows.clear() }
+}
+
+fn remove_selected(mut s: AppState) -> bool {
+    if !s.selection.confirming || s.selection.rows.is_empty() { return false }
+    let kept = voco.core.TranscriptHistory {}
+    for i in 0..s.history.entries.len() {
+        if s.selection.has(i) { continue }
+        kept.entries.push(s.history.entries[i].clone())
+        kept.originals.push(s.history.originals[i].clone())
+    }
+    if s.selection.has(0) {
+        s.last_text = if kept.entries.is_empty() { "" } else { kept.entries[0].clone() }
+        s.last_latency_ms = 0
+        s.manual = UiRequest {}
+        s.dictate_status = ""
+        s.has_last_audio = false
+    }
+    s.history = move kept
+    if s.history.entries.is_empty() { s.edit_history_search = "" }
+    s.selection = HistorySelection {}
+    reset_copy(mut s)
+    true
+}
+
+fn delete_history(mut s: AppState) needs { voco.bridge.VocoMac } {
+    if !s.selection.confirming { return }
+    let latest = s.selection.has(0)
+    if latest && (!(s.phase is .Idle) || (voco.bridge.VocoMac.get_status_code() & (8 | 32 | 64)) != 0) {
+        voco.bridge.VocoMac.hud_toast(c"请先结束听写或待粘贴操作")
+        return
+    }
+    if !remove_selected(mut s) { return }
+    if latest {
+        voco.bridge.with_cstr(s.last_text) { text => voco.bridge.VocoMac.discard_latest(text) }
+    }
+    sync_history(s)
 }
 
 fn export_history(s: AppState, format: HistoryFormat) needs { voco.bridge.VocoMac } {
@@ -137,4 +193,48 @@ test "插入、置顶去重、相同终稿和超出五十条时维持勾选身�
     record_history(mut s, "新增", "新增")
     assert(s.selection.rows.len() == 1 && s.selection.has(1))
     assert(selected_finals(s)[0] == "同一终稿")
+}
+
+test "删除最新一条只提升下一对原文和终稿，取消旧请求与录音" {
+    let s = AppState { last_text: "同稿", last_latency_ms: 51, has_last_audio: true, failed_count: 2 }
+    s.history.save_pair("同稿", "原文甲")
+    s.history.save_pair("同稿", "原文乙")
+    s.manual.ticket = 7
+    s.copied = true
+    s.shelf.entries.push("同稿")
+    s.dictionary.entries.push(LearnedTerm { wrong: "维可", right: "Voco" })
+    history_action(mut s, .AskDelete(0))
+    history_action(mut s, .Keep)
+    assert(!remove_selected(mut s) && s.history.entries.len() == 2)
+    history_action(mut s, .AskDelete(0))
+    assert(remove_selected(mut s))
+    assert(s.history.entries.len() == 1 && s.history.originals[0] == "原文甲")
+    assert(s.last_text == "同稿" && s.last_latency_ms == 0 && !s.has_last_audio && !s.copied)
+    assert(s.manual.ticket == 0 && s.failed_count == 2)
+    history_action(mut s, .AskDelete(0))
+    assert(remove_selected(mut s) && s.last_text.is_empty() && s.history.originals.is_empty())
+    assert(s.shelf.entries.len() == 1 && s.dictionary.entries.len() == 1)
+}
+
+test "筛选删除只影响命中项，听写插入或搜索变化会撤销未完成的确认" {
+    let s = AppState { has_last_audio: true }
+    s.history.save_pair("项目一", "原文一")
+    s.history.save_pair("保留", "原文二")
+    s.history.save_pair("项目三", "原文三")
+    history_action(mut s, .AskDelete(1))
+    search_history(mut s, "项目")
+    assert(!remove_selected(mut s))
+    history_action(mut s, .Start)
+    history_action(mut s, .ToggleAll)
+    history_action(mut s, .AskBatch)
+    record_history(mut s, "新听写", "原文四")
+    s.last_text = "新听写"
+    s.manual.ticket = 8
+    assert(!remove_selected(mut s) && s.selection.rows.len() == 2)
+    history_action(mut s, .AskBatch)
+    assert(remove_selected(mut s))
+    assert(s.history.entries.len() == 2 && s.history.originals.len() == 2)
+    assert(s.history.entries[1] == "保留" && s.history.originals[1] == "原文二")
+    assert(s.last_text == "新听写" && s.manual.ticket == 8 && s.has_last_audio)
+    assert(!s.selection.active && s.edit_history_search == "项目")
 }

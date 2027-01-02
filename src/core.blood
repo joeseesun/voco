@@ -1,5 +1,5 @@
 // [INPUT]: 接收转写文本、应用标识和用户词表。
-// [OUTPUT]: 识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
+// [OUTPUT]: 共用英文搜索折叠。识别 Windows 编程工具进程名。提供听写阶段、词对拆分、英文拼写检查、文本清理、原文配对和历史检索。
 // [POS]: 纯数据逻辑。全局事件监听留给原生桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.core
@@ -155,7 +155,7 @@ fn is_ascii_ident(b: u8) -> bool {
     is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '.' || b == '/' || b == '-'
 }
 
-fn to_ascii_lower(s: str) -> str {
+pub fn to_ascii_lower(s: str) -> str {
     let lower = "abcdefghijklmnopqrstuvwxyz"
     let out = ""
     let i = 0u64

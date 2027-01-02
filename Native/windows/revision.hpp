@@ -1,5 +1,5 @@
 // [INPUT]: 仅接收 Voco 向原生编辑框交付的范围或用户主动编辑的标注。
-// [OUTPUT]: 提取短词修正。续改前核对焦点、原文、长度、光标与有效期。
+// [OUTPUT]: 校验短词。删除最新记录时保留重试队列。提取短词修正。续改前核对焦点、原文、长度、光标与有效期。
 // [POS]: 临时记录不写盘。交给 Blood 处理去重、撤销和手动词条优先级。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool latin(wchar_t ch) {
@@ -116,6 +116,16 @@ struct RecentEdit {
     wstring text, candidate;
 };
 static RecentEdit recent;
+
+int32_t voco_valid_term(const char* word) {
+    return word && term(wide(word));
+}
+
+void voco_discard_latest(const char* next) {
+    recent = {};
+    lastFinal = next ? next : "";
+    audio.clear();
+}
 static bool editInfo(HWND w, DWORD& start, DWORD& end, DWORD& length) {
     DWORD_PTR n = 0;
     if (!SendMessageTimeoutW(w, EM_GETSEL, (WPARAM)&start, (LPARAM)&end, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100,
