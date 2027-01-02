@@ -1,5 +1,5 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量与预览。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -9,6 +9,8 @@
 namespace desktop {
 static GApplication *app=nullptr;
 static GtkWidget *hud,*caption,*heading,*copyButton,*meter;
+static GtkWidget *previewPane;
+static bool followTail=true;
 static GSubprocess *capture=nullptr;
 static Audio audio;
 static int16_t samples[1600];
@@ -72,6 +74,7 @@ static void createHud() {
     g_object_unref(css);
     hud=gtk_window_new(display?GTK_WINDOW_POPUP:GTK_WINDOW_TOPLEVEL);
     gtk_window_set_decorated(GTK_WINDOW(hud),false);
+    gtk_window_set_resizable(GTK_WINDOW(hud),false);
     gtk_window_set_keep_above(GTK_WINDOW(hud),true);
     gtk_window_set_accept_focus(GTK_WINDOW(hud),false);
     gtk_window_set_title(GTK_WINDOW(hud),"Voco · 听写");
@@ -107,17 +110,40 @@ static void createHud() {
     gtk_label_set_xalign(GTK_LABEL(caption),0);
     gtk_label_set_line_wrap(GTK_LABEL(caption),true);
     gtk_label_set_line_wrap_mode(GTK_LABEL(caption),PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_max_width_chars(GTK_LABEL(caption),36);
-    gtk_label_set_ellipsize(GTK_LABEL(caption),PANGO_ELLIPSIZE_START);
-    gtk_label_set_lines(GTK_LABEL(caption),8);
-    gtk_widget_set_size_request(caption,374,-1);
-    gtk_box_pack_start(GTK_BOX(box),caption,false,false,0);
+    previewPane=gtk_scrolled_window_new(nullptr,nullptr);
+    auto *scroll=GTK_SCROLLED_WINDOW(previewPane);
+    gtk_scrolled_window_set_policy(scroll,GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_shadow_type(scroll,GTK_SHADOW_NONE);
+    gtk_container_add(GTK_CONTAINER(scroll),caption);
+    gtk_box_pack_start(GTK_BOX(box),previewPane,false,false,0);
+    auto *adjustment=gtk_scrolled_window_get_vadjustment(scroll);
+    g_signal_connect(adjustment,"changed",G_CALLBACK(+[](GtkAdjustment *a,gpointer){
+        if(followTail) gtk_adjustment_set_value(a,gtk_adjustment_get_upper(a)-gtk_adjustment_get_page_size(a));
+    }),nullptr);
+    g_signal_connect(adjustment,"value-changed",G_CALLBACK(+[](GtkAdjustment *a,gpointer){
+        followTail=gtk_adjustment_get_value(a)+gtk_adjustment_get_page_size(a)>=gtk_adjustment_get_upper(a)-1;
+    }),nullptr);
     g_signal_connect(hud,"size-allocate",G_CALLBACK(position),nullptr);
     g_signal_connect(hud,"delete-event",G_CALLBACK(gtk_widget_hide_on_delete),nullptr);
 }
-static void label(GtkWidget *w,const string &s) {gtk_label_set_text(GTK_LABEL(w),s.c_str());}
+static void label(GtkWidget *w,const string &s) {
+    gtk_label_set_text(GTK_LABEL(w),s.c_str());
+    if(w!=caption) return;
+    // 使用当前字体实际行高，短句不占满八行。
+    auto *layout=gtk_widget_create_pango_layout(w,s.c_str());
+    pango_layout_set_width(layout,374*PANGO_SCALE);
+    pango_layout_set_wrap(layout,PANGO_WRAP_WORD_CHAR);
+    int height;
+    pango_layout_get_pixel_size(layout,nullptr,&height);
+    pango_layout_set_text(layout,"语音",-1);
+    int line;
+    pango_layout_get_pixel_size(layout,nullptr,&line);
+    gtk_widget_set_size_request(previewPane,374,std::min(height,8*line));
+    g_object_unref(layout);
+}
 static void showHud(const string &title,const string &text,bool ready=false) {
     ++epoch;
+    followTail=true;
     label(heading,title);
     label(caption,text);
     gtk_widget_set_visible(meter,recording);
@@ -335,7 +361,7 @@ static void receive(GObject *stream,GAsyncResult *res,gpointer) {
         title+="   ·   "+std::to_string(audio.size()/rate)+" 秒";
         gtk_widget_queue_draw(meter);
         label(heading,title);
-        if(audio.size()>rate*27) label(caption,"长录音仍在继续，结束后显示完整内容。");
+        if(audio.size()>rate*27) label(heading,title+" · 结束后显示全文");
         if(audio.size()>=limit) stop(false);
     }
     g_input_stream_read_all_async(G_INPUT_STREAM(stream),samples,sizeof(samples),G_PRIORITY_DEFAULT,nullptr,receive,nullptr);

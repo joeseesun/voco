@@ -1,5 +1,5 @@
 // [INPUT]: Linux 系统服务、资源、配置目录、桌面主题和录音偏好。
-// [OUTPUT]: 将 X11 类名映射到应用规则。桥接图标、设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
+// [OUTPUT]: 将 X11 类名映射到应用规则。应用图标输出 48 像素预乘色。桥接设备、剪贴板、系统钥匙环、文件选择、收纳和历史。
 // [POS]: 只实现 Linux 系统交互。设置导航、词库和最近输入继续由 Blood 管理。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -62,8 +62,7 @@ int voco_mac_ping() {return 0;}
 int voco_apple_silicon() {return 0;}
 int voco_has_neutts() {return 0;}
 int voco_resource_dir(char *out,int cap) {return writeText(out,cap,base());}
-int voco_load_png_rgba(const char *path,uint8_t *out,int cap,int *width,int *height) {
-    auto *image=gdk_pixbuf_new_from_file(path,nullptr);
+static int pixelsOf(GdkPixbuf *image,uint8_t *out,int cap,int *width,int *height) {
     if (!image) return 0;
     int w=gdk_pixbuf_get_width(image),h=gdk_pixbuf_get_height(image);
     int channels=gdk_pixbuf_get_n_channels(image);
@@ -77,11 +76,14 @@ int voco_load_png_rgba(const char *path,uint8_t *out,int cap,int *width,int *hei
     *width=w;*height=h;
     g_object_unref(image);return w*h*4;
 }
+int voco_load_png_rgba(const char *path,uint8_t *out,int cap,int *width,int *height) {
+    return pixelsOf(gdk_pixbuf_new_from_file(path,nullptr),out,cap,width,height);
+}
 int voco_set_app_icon(const char *file) {
     auto id=appWindow();
     if(!id) return 0;
     auto path=str(file).empty()?base()+"/voco.png":str(file);
-    auto *icon=gdk_pixbuf_new_from_file_at_size(path.c_str(),64,64,nullptr);
+    auto *icon=gdk_pixbuf_new_from_file_at_scale(path.c_str(),64,64,false,nullptr);
     if(!icon) return 0;
     std::vector<unsigned long> pixels={64,64};
     for(int y=0;y<64;y++) for(int x=0;x<64;x++) {
@@ -241,9 +243,15 @@ int voco_application_icon(const char *id,uint8_t *rgba,int cap) {
     auto *app=g_desktop_app_info_new(id);
     if(!app) return 0;
     auto *icon=g_app_info_get_icon(G_APP_INFO(app));
-    auto *info=icon?gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(),icon,32,GTK_ICON_LOOKUP_FORCE_SIZE):nullptr;
-    int w=0,h=0,n=0;
-    if(info && gtk_icon_info_get_filename(info)) n=voco_load_png_rgba(gtk_icon_info_get_filename(info),rgba,cap,&w,&h);
+    auto *info=icon?gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(),icon,48,GTK_ICON_LOOKUP_FORCE_SIZE):nullptr;
+    auto *pix=info?gtk_icon_info_load_icon(info,nullptr):nullptr;
+    if(pix && (gdk_pixbuf_get_width(pix)!=48 || gdk_pixbuf_get_height(pix)!=48)) {
+        auto *scaled=gdk_pixbuf_scale_simple(pix,48,48,GDK_INTERP_BILINEAR);
+        g_object_unref(pix);
+        pix=scaled;
+    }
+    int w=0,h=0;
+    int n=pixelsOf(pix,rgba,cap,&w,&h);
     if(info) g_object_unref(info);
     g_object_unref(app);return n;
 }
