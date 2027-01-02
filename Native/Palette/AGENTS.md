@@ -13,6 +13,9 @@
 实验命令为 `python3 Native/Palette/preferences.py <source路径> enable`。
 仅在当前用户已安装签名面板时运行。保留原键盘。
 主应用已启动时需重新打开，核对 `palette connected`。
+此回执只验证通信。目标应用还需激活 IMK 会话。
+若启用前已打开微信，出现 `session_inactive` 时请用户保存草稿并完全退出后重开。
+核对 `insert_returned`，由用户确认文字上屏。
 撤销时用 `rollback --backup <备份目录>` 替换 `enable`。
 不改系统键盘列表。实验脚本不进安装包。
 
