@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成的输入框片段与测试标注的双击编辑事件。
-// [OUTPUT]: 验证词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
+// [OUTPUT]: 验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
 // [POS]: 复用 shelf.m 的测试进程。只访问临时词典与测试窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void checkLearned(NSString *a, NSString *b, NSString *old, NSString *word) {
@@ -21,8 +21,10 @@ static VocoCorrectionProbe *syntheticProbe(void) {
     p.deadline=20;
     return p;
 }
-static void testLearning(void) {
+static void testLearningRules(void) {
     checkLearned(@"请打开维可设置。",@"请打开Voco设置。",@"维可",@"Voco");
+    checkLearned(@"打开维可设置。",@"打开 voco 设置！",@"维可",@"voco");
+    checkLearned(@"打开维可。",@"打开Voco！",@"维可",@"Voco");
     checkLearned(@"这个是乔母的项目",@"这个是乔木的项目",@"乔母",@"乔木");
     checkLearned(@"打开维可设置",@"打开唯可设置",@"维可",@"唯可");
     checkLearned(@"用Typeles转写",@"用Typeless转写",@"Typeles",@"Typeless");
@@ -32,7 +34,7 @@ static void testLearning(void) {
         @[@"三十元",@"四十元"],@[@"不是",@"是"],@[@"先发测试包",@"先别发正式版"],
         @[@"我觉得可以",@"我觉得可以！"],@[@"打开维可",@"打开维可，今天开会"],
         @[@"打开维可",@"打开"],@[@"维可",@"weike"],@[@"打开维可",@"打开Vo"],@[@"Voco",@"Vocos"],@[@"蓝色",@"红色"],
-        @[@"这里太小",@"字号调大"],@[@"打开维可。",@"打开Voco！"],
+        @[@"这里太小",@"字号调大"],
         @[@"v1.2.3",@"v1.2.4"],@[@"joe@example.org",@"joey@example.org"],
         @[@"API Key",@"API secret"],@[@"打开维可",@"打开sk-example"],
         @[@"修改维可再开扣戴克斯",@"修改Voco再开Codex"]]) {
@@ -59,6 +61,16 @@ static void testLearning(void) {
     assert(![p observe:p.spoken at:21]);
     checkDelivery(VOCO_EV_NONE,nil);
 
+    voco_set_learning(NO,"{\"entries\":[{\"wrong\":\"维可\",\"right\":\"Voco 2\",\"manual\":true},{\"wrong\":\"乔母\",\"right\":\"乔木\"}]}");
+    assert([voco_apply_learned(@"维可和乔母") isEqual:@"Voco 2和乔母"]);
+    voco_set_learning(NO,NULL);
+    voco_learn_edit(@"维可",@"Voco");
+    checkDelivery(VOCO_EV_NONE,nil);
+}
+
+static void testLearning(void) {
+    testLearningRules();
+    voco_set_learning(YES,NULL);
     VocoAnnotationBoard *board=VocoAnnotationBoard.shared;
     board.onCorrection=^(NSString *a, NSString *b){ voco_learn_edit(a,b); };
     NSRect area=NSScreen.screens.firstObject.visibleFrame;
@@ -103,8 +115,6 @@ static void testLearning(void) {
     [board clearAll:nil];
     voco_set_learning(NO,json);
     assert([voco_apply_learned(@"维可") isEqual:@"维可"]);
-    voco_learn_edit(@"维可",@"Voco");
-    checkDelivery(VOCO_EV_NONE,nil);
     board.onCorrection=nil;
     puts("OK: correction pairs, stable edits, double click, cancel, raw text, local dictionary, disable");
 }

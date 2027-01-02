@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 提供纠错词对页入口。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -352,7 +352,7 @@ fn draw_dictionary(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let sec = st_secondary(p, mut v)
     let count = s.dictionary.entries.len()
     v.col("dictionary", ui.Box { w: .Fill, style: grp }) { mut v =>
-        toggle_row(p, mut v, "learn", "记住我改过的词", "在输入框或标注里改正错词，下次自动替换。只保存在本机", s.cfg.auto_learn, .ToggleAutoLearn)
+        toggle_row(p, mut v, "learn", "记住我改过的词", "关闭后暂停已学词替换，手动词对仍生效。仅存本机。", s.cfg.auto_learn, .ToggleAutoLearn)
         if !s.dictionary_readable || s.dictionary_write_failed {
             v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留" } else { "无法保存修改，请检查文件夹权限" }, sec)
         }

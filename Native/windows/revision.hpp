@@ -1,5 +1,5 @@
 // [INPUT]: 仅接收 Voco 向原生编辑框交付的范围或用户主动编辑的标注。
-// [OUTPUT]: 校验短词。删除最新记录时保留重试队列。提取短词修正。仅开启自动学习时记录本句范围。
+// [OUTPUT]: 忽略中英文间空格和句末标点，过滤拼音。删除最新记录时保留重试队列。提取短词修正。仅开启自动学习时记录本句范围。
 // [POS]: 临时记录不写盘。交给 Blood 处理去重、撤销和手动词条优先级。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool latin(wchar_t ch) {
@@ -22,6 +22,30 @@ static bool term(const wstring& s) {
            s.find_first_of(L"不别没无否要能有应该的是了把在给和或但我你他她它们这那请让去来很先再就才也都该和"
                            L"吗啊嗯吧年月日周点号元零一二三四五六七八九十百千万亿") == wstring::npos;
 }
+// 系统 ICU 不可用时跳过需要拼音核验的词。
+static wstring pinyin(const wstring& text) {
+    static auto module = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module)
+        return {};
+    using Open = void* (*)(const wchar_t*, int, int, const wchar_t*, int, void*, int*);
+    using Convert = void (*)(const void*, wchar_t*, int*, int, int, int*, int*);
+    using Close = void (*)(void*);
+    static auto open = (Open)GetProcAddress(module, "utrans_openU");
+    static auto convert = (Convert)GetProcAddress(module, "utrans_transUChars");
+    static auto close = (Close)GetProcAddress(module, "utrans_close");
+    if (!open || !convert || !close)
+        return {};
+    int error = 0;
+    auto trans = open(L"Han-Latin; Latin-ASCII", -1, 0, nullptr, 0, nullptr, &error);
+    if (!trans)
+        return {};
+    wchar_t buf[128]{};
+    wcscpy_s(buf, text.c_str());
+    int n = int(text.size()), end = n;
+    convert(trans, buf, &n, 128, 0, &end, &error);
+    close(trans);
+    return error > 0 || n < 1 || n >= 128 ? wstring{} : wstring(buf, n);
+}
 static bool similarWord(wstring a, wstring b) {
     if (han(a[0]) != han(b[0])) {
         auto& en = han(a[0]) ? b : a;
@@ -30,35 +54,17 @@ static bool similarWord(wstring a, wstring b) {
                           L"确认", L"今天", L"明天", L"现在", L"修改", L"测试", L"发布"})
             if (zh.find(word) != wstring::npos)
                 return false;
-        return en.size() <= 16 && zh.size() <= 5 &&
-               any_of(en.begin(), en.end(), [](wchar_t c) { return c >= 'A' && c <= 'Z'; });
+        if (en.size() > 16 || zh.size() > 5) return false;
+        auto upper = [](wchar_t c) { return c >= 'A' && c <= 'Z'; };
+        if (en.size() == 2) return all_of(en.begin(), en.end(), upper);
+        if (any_of(en.begin(), en.end(), upper)) return true;
+        auto spelling = pinyin(zh);
+        spelling.erase(std::remove(spelling.begin(), spelling.end(), L' '), spelling.end());
+        return !spelling.empty() && en != spelling;
     }
     if (han(a[0])) {
-        // 系统 ICU 提供汉字转无调拼音。缺失时跳过汉字间自动替换。
-        static auto module = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!module)
-            return false;
-        using Open = void* (*)(const wchar_t*, int, int, const wchar_t*, int, void*, int*);
-        using Convert = void (*)(const void*, wchar_t*, int*, int, int, int*, int*);
-        using Close = void (*)(void*);
-        static auto open = (Open)GetProcAddress(module, "utrans_openU");
-        static auto convert = (Convert)GetProcAddress(module, "utrans_transUChars");
-        static auto close = (Close)GetProcAddress(module, "utrans_close");
-        if (!open || !convert || !close || a.size() != b.size())
-            return false;
-        int error = 0;
-        auto trans = open(L"Han-Latin; Latin-ASCII", -1, 0, nullptr, 0, nullptr, &error);
-        if (!trans)
-            return false;
-        auto pinyin = [&](const wstring& text) {
-            wchar_t buf[128]{};
-            wcscpy_s(buf, text.c_str());
-            int n = int(text.size()), end = n;
-            convert(trans, buf, &n, 128, 0, &end, &error);
-            return error > 0 || n < 1 || n >= 128 ? wstring{} : wstring(buf, n);
-        };
+        if (a.size() != b.size()) return false;
         auto x = pinyin(a), y = pinyin(b);
-        close(trans);
         return !x.empty() && x == y;
     }
     CharLowerBuffW(a.data(), DWORD(a.size()));
@@ -78,8 +84,23 @@ static bool similarWord(wstring a, wstring b) {
 static bool joined(const wstring& s, size_t p) {
     return p < s.size() && (latin(s[p]) || iswdigit(s[p]) || wcschr(L"_/@-#", s[p]));
 }
-static void learnPair(const wstring& a, const wstring& b) {
-    if (!cfg.learn || a == b || max(a.size(), b.size()) > 2048)
+static wstring termContext(const wstring& raw) {
+    wstring out;
+    auto end = raw.find_last_not_of(L" 　。！？!?.,，；;");
+    if (end == wstring::npos) return out;
+    for (size_t i = 0; i <= end; ) {
+        if (raw[i] != L' ' && raw[i] != L'　') { out += raw[i++]; continue; }
+        auto start = i;
+        while (i <= end && (raw[i] == L' ' || raw[i] == L'　')) ++i;
+        if (!out.empty() && !(han(out.back()) && latin(raw[i])) && !(latin(out.back()) && han(raw[i])))
+            out.append(raw, start, i - start);
+    }
+    return out;
+}
+static void learnPair(const wstring& before, const wstring& after) {
+    if (!cfg.learn || max(before.size(), after.size()) > 2048) return;
+    auto a = termContext(before), b = termContext(after);
+    if (a == b)
         return;
     size_t start = 0, x = a.size(), y = b.size();
     while (start < min(x, y) && a[start] == b[start])

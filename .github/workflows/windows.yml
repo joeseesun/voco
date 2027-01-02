@@ -1,5 +1,5 @@
-# [INPUT]: 读取锁定的 Blood 包和 Windows 构建脚本。
-# [OUTPUT]: 在 x64 SDK 下编译、测试和封装。
+# [INPUT]: 按 Windows 构建依赖筛选推送。手动构建不受路径限制。
+# [OUTPUT]: 同分支只保留最新自动构建。执行完整编译、测试和封装。
 # [POS]: 默认只产出候选包。手动指定主干运行号后仅上传到同提交的草稿。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Windows x64
@@ -7,16 +7,44 @@ on:
   workflow_dispatch:
     inputs:
       stage_run:
-        description: 成功的 main 构建编号。留空则重新构建。
+        description: 成功的 main 构建编号（上传到匹配的草稿）。留空只做完整构建。
         type: string
         required: false
   push:
     branches: [main, 'feat/windows-*']
+    # 与 packaging/windows.ps1 的编译、测试和装包输入保持一致。
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'package.blood'
+      - 'package.lock'
+      - 'src/**'
+      - 'Native/windows/**'
+      - 'Native/voco_bridge.h'
+      - 'Native/c-api.h'
+      - 'Native/tinyasr/**'
+      - 'tests/windows.cpp'
+      - 'tests/install-windows.ps1'
+      - 'packaging/windows*'
+      - 'packaging/sign-windows.py'
+      - 'assets/*.ico'
+      - 'assets/*-256.png'
+      - 'assets/icons/**'
+      - 'assets/sounds/**'
+      - 'assets/tinyasr/silero_vad.onnx.gz'
+      - '!**/*.md'
+      # 第三方许可随安装包分发，包含 Markdown 文件。
+      - 'LICENSE'
+      - 'Native/Notices/**'
+      - '!**/AGENTS.md'
 permissions:
   contents: read
 jobs:
   windows:
     if: "!inputs.stage_run"
+    # 只有命中路径的推送互相替换。手动验包和草稿暂存独立执行。
+    concurrency:
+      group: voco-windows-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -58,7 +86,8 @@ jobs:
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg head "$GITHUB_SHA" '
-            .head_sha==$head and .head_branch=="main" and .event=="push" and
+            .head_sha==$head and .head_branch=="main" and
+            (.event=="push" or .event=="workflow_dispatch") and
             .path==".github/workflows/windows.yml" and .conclusion=="success"'
           gh run download "$RUN_ID" --name windows-x64 --dir candidate
           cd candidate

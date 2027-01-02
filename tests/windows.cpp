@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证删除最新记录保留失败录音。
+// [OUTPUT]: 验证词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -203,12 +203,19 @@ int wmain(int argc, wchar_t** argv) {
     GlobalUnlock(med.hGlobal);
     ReleaseStgMedium(&med);
     obj.Reset();
+    cfg.dictionary = Json::parse(R"({"entries":[{"wrong":"维可","right":"Voco 2","manual":true},{"wrong":"Voco","right":"Other","manual":true}]})");
+    check(applyRules("维可") == "Voco 2", "manual rules apply once even when learning is off");
+    cfg.dictionary = Json::object();
     cfg.learn = true;
     learnPair(L"今天用维可听写", L"今天用Voco听写");
     check(events.size() == 1 && events.front().kind == VOCO_EV_LEARN && events.front().a == "维可" &&
               events.front().b == "Voco",
           "learn short proper noun");
     events.clear();
+    learnPair(L"打开维可设置。", L"打开 voco 设置！");
+    check(events.size() == 1 && events.front().a == "维可" && events.front().b == "voco", "learn lowercase");
+    events.clear();
+    learnPair(L"维可", L"weike");
     learnPair(L"not", L"now");
     learnPair(L"密码", L"Voco");
     learnPair(L"输入", L"输入追加");

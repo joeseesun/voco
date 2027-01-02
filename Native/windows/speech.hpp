@@ -1,5 +1,5 @@
 // [INPUT]: 读取 16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static HWAVEIN mic;
@@ -373,18 +373,30 @@ static string applyRules(string text) {
                 return field(item, "value");
         }
     }
-    if (cfg.dictionary.contains("entries"))
+    if (!cfg.dictionary.contains("entries")) return text;
+    // 与 Mac 一致。按最早位置、最长错词选择，只扫描原文。
+    string out;
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+        size_t best = string::npos, len = 0;
+        string replacement;
         for (auto& entry : cfg.dictionary["entries"]) {
             auto wrong = field(entry, "wrong"), right = field(entry, "right");
-            if (wrong.empty() || right.empty())
-                continue;
-            size_t pos = 0;
-            while ((pos = text.find(wrong, pos)) != string::npos) {
-                text.replace(pos, wrong.size(), right);
-                pos += right.size();
+            if (wrong.empty() || right.empty()) continue;
+            auto pos = text.find(wrong, cursor);
+            if (pos != string::npos && (pos < best || (pos == best && wrong.size() > len))) {
+                best = pos;
+                len = wrong.size();
+                replacement = right;
             }
         }
-    return text;
+        if (best == string::npos) break;
+        out.append(text, cursor, best - cursor);
+        out += replacement;
+        cursor = best + len;
+    }
+    out.append(text, cursor, string::npos);
+    return out;
 }
 static void finish(const string& text) {
     if (text.empty()) {
