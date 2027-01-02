@@ -1,5 +1,5 @@
 // [INPUT]: 读取 joeseesun/voco 的公开 Releases 与已验证的平台清单。
-// [OUTPUT]: 按平台选择正式安装包，流式校验新附件，保留其他平台的可用版本。
+// [OUTPUT]: 单独核验同版增量包。按平台选择正式安装包，流式校验新附件，保留其他平台的可用版本。
 // [POS]: 只读 GitHub，不上传、不执行安装包，不接收仓库凭据。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {createHash} from 'node:crypto'
@@ -106,11 +106,32 @@ export async function resolvePlatforms(template,releases,previous,check=verify) 
       } catch (e) {
         errors.push(key+' '+asset.tag+' '+e.message)
         // 不把已被撤下的旧 URL 重新挂到网站。
-        if (choices.some(known)) return old
+        if (choices.some(known)) return {...old}
         if (choices.indexOf(row)>=1) break
       }
     }
     return base
   }))
+  const win=platforms.find(p=>p.id==='windows')
+  if(win?.url) {
+    const old=previous?.platforms.find(p=>p.id==='windows')?.patch
+    delete win.patch
+    const name='Voco-'+win.version+'-windows-x64-patch.exe'
+    const url='https://github.com/'+repo+'/releases/download/'+win.tag+'/'+name
+    const patch=releases.find(r=>r.tag_name===win.tag && !r.draft && !r.prerelease)?.assets.find(a=>
+      a.name===name && a.browser_download_url===url && a.state==='uploaded' &&
+      Number.isSafeInteger(a.id) && Number.isSafeInteger(a.size) && a.size>0 &&
+      a.size<=win.bytes*0.9 && /^sha256:[a-f0-9]{64}$/.test(a.digest))
+    if(patch) {
+      const item={url,build:patch.id,bytes:patch.size,sha256:patch.digest.slice(7)}
+      try {
+        if(old?.build!==item.build || old.url!==url || old.bytes!==item.bytes || old.sha256!==item.sha256)
+          assert.equal(await check(item),item.sha256)
+        win.patch=item
+      } catch(e) {
+        errors.push('Windows 增量包 '+e.message)
+      }
+    }
+  }
   return {manifest:{...template,platforms},errors}
 }

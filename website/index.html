@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- [INPUT] 构建脚本注入版本和功能数据。
-     [OUTPUT] 提供产品介绍、演示、分平台下载和 GitHub 发布记录。
+     [OUTPUT] 提供产品介绍、演示、分平台下载、Windows 增量包和 GitHub 发布记录。
      [POS] 官网唯一 HTML 模板。
      [PROTOCOL]: Update this header on change, then check AGENTS.md -->
 <html lang="zh-CN">
@@ -82,6 +82,7 @@
 <section id="download" class="wrap block">
 <div class="section-title"><h2>获取 Voco</h2><p><!-- STATUS --> <a class="releases" href="https://github.com/joeseesun/voco/releases">GitHub Releases ↗</a></p></div>
 <div class="platforms"><!-- PLATFORMS --></div>
+<!-- PATCH -->
 <div class="agent"><details><summary>交给 Agent 检查版本</summary><p id="prompt">请读取 https://voco.qiaomu.ai/release.json，确认我的系统和芯片对应的 Voco 安装包是否已发布。如果没有下载地址，请停止并说明。若已发布，请给出版本、官网链接、文件大小和 SHA-256。不要自行安装、授权或填写密钥。</p><button class="btn outline" data-copy="prompt">复制提示词</button> <a href="/llms.txt">查看说明 ↗</a></details></div>
 </section>
 <section id="faq" class="wrap block faq"><h2>常见问题</h2><div><!-- FAQ --></div></section>
