@@ -1,5 +1,5 @@
 // [INPUT]: 读取平台、听写键和标注键。
-// [OUTPUT]: 提供 Trigger 的配置键、显示名和平台约束。
+// [OUTPUT]: 检查听写、标注和双击动作的键位冲突。提供 Trigger 的配置键、显示名和平台约束。
 // [POS]: 键帽和事件共享同一个枚举。原生键码留给平台桥。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -13,6 +13,10 @@ pub enum Trigger {
     RightCommand
     RightOption
     RightControl
+    LeftShift
+    RightShift
+    LeftAlt
+    RightAlt
     OptionSpace
     ControlSpace
     Off
@@ -29,14 +33,18 @@ pub fn Trigger.id(k: Trigger) -> str {
         .RightControl => "right_control"
         .OptionSpace => "opt_space"
         .ControlSpace => "ctrl_space"
+        .LeftShift => "left_shift"
+        .RightShift => "right_shift"
+        .LeftAlt => "left_alt"
+        .RightAlt => "right_alt"
         .Off => "off"
     }
 }
 
 pub fn Trigger.available(k: Trigger, platform: DesktopPlatform) -> bool {
     match platform {
-        .Mac => true
-        .Windows => k is .LeftControl | .RightControl | .Off
+        .Mac => !(k is .LeftAlt | .RightAlt)
+        .Windows => k is .LeftControl | .RightControl | .LeftAlt | .RightAlt | .LeftShift | .RightShift | .Off
     }
 }
 
@@ -52,6 +60,10 @@ pub fn Trigger.label(k: Trigger, platform: DesktopPlatform) -> str {
         .RightControl => "右 ${ctrl}"
         .OptionSpace => "⌥ + 空格"
         .ControlSpace => "⌃ + 空格"
+        .LeftShift => "左 Shift"
+        .RightShift => "右 Shift"
+        .LeftAlt => "左 Alt"
+        .RightAlt => "右 Alt"
         .Off => "关闭"
     }
 }
@@ -67,21 +79,94 @@ pub fn current_trigger(hk: str, platform: DesktopPlatform) -> Trigger {
         "right_control" => Trigger.RightControl
         "opt_space" => Trigger.OptionSpace
         "ctrl_space" => Trigger.ControlSpace
+        "left_shift" => Trigger.LeftShift
+        "right_shift" => Trigger.RightShift
+        "left_alt" => Trigger.LeftAlt
+        "right_alt" => Trigger.RightAlt
         _ => Trigger.Off
     }
     if key.available(platform) { key } else { .Off }
 }
 
-// ==== 听写优先。旧配置已占用左 Option 时保留原行为 ====
-pub fn annotation_available(key: Trigger, cfg: voco.config.AppConfig, platform: DesktopPlatform) -> bool {
-    if key is .Off { return true }
-    if !(key is .LeftOption | .RightOption | .LeftControl | .RightControl) { return false }
-    key.available(platform) && key != current_trigger(cfg.hotkey_trigger, platform)
-}
-
+// ==== 旧配置优先保留听写。关闭发生冲突的动作，不在下次换键时偷偷启用。 ====
 pub fn annotation_trigger(cfg: voco.config.AppConfig, platform: DesktopPlatform) -> Trigger {
     let key = current_trigger(cfg.annotation_hotkey, platform)
-    if annotation_available(key, cfg, platform) { key } else { .Off }
+    if key is .OptionSpace | .ControlSpace || key == current_trigger(cfg.hotkey_trigger, platform) { .Off } else { key }
+}
+
+pub fn double_trigger(cfg: voco.config.AppConfig, platform: DesktopPlatform, panel: InputPanel) -> Trigger {
+    let key = current_trigger(if panel is .ClearMarks { cfg.clear_hotkey } else { cfg.shot_hotkey }, platform)
+    if key is .OptionSpace | .ControlSpace { return .Off }
+    if cfg.hotkey_lock_mode == "double" && key.id() == cfg.hotkey_trigger { return .Off }
+    if panel is .CopyMarks && key.id() == cfg.clear_hotkey { return .Off }
+    key
+}
+
+pub fn normalize_keys(mut cfg: voco.config.AppConfig, platform: DesktopPlatform) {
+    if cfg.hotkey_lock_mode != "double" { cfg.hotkey_lock_mode = "single" }
+    cfg.hotkey_trigger = current_trigger(cfg.hotkey_trigger, platform).id()
+    cfg.annotation_hotkey = annotation_trigger(cfg,platform).id()
+    cfg.clear_hotkey = double_trigger(cfg,platform,.ClearMarks).id()
+    cfg.shot_hotkey = double_trigger(cfg,platform,.CopyMarks).id()
+}
+
+pub fn reset_input_keys(mut cfg: voco.config.AppConfig, platform: DesktopPlatform) {
+    cfg.hotkey_trigger = if platform is .Mac { "right_option" } else { "right_control" }
+    cfg.annotation_hotkey = if platform is .Mac { "left_option" } else { "left_control" }
+    cfg.clear_hotkey = cfg.annotation_hotkey.clone()
+    cfg.shot_hotkey = cfg.hotkey_trigger.clone()
+    cfg.hotkey_lock_mode = "single"
+}
+
+pub fn key_conflict(cfg: voco.config.AppConfig, platform: DesktopPlatform, panel: InputPanel, key: Trigger, twice: bool) -> str {
+    if key is .Off { return "" }
+    if !key.available(platform) { return "当前系统不支持这个按键" }
+    if key is .ControlSpace | .OptionSpace {
+        return if panel is .Keyboard { "" } else { "标注操作只能使用单个修饰键" }
+    }
+    if panel is .Keyboard && key == annotation_trigger(cfg,platform) { return "该键已用于语音标注，请先更换标注键" }
+    if panel is .Annotation && key.id() == cfg.hotkey_trigger { return "该键已用于听写，请先更换听写键" }
+    if panel is .ClearMarks | .CopyMarks || twice {
+        if !(panel is .Keyboard) && cfg.hotkey_lock_mode == "double" && key.id() == cfg.hotkey_trigger { return "该键已用于双击听写，请先更换听写键" }
+        if !(panel is .ClearMarks) && key.id() == cfg.clear_hotkey { return "双击该键已用于清屏，请先更换清屏键" }
+        if !(panel is .CopyMarks) && key.id() == cfg.shot_hotkey { return "双击该键已用于截图，请先更换截图键" }
+    }
+    ""
+}
+
+fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) needs { std.sys.Env, std.sys.Fs, voco.bridge.VocoMac } {
+    s.key_notice = key_conflict(s.cfg,s.platform,panel,key,twice)
+    if !s.key_notice.is_empty() {
+        if panel is .Keyboard { s.input_panel = .Keyboard }
+        return
+    }
+    let trigger = s.cfg.hotkey_trigger.clone()
+    let mode = s.cfg.hotkey_lock_mode.clone()
+    let annotation = s.cfg.annotation_hotkey.clone()
+    let clear = s.cfg.clear_hotkey.clone()
+    let shot = s.cfg.shot_hotkey.clone()
+    match panel {
+        .Keyboard => {
+            s.cfg.hotkey_trigger = key.id()
+            s.cfg.hotkey_lock_mode = if twice { "double" } else { "single" }
+        }
+        .Annotation => s.cfg.annotation_hotkey = key.id()
+        .ClearMarks => s.cfg.clear_hotkey = key.id()
+        .CopyMarks => s.cfg.shot_hotkey = key.id()
+        .More => reset_input_keys(mut s.cfg,s.platform)
+        _ => return
+    }
+    if !voco.config.save(s.cfg) {
+        s.cfg.hotkey_trigger = trigger
+        s.cfg.hotkey_lock_mode = mode
+        s.cfg.annotation_hotkey = annotation
+        s.cfg.clear_hotkey = clear
+        s.cfg.shot_hotkey = shot
+        s.key_notice = "保存失败，仍使用原按键"
+        return
+    }
+    s.input_panel = if !(panel is .Keyboard) { InputPanel.More } else { InputPanel.Closed }
+    sync_native(s)
 }
 
 pub fn no_input_trigger(s: AppState) -> bool {

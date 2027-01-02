@@ -1,5 +1,5 @@
-// [INPUT]: 读取 Win32 前台焦点、已配置的 Ctrl 和写作组合键、托盘和计时器。
-// [OUTPUT]: 托盘提供重启更新。连接收纳篮、标注和播放控制。核验续改，预览选文翻译。
+// [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
+// [OUTPUT]: 按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -52,7 +52,7 @@ static bool paste(const string& text) {
     if (!validTarget(current.target, current.focus) || down(VK_MENU) || down(VK_CONTROL) || down(VK_LWIN) ||
         down(VK_RWIN))
         return false;
-    if (!current.continuation && !current.selection.empty() && selected() != current.selection)
+    if (!current.selection.empty() && selected() != current.selection)
         return false;
     // 原生编辑框直接替换当前选区，避免输入法重解释 Unicode 按键。
     wchar_t name[128]{};
@@ -72,8 +72,6 @@ static bool paste(const string& text) {
             return false;
         return replaceEdit(input);
     }
-    if (current.continuation)
-        return false;
     recent = {};
     vector<INPUT> actions;
     for (auto ch : wide(text)) {
@@ -267,12 +265,8 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.bundle = utf(executable(start.target).filename());
     if (rewrite) {
         start.selection = selected();
-        if (start.selection.empty() && previousSentence(start.target, start.focus)) {
-            start.continuation = true;
-            start.selection = utf(recent.text);
-        }
         if (start.selection.empty()) {
-            toast("请选中文字，或在输入后 30 秒内将光标留在原句末尾");
+            toast("请先选中要改写的文字");
             return;
         }
     }
@@ -337,20 +331,17 @@ static void previewTranslation(const string& text) {
     }
     current = {};
 }
+#include "mark_shot.hpp"
+static bool locateMark() { return GetCursorPos(&current.point) != FALSE; }
+#include "modifier_keys.hpp"
+#include "modifier_input.hpp"
 struct Gesture {
-    bool key = false, mark = false, mouse = false, left = false, tab = false, esc = false;
-    bool hold = false, drag = false, skip = false;
-    POINT anchor{}, cursor{};
-    DWORD last = 0;
-    bool markPressed = false;
-    ULONGLONG press = 0, tap = 0, leftAt = 0;
+    bool mouse = false, left = false, tab = false, esc = false;
+    bool hold = false, drag = false;
+    POINT anchor{};
+    ULONGLONG leftAt = 0;
 };
 static Gesture gesture;
-// 组合输入时放弃单键触发。只比较系统输入时间，不读取普通键值。
-static DWORD lastInput() {
-    LASTINPUTINFO event{sizeof(event)};
-    return GetLastInputInfo(&event) ? event.dwTime : 0;
-}
 static void writingHotkeys() {
     if (!mainWindow)
         return;
@@ -362,9 +353,6 @@ static void writingHotkeys() {
             !RegisterHotKey(mainWindow, 43 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, keys[i]))
             toast(string("快捷键已被占用  Ctrl + Alt + ") + keys[i]);
     }
-}
-static bool trigger(int k) {
-    return down(k == 4 ? VK_RCONTROL : k == 9 ? VK_LCONTROL : 0);
 }
 static void tick() {
     audioTick();
@@ -379,12 +367,12 @@ static void tick() {
             fail("请求超时，请重试");
     }
     if (capturingKey || editor) {
+        modifiers.interrupt();
         gesture = {};
         return;
     }
     Gesture& g = gesture;
-    bool key = trigger(cfg.key), mark = trigger(cfg.mark),
-         mouse = down(cfg.mouse == 0   ? VK_XBUTTON1
+    bool mouse = down(cfg.mouse == 0   ? VK_XBUTTON1
                       : cfg.mouse == 1 ? VK_MBUTTON
                                        : 0);
     bool left = down(VK_LBUTTON), tab = current.phase != Session::Idle && down(VK_TAB),
@@ -397,17 +385,10 @@ static void tick() {
         left = false;
         g.leftAt = now;
     }
-    DWORD stamp = (key || mark) ? lastInput() : 0;
     if (esc && !g.esc && speaking)
         voco_tts_stop();
     if (cfg.enabled) {
-        if (((key && g.key) || (mark && g.mark)) && stamp != g.last && pos.x == g.cursor.x &&
-            pos.y == g.cursor.y) {
-            g.skip = true;
-            g.markPressed = false;
-            if (current.phase == Session::Recording && !current.locked && !tab && !g.tab && !esc)
-                cancel();
-        }
+        modifiers.tick(now);
         if (esc && !g.esc && current.phase != Session::Idle)
             cancel();
         else if (tab && !g.tab && !current.mark && current.phase != Session::Idle) {
@@ -417,7 +398,6 @@ static void tick() {
             } else {
                 current.collect = true;
                 current.selection.clear();
-                current.continuation = false;
                 if (current.phase == Session::Recording)
                     submit();
                 else
@@ -433,42 +413,6 @@ static void tick() {
                     toast("未能输入，请从最近输入复制");
                 current = Session{};
             }
-        } else if (mark && !g.mark && !key && !down(VK_MENU) && !down(VK_SHIFT)) {
-            g.markPressed = true;
-        } else if (!mark && g.mark && g.markPressed) {
-            g.markPressed = false;
-            if (current.phase == Session::Recording && current.mark)
-                submit();
-            else
-                beginRecording(true, true);
-        } else if (key && !g.key && !mark && !down(VK_MENU) && !down(VK_SHIFT)) {
-            g.press = now;
-            g.skip = false;
-            g.markPressed = false;
-            if (current.phase == Session::Recording && current.locked && !current.mark) {
-                submit();
-                g.skip = true;
-            } else if (current.phase != Session::Idle)
-                g.skip = true;
-        } else if (key && g.key && !g.skip && g.press && now - g.press >= 180 &&
-                   current.phase == Session::Idle) {
-            if (down(VK_MENU) || down(VK_SHIFT) || mark)
-                g.skip = true;
-            else {
-                beginRecording(false, false);
-                g.skip = true;
-            }
-        } else if (!key && g.key && g.press) {
-            if (current.phase == Session::Recording && !current.locked && !current.mark)
-                submit();
-            else if (!g.skip && current.phase == Session::Idle && now - g.press < 300) {
-                if (cfg.single || now - g.tap < 400) {
-                    beginRecording(false, true);
-                    g.tap = 0;
-                } else
-                    g.tap = now;
-            }
-            g.press = 0;
         }
         if (mouse && !g.mouse && current.phase == Session::Idle)
             beginRecording(false, false);
@@ -492,16 +436,14 @@ static void tick() {
                 submit();
         }
     }
-    g.last = stamp;
-    g.cursor = pos;
-    g.key = key;
-    g.mark = mark;
     g.mouse = mouse;
     g.left = left;
     g.tab = tab;
     g.esc = esc;
 }
 static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_INPUT)
+        modifierInput(lp);
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && captureKey(wp, lp))
         return 0;
     if (msg == WM_KILLFOCUS && capturingKey)
@@ -528,8 +470,7 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
         return 0;
     }
     if (msg == WM_HOTKEY && wp >= 42 && wp <= 46) {
-        gesture.skip = true;
-        gesture.markPressed = false;
+        modifiers.interrupt();
         if (wp == 42)
             readHotkey();
         if (!cfg.enabled)
@@ -580,6 +521,8 @@ static void initDesktop() {
     initShelf();
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     SetWindowSubclass(mainWindow, handleWindow, 1, 0);
+    if (!registerModifiers(mainWindow))
+        toast("无法监听修饰键，请重新启动 Voco");
     installTray();
     updates::init();
     SetTimer(mainWindow, 8652, 16, nullptr);
@@ -589,6 +532,7 @@ static void initDesktop() {
 static void shutdownDesktop() {
     endMic();
     if (mainWindow) {
+        registerModifiers(nullptr);
         KillTimer(mainWindow, 8652);
         for (int i = 42; i <= 46; i++)
             UnregisterHotKey(mainWindow, i);

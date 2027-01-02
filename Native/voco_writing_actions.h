@@ -1,5 +1,5 @@
 // [INPUT]: 接收快捷键、听写草稿、朗读选区和带会话编号的模型响应。
-// [OUTPUT]: 触发翻译、重贴和续改。译文先预览，原文核验后才能替换。
+// [OUTPUT]: 触发翻译和重贴。译文先预览，原文核验后才能替换。
 // [POS]: 由 VocoNative 引入。复用原有录音、终稿交付与播放器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -36,13 +36,13 @@
     [self closePreview];
     [self.hud hide];
     self.previewPlan=self.plan;
-    self.previewSpan=self.editSpan;
+    self.previewSpan=self.translationSpan;
     self.previewText=text;
     self.finishing=self.capturing=NO;
     [self.speechTask cancel]; self.speechTask=nil; self.speechReq=nil;
     self.rawDraft=self.localDraft=nil;
     self.plan=nil;
-    self.editSpan=nil;
+    self.translationSpan=nil;
     [VocoShelfPanel.shared setReceiving:NO];
     [self updateMenuIcon];
     CGFloat w=376;
@@ -124,7 +124,7 @@
 
 - (void)retryOutput {
     if (self.capturing || self.finishing || !self.previewPlan.input.length || !g_enabled) return;
-    self.plan=self.previewPlan; self.editSpan=self.previewSpan;
+    self.plan=self.previewPlan; self.translationSpan=self.previewSpan;
     [self closePreview];
     self.sessionId++;
     self.sourcePID=0;
@@ -171,7 +171,7 @@
     self.plan=voco_output_plan(nil,YES);
     self.plan.preview=YES;
     id field=CFBridgingRelease(voco_focused_ax(pid));
-    self.editSpan=[VocoSpan span:selected field:(__bridge AXUIElementRef)field pid:pid selected:YES];
+    self.translationSpan=[VocoSpan span:selected field:(__bridge AXUIElementRef)field pid:pid];
     [self requestOutput:selected];
 }
 
@@ -223,16 +223,6 @@
         return;
     }
     [self beginCaptureWithTrigger:VocoTriggerTranslate btn:0 locked:YES allowCopy:NO];
-}
-
-- (void)editRecent {
-    if (!g_enabled || self.finishing || self.ready || VocoAnnotationBoard.shared.pending) return;
-    if (self.capturing) {
-        if (self.plan.editing) [self finishListening];
-        return;
-    }
-    if (![g_recent_span valid]) { [self.hud toast:@"请选中要修改的文字，再听写要求"]; return; }
-    [self beginCaptureWithTrigger:VocoTriggerEdit btn:0 locked:YES allowCopy:NO];
 }
 
 - (void)pasteRecent {
@@ -291,13 +281,11 @@
     BOOL lookup=code==17 && mods==kCGEventFlagMaskAlternate && [g_writing[@"selection"] boolValue];
     BOOL chord=mods==(kCGEventFlagMaskControl|kCGEventFlagMaskAlternate);
     BOOL paste=chord && code==9 && [g_writing[@"paste"] boolValue];
-    BOOL edit=chord && code==14 && [g_writing[@"edit"] boolValue];
-    if (!lookup && !paste && !edit) return NO;
+    if (!lookup && !paste) return NO;
     [self consumeReadDown:code];
     if (!repeat) {
         if (lookup) [self lookupSelection];
         if (paste) [self pasteRecent];
-        if (edit) [self editRecent];
     }
     return YES;
 }
@@ -308,5 +296,4 @@
     [tools addItemWithTitle:self.plan.translating && self.capturing ? @"结束翻译输入" : @"翻译输入" action:@selector(toggleTranslation) keyEquivalent:@""].target=self;
     [tools addItemWithTitle:@"翻译选中文字" action:@selector(lookupSelection) keyEquivalent:@""].target=self;
     [tools addItemWithTitle:@"重新粘贴上一句" action:@selector(pasteRecent) keyEquivalent:@""].target=self;
-    [tools addItemWithTitle:self.plan.editing ? @"结束修改" : @"语音修改上一句" action:@selector(editRecent) keyEquivalent:@""].target=self;
 }

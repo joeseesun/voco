@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前空间的标注视图、屏幕坐标、录屏授权和 ScreenCaptureKit 单帧。
-// [OUTPUT]: 授权不足时打开录屏设置。只截有标注的屏幕。叠加箭头和文字，复制一张 PNG。
+// [OUTPUT]: 授权不足时打开录屏设置，提示重试当前截图键。只截有标注的屏幕。叠加箭头和文字，复制一张 PNG。
 // [POS]: 由 voco_annotations.m 引入。主线程冻结视图，后台拼图和编码。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <ImageIO/ImageIO.h>
@@ -86,12 +86,12 @@ static NSString *openShotPrivacy(void) {
     NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
     if (![NSWorkspace.sharedWorkspace openURL:url])
         return @"请打开系统设置 → 隐私与安全 → 录屏与系统录音，允许 Voco";
-    return @"请允许 Voco 录屏，再连按两次右 Option";
+    return @"请允许 Voco 录屏，再次使用截图快捷键";
 }
 
 static NSString *shotPermissionHint(void) {
     if (CGPreflightScreenCaptureAccess()) return nil;
-    if (CGRequestScreenCaptureAccess()) return @"已授权，请再次连按两次右 Option";
+    if (CGRequestScreenCaptureAccess()) return @"已授权，请再次使用截图快捷键";
     return openShotPrivacy();
 }
 

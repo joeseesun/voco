@@ -1,5 +1,5 @@
 // [INPUT]: 仅接收 Voco 向原生编辑框交付的范围或用户主动编辑的标注。
-// [OUTPUT]: 忽略中英文间空格和句末标点，过滤拼音。删除最新记录时保留重试队列。提取短词修正。续改前核对焦点、原文、长度、光标与有效期。
+// [OUTPUT]: 忽略中英文间空格和句末标点，过滤拼音。删除最新记录时保留重试队列。提取短词修正。仅开启自动学习时记录本句范围。
 // [POS]: 临时记录不写盘。交给 Blood 处理去重、撤销和手动词条优先级。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool latin(wchar_t ch) {
@@ -188,14 +188,6 @@ static wstring editSlice(HWND w, DWORD start, DWORD length, DWORD total) {
     SysFreeString(value);
     return text;
 }
-static bool previousSentence(HWND w, HWND focus) {
-    DWORD a = 0, b = 0, len = 0;
-    return recent.focus == focus && recent.target == w && GetTickCount64() < recent.until &&
-           validTarget(w, focus) && editInfo(focus, a, b, len) && len == recent.total && a == b &&
-           a == recent.start + recent.text.size() &&
-           editSlice(focus, recent.start, DWORD(recent.text.size()), len) == recent.text &&
-           validTarget(w, focus);
-}
 static void observeEdit(ULONGLONG now) {
     static ULONGLONG next = 0;
     if (!recent.focus || now < next)
@@ -233,18 +225,8 @@ static void observeEdit(ULONGLONG now) {
 static bool replaceEdit(const wstring& input) {
     HWND w = current.focus;
     DWORD a = 0, b = 0, total = 0;
-    if (current.continuation) {
-        if (!previousSentence(current.target, w) || utf(recent.text) != current.selection)
-            return false;
-        DWORD_PTR result = 0;
-        if (!SendMessageTimeoutW(w, EM_SETSEL, recent.start, recent.start + recent.text.size(),
-                                 SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &result))
-            return false;
-    }
-    bool known = editInfo(w, a, b, total);
-    if (current.continuation && (!known || a != recent.start || b - a != recent.text.size() ||
-                                 editSlice(w, a, b - a, total) != recent.text))
-        return false;
+    bool track = cfg.learn && input.size() <= 2048 && input.find_first_of(L"\r\n") == wstring::npos &&
+                 editInfo(w, a, b, total);
     recent = {};
     if (!validTarget(current.target, w))
         return false;
@@ -252,8 +234,7 @@ static bool replaceEdit(const wstring& input) {
     if (!SendMessageTimeoutW(w, EM_REPLACESEL, TRUE, (LPARAM)input.c_str(), SMTO_ABORTIFHUNG | SMTO_BLOCK,
                              1000, &result))
         return false;
-    if (known && input.size() <= 2048 && input.find_first_of(L"\r\n") == wstring::npos &&
-        (cfg.learn || (cfg.writing.contains("edit") && cfg.writing["edit"] == true))) {
+    if (track) {
         DWORD left = 0, right = 0, len = 0;
         if (editInfo(w, left, right, len) && left == right && left == a + input.size() &&
             len == total - (b - a) + input.size())

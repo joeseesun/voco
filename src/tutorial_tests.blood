@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实教程视图、FakeShell 和 Tape，模拟首启、选片和回看。
-// [OUTPUT]: 验证 桌面更新操作与布局。验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
+// [OUTPUT]: 检查双击键改动和关闭后的分镜。验证两端的选中改写与重贴入口。验证桌面更新操作与布局。验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
 // [POS]: 只执行播放状态更新，不向系统发送按键、权限或录音请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -65,9 +65,14 @@ test "演示与生效键位一致，默认不启用鼠标录音" {
     let common = guide_lessons(s,1)
     assert(common[3].a == "Tab" && common[4].demo is .Batch)
     assert(guide_lessons(s,4)[1].demo is .Copy)
-    assert(guide_lessons(s,5)[3].name == "选中翻译")
+    let mac = guide_lessons(s,5)
+    assert(mac.len() == 5 && mac[3].name == "选中翻译" && mac[4].name == "重贴")
     s.cfg.hotkey_trigger = "left_option"
     assert(mark_lesson(s).demo is .Menu)
+    s.cfg.clear_hotkey = "left_shift"
+    s.cfg.shot_hotkey = "right_command"
+    assert(guide_lessons(s,3)[4].a == "左 Shift" && guide_lessons(s,3)[5].a == "右 Command")
+    s.cfg.clear_hotkey = "off"
     assert(guide_lessons(s,3)[4].a == "右键标注")
     s.cfg.annotation_hotkey = "right_control"
     s.cfg.hold_preset_ms = 800
@@ -76,6 +81,11 @@ test "演示与生效键位一致，默认不启用鼠标录音" {
     assert(writing_key(s,"⌥ T",true).contains("占用"))
     assert(guide_lessons(s,7)[0].a == "⌥ T")
     s.platform = .Windows
+    let win = guide_lessons(s,5)
+    assert(win.len() == 4 && win[3].name == "重贴")
+    assert(rewrite_lessons(s)[0].a == "先开启选中改写")
+    s.writing.edit = true
+    assert(rewrite_lessons(s)[0].a == "Ctrl + Alt + E")
     assert(mark_lesson(s).a == "右 Ctrl")
     assert(keyboard_lesson(s,false).demo is .Menu)
     assert(!guide_lessons(s,3)[4].a.contains("Option"))

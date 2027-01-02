@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，解释 Tab 单句收纳和两侧 Option 的标注操作。
+// [OUTPUT]: 提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -19,7 +19,7 @@ fn cap(p: Palette, mut v: ui.View<voco.Msg>, id: str, symbol: str, label: str, s
     })
     let glyph = v.style(ui.Style { font: ui.Font.sized(16.5, ui.FACE_MEDIUM), color: .Some(ink) })
     let small = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(ink) })
-    let w = if id == "space" { ui.Sizing.Fill } else if label == "command" { ui.Sizing.Fixed(61.0) } else { ui.Sizing.Fixed(51.0) }
+    let w = if id == "space" { ui.Sizing.Fill } else { ui.Sizing.Fixed(42.0) }
     v.col(id, ui.Box { w, h: .Fixed(49.0), style: base }) { mut v =>
         v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: top }) { mut v =>
             if !symbol.is_empty() { v.text("symbol", symbol, glyph) }
@@ -28,12 +28,12 @@ fn cap(p: Palette, mut v: ui.View<voco.Msg>, id: str, symbol: str, label: str, s
     }
     match move action {
         .Some(m) => {
-            if m is .SetHotkey(key) {
-                let side = if id.starts_with("l") { "左 " } else if id.starts_with("r") { "右 " } else { "" }
-                v.describe_label(if key is .Fn { "Fn" } else if label.is_empty() { "${side}${symbol}" } else { "${side}${label}" })
-                v.describe_radio(selected)
-            } else {
+            if id == "space" {
                 v.describe_label("设置空格组合键")
+            } else {
+                let side = if id.starts_with("l") { "左 " } else if id.starts_with("r") { "右 " } else { "" }
+                v.describe_label(if label.is_empty() { "${side}${symbol}" } else { "${side}${label}" })
+                v.describe_radio(selected)
             }
             v.on_click(move m)
         }
@@ -41,26 +41,62 @@ fn cap(p: Palette, mut v: ui.View<voco.Msg>, id: str, symbol: str, label: str, s
     }
 }
 
-fn key_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: voco.Trigger) {
+fn modifier_cap(p: Palette, mut v: ui.View<voco.Msg>, panel: voco.InputPanel, active: voco.Trigger, key: voco.Trigger, id: str, symbol: str, label: str) {
+    let selected = key == active || (active is .ControlSpace && key is .LeftControl | .RightControl) || (active is .OptionSpace && key is .LeftOption | .RightOption)
+    let action = if panel is .Keyboard { voco.Msg.SetHotkey(key) } else { voco.Msg.SetMarkKey(panel,key) }
+    cap(p,mut v,id,symbol,label,selected,.Some(move action))
+}
+
+fn key_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: voco.Trigger, panel: voco.InputPanel) {
     let combo = key is .OptionSpace | .ControlSpace
-    v.row("keys", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
-        if s.platform is .Mac {
-            cap(p, mut v, "fn", "fn", "", key is .Fn, .Some(.SetHotkey(.Fn)))
-            cap(p, mut v, "lc", "⌃", "control", key is .LeftControl | .ControlSpace, .Some(.SetHotkey(.LeftControl)))
-            cap(p, mut v, "lo", "⌥", "option", key is .LeftOption | .OptionSpace, .Some(.SetHotkey(.LeftOption)))
-            cap(p, mut v, "lm", "⌘", "command", key is .LeftCommand, .Some(.SetHotkey(.LeftCommand)))
-            cap(p, mut v, "space", "", "space", combo, .Some(.OpenInputPanel(.Keyboard)))
-            cap(p, mut v, "rm", "⌘", "command", key is .RightCommand, .Some(.SetHotkey(.RightCommand)))
-            cap(p, mut v, "ro", "⌥", "option", key is .RightOption | .OptionSpace, .Some(.SetHotkey(.RightOption)))
-            cap(p, mut v, "rc", "⌃", "control", key is .RightControl | .ControlSpace, .Some(.SetHotkey(.RightControl)))
+    let mac = s.platform is .Mac
+    v.row("keys", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        if mac { modifier_cap(p,mut v,panel,key,.Fn,"fn","fn","") }
+        modifier_cap(p,mut v,panel,key,.LeftShift,"ls","⇧","shift")
+        modifier_cap(p,mut v,panel,key,.LeftControl,"lc",if mac { "⌃" } else { "Ctrl" },if mac { "ctrl" } else { "" })
+        if mac {
+            modifier_cap(p,mut v,panel,key,.LeftOption,"lo","⌥","opt")
+            modifier_cap(p,mut v,panel,key,.LeftCommand,"lm","⌘","cmd")
         } else {
-            cap(p, mut v, "lc", "Ctrl", "", key is .LeftControl, .Some(.SetHotkey(.LeftControl)))
-            cap(p, mut v, "win", "", "Win", false, .None)
-            cap(p, mut v, "alt", "", "Alt", false, .None)
-            cap(p, mut v, "space", "", "Space", false, .None)
-            cap(p, mut v, "altgr", "", "Alt Gr", false, .None)
-            cap(p, mut v, "rc", "Ctrl", "", key is .RightControl, .Some(.SetHotkey(.RightControl)))
+            cap(p,mut v,"win","","Win",false,.None)
+            modifier_cap(p,mut v,panel,key,.LeftAlt,"la","Alt","")
         }
+        if mac && panel is .Keyboard {
+            cap(p,mut v,"space","","space",combo,.Some(.OpenInputPanel(.Keyboard)))
+        } else {
+            v.spacer("gap",.Fill,.Fixed(1.0))
+        }
+        if mac {
+            modifier_cap(p,mut v,panel,key,.RightCommand,"rm","⌘","cmd")
+            modifier_cap(p,mut v,panel,key,.RightOption,"ro","⌥","opt")
+        } else {
+            modifier_cap(p,mut v,panel,key,.RightAlt,"ra","Alt","")
+        }
+        modifier_cap(p,mut v,panel,key,.RightControl,"rc",if mac { "⌃" } else { "Ctrl" },if mac { "ctrl" } else { "" })
+        modifier_cap(p,mut v,panel,key,.RightShift,"rs","⇧","shift")
+    }
+}
+
+fn mark_picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, panel: voco.InputPanel, id: str, title: str) {
+    let key = if panel is .Annotation { voco.annotation_trigger(s.cfg,s.platform) } else { voco.double_trigger(s.cfg,s.platform,panel) }
+    let label = key.label(s.platform)
+    divider(p,mut v,"${id}_line")
+    picker(p,s,mut v,id,title,if panel is .Annotation || key is .Off { label.clone() } else { "双击 ${label}" },panel)
+    if s.input_panel != panel { return }
+    v.col("${id}_keys",ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(6.0,6.0) }) { mut v =>
+        key_row(p,s,mut v,key,panel)
+        v.row("options",ui.Box { w: .Fill, align: .Center }) { mut v =>
+            let note = st_muted(p,mut v)
+            let hint = match panel {
+                .Annotation => "单按开始，再按一次定位。"
+                .ClearMarks => "有标注时双击清屏，保留最近输入。"
+                _ => "双击复制标注所在的整屏，请留意隐私。"
+            }
+            v.text("hint",hint,note)
+            v.spacer("fill",.Fill,.Fixed(1.0))
+            pill_btn(p,mut v,"off","关闭",key is .Off,.SetMarkKey(panel,.Off))
+        }
+        if !s.key_notice.is_empty() { caption(p,mut v,"notice",s.key_notice) }
     }
 }
 
@@ -73,7 +109,8 @@ fn section_title(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageI
 }
 
 fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title: str, value: str, panel: voco.InputPanel) {
-    let open = s.input_panel == panel
+    let nested = s.input_panel is .Annotation | .ClearMarks | .CopyMarks
+    let open = s.input_panel == panel || (panel is .More && nested)
     let dark = s.cfg.theme == "dark"
     let label = st_label(p, mut v)
     let val = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.toolbar_active_fg) })
@@ -82,7 +119,7 @@ fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title
         v.text("label", title, label)
         if panel is .Keyboard {
             let note = st_muted(p, mut v)
-            v.text("hint", if s.platform is .Windows { "点下方左侧或右侧 Ctrl 键设置" } else { "松开结束，点下方按键更换" }, note)
+            v.text("hint", if s.platform is .Windows { "点下方按键更换" } else { "松开结束，点下方按键更换" }, note)
         } else if panel is .Annotation {
             let note = st_muted(p, mut v)
             v.text("hint", "按一下说话，再按一下在指针处显示文字", note)
@@ -91,7 +128,7 @@ fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title
         v.text("value", value, val)
         draw_icon(mut v, "arrow", if open { s.icons.chevron_up.pick(dark) } else { s.icons.chevron_down.pick(dark) }, 13.0)
     }
-    let back = if id == "annotation" && s.platform is .Mac { voco.InputPanel.More } else { voco.InputPanel.Closed }
+    let back = if (panel is .Annotation | .ClearMarks | .CopyMarks) { voco.InputPanel.More } else { voco.InputPanel.Closed }
     v.on_click(.OpenInputPanel(if open { back } else { panel }))
     v.describe(if open { ui.EXPANDED } else { 0u8 }, value)
 }
@@ -116,7 +153,7 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
         }
     }
     v.col("layout", ui.Box { w: .Fill, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 9.0 } }) { mut v =>
-        key_row(p, s, mut v, key)
+        key_row(p,s,mut v,key,.Keyboard)
     }
     if !(key is .Off) {
         divider(p, mut v, "lock_line")
@@ -133,42 +170,23 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
             }
         }
     }
-    if s.platform is .Windows { windows_writing(p, s, mut v) }
-    if s.platform is .Mac {
-        writing_keys(p, s, mut v)
-        if !(s.input_panel is .More | .Annotation) { return }
+    if !s.key_notice.is_empty() && !(s.input_panel is .Annotation | .CopyMarks | .ClearMarks) {
+        caption(p,mut v,"notice",s.key_notice)
     }
-    divider(p, mut v, "annotation_line")
-    let mark = voco.annotation_trigger(s.cfg, s.platform)
-    let conflict = !(key is .Off) && key.id() == s.cfg.annotation_hotkey
-    let mark_value = if conflict { "已用作听写键" } else { mark.label(s.platform) }
-    picker(p, s, mut v, "annotation", "语音标注", mark_value, .Annotation)
-    if s.input_panel is .Annotation {
-        caption(p, mut v, "annotation_hint", "请选择听写以外的按键。标注时按 Esc 取消。")
-        v.row("annotation_keys", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(6.0, 7.0) }) { mut v =>
-            let choices: [voco.Trigger; 5] = [.LeftOption, .RightOption, .LeftControl, .RightControl, .Off]
-            for choice in choices {
-                if voco.annotation_available(choice, s.cfg, s.platform) {
-                    pill_btn(p, mut v, choice.id(), choice.label(s.platform), mark == choice, .SetAnnotationHotkey(choice))
-                }
-            }
-        }
-    }
-    if s.platform is .Mac {
-        divider(p, mut v, "shot_line")
-        v.row("copy_annotation_shot", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            v.text("label", "复制标注截图", label)
-            v.spacer("space", .Fill, .Fixed(1.0))
-            v.text("key", "有标注时连按两次右 Option", label)
-        }
-    }
-    if s.platform is .Mac && !(key is .LeftOption) {
-        divider(p, mut v, "clear_line")
-        v.row("clear_annotations", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            v.text("label", "清空所有标注", label)
-            v.spacer("space", .Fill, .Fixed(1.0))
-            v.text("key", "连按两次左 Option", label)
-        }
+    if s.platform is .Windows { windows_writing(p,s,mut v) }
+    else { writing_keys(p,s,mut v) }
+    divider(p, mut v, "more_line")
+    let more = s.input_panel is .More | .Annotation | .ClearMarks | .CopyMarks
+    picker(p, s, mut v, "other_keys", "更多快捷键", if more { "收起" } else { "展开" }, .More)
+    if !more { return }
+    if s.platform is .Mac { shortcut_switch(p,s,mut v,"again","重新粘贴上一句","⌃ ⌥ V",s.writing.paste,2) }
+    mark_picker(p,s,mut v,.Annotation,"annotation","语音标注")
+    mark_picker(p,s,mut v,.CopyMarks,"copy_annotation_shot","复制标注截图")
+    mark_picker(p,s,mut v,.ClearMarks,"clear_annotations","清空所有标注")
+    v.row("restore",ui.Box { w: .Fill, pad: ui.Insets.xy(6.0,6.0), align: .Center }) { mut v =>
+        v.text("scope","听写和标注",small)
+        v.spacer("fill",.Fill,.Fixed(1.0))
+        ghost_btn(p,mut v,"reset","恢复默认按键",.ResetInputKeys)
     }
 }
 

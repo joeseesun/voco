@@ -1,9 +1,9 @@
 // [INPUT]: 使用隔离的录音替身、假模型响应、局部文本与私有剪贴板。
-// [OUTPUT]: 验证组合键、规则、翻译重试、预览、重贴与续改校验。
+// [OUTPUT]: 验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
 // [POS]: 通过 shelf.m 运行。不启动录音，不调用外部服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface WritingTestNative : TestDelivery
-@property(nonatomic) NSUInteger pasted,lookups,edits;
+@property(nonatomic) NSUInteger pasted,lookups;
 @end
 @implementation WritingTestNative
 - (void)beginCaptureWithTrigger:(int32_t)trigger btn:(uint32_t)btn locked:(BOOL)locked allowCopy:(BOOL)copy {
@@ -15,7 +15,6 @@
 - (void)finishListening { [self hideLanguage]; self.finishing=YES; }
 - (void)pasteRecent { self.pasted++; }
 - (void)lookupSelection { self.lookups++; }
-- (void)editRecent { self.edits++; }
 @end
 
 static BOOL writingKey(VocoNative *s, int code, CGEventFlags mods) {
@@ -56,7 +55,12 @@ static void testWriting(void) {
     assert(!s.capturing && !s.hotkeyDown && !s.annotationKeyArmed);
     assert(!writingKey(s,17,opt));
     assert(writingKey(s,9,opt|ctrl) && s.pasted==1);
-    assert(writingKey(s,14,opt|ctrl) && s.edits==1);
+    // ==== 旧配置仍含 edit 时，按下、重复与抬起均交还前台应用 ====
+    assert(!writingKey(s,kVK_ANSI_E,opt|ctrl) && !s.capturing);
+    NSMenu *menu=[NSMenu new];
+    [s appendWritingMenu:menu];
+    NSMenu *tools=[menu itemAtIndex:0].submenu;
+    assert(tools.numberOfItems==3 && [tools itemWithTitle:@"重新粘贴上一句"]);
     modifier(s,61,opt,point); modifier(s,56,opt|shift,point);
     modifier(s,56,opt,point); modifier(s,61,0,point);
     assert(s.capturing && s.plan.translating && s.hud.anchored && !s.hotkeyDown);
@@ -100,21 +104,12 @@ static void testWriting(void) {
         assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:@"我们周五见。"]);
         checkDelivery(VOCO_EV_NONE,nil);
     }
-    s.plan=[VocoOutputPlan new];
-    s.plan.editing=YES;
-    s.finishing=YES;
-    s.pendingSelection=@"原文";
-    s.editSpan=[VocoSpan new];
-    [s deliverFinalText:@"保留改写稿" fallback:nil];
-    assert(!s.ready && !s.editSpan);
-    checkDelivery(VOCO_EV_TRANSCRIPT,@"保留改写稿");
     VocoSpan *span=[VocoSpan new];
     span.start=2; span.text=@"你好"; span.count=6;
-    assert([span matches:@"你好" count:6 caret:CFRangeMake(4,0)]);
-    assert(![span matches:@"你们" count:6 caret:CFRangeMake(4,0)]);
-    assert(![span matches:@"你好" count:6 caret:CFRangeMake(5,0)]);
-    assert(![span matches:@"你好" count:7 caret:CFRangeMake(4,0)]);
-    span.selected=YES;
+    assert(![span matches:@"你好" count:6 caret:CFRangeMake(4,0)]);
+    assert(![span matches:@"你们" count:6 caret:CFRangeMake(2,2)]);
+    assert(![span matches:@"你好" count:6 caret:CFRangeMake(3,2)]);
+    assert(![span matches:@"你好" count:7 caret:CFRangeMake(2,2)]);
     assert([span matches:@"你好" count:6 caret:CFRangeMake(2,2)]);
     assert(![span valid]);
     if (getenv("VOCO_WRITE_SHOTS")) unsetenv("VOCO_SNAPSHOTS");

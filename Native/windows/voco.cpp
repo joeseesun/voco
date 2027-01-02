@@ -1,7 +1,7 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 明确退出时安装已验证的更新。用状态位 18 报告队列。实现 voco_bridge.h 的 Windows
-// 入口和有序事件队列。 [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。 [PROTOCOL]: Update this
-// header on change, then check AGENTS.md
+// [OUTPUT]: 按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX
@@ -95,7 +95,7 @@ static HWND mainWindow, hud;
 static bool quit, trayVisible, comActive;
 static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
-    int key = 4, mark = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
+    int key = 4, mark = 7, clearKey = 7, shotKey = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
     bool learn = false, mute = false, hide = true, offlineModel = false;
     string lang, proxy;
@@ -123,7 +123,7 @@ template <class F> static void background(F f) {
 }
 static void toast(const string& msg, int ms = 2600);
 static void onResult(Event e);
-static void submit();
+static void submit(bool markLocated = false);
 static void cancel();
 static void recognize();
 static void showShelf();
@@ -149,7 +149,7 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
-    bool continuation = false, preview = false, offlineModel = false;
+    bool preview = false, offlineModel = false;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
@@ -208,7 +208,7 @@ int voco_apple_silicon() {
     return 0;
 }
 void voco_sync_config(int enabled, const char* lang, int output, int collect, int hide, int key, int single,
-                      int mark, int hold, int mouse, int, int sound, int style, int volume, int mute,
+                      int mark, int clearKey, int shotKey, int hold, int mouse, int, int sound, int style, int volume, int mute,
                       int backend, int, int learn, const char* learned, const char* proxy) {
     bool changed = cfg.hide != bool(hide) || cfg.collect != bool(collect);
     cfg.hide = hide;
@@ -220,6 +220,15 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.collect = collect;
     if (changed)
         layoutShelf();
+    if (!enabled || cfg.key != key || cfg.mark != mark || cfg.single != bool(single) ||
+        cfg.clearKey != clearKey || cfg.shotKey != shotKey) {
+        modifiers.interrupt();
+        if (current.phase == Session::Recording && current.locked &&
+            (current.mark ? cfg.mark != mark : cfg.key != key))
+            cancel();
+    }
+    cfg.clearKey = clearKey;
+    cfg.shotKey = shotKey;
     cfg.key = key;
     cfg.single = single;
     cfg.mark = mark;
@@ -230,7 +239,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.volume = clamp(volume, 0, 2);
     cfg.cloud = backend == 2;
     cfg.offlineModel = backend == 3;
-    if (!enabled || (!learn && !(cfg.writing.contains("edit") && cfg.writing["edit"] == true)))
+    if (!enabled || !learn)
         recent = {};
     cfg.dictionary = parse(learned);
     cfg.proxy = proxy;

@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前键位、写作开关、听写去向和平台。
-// [OUTPUT]: Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
+// [OUTPUT]: 按生效键位演示清屏与截图。改写只演示选文。Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
 // [POS]: 示例只使用固定文案。真实录音、历史和密钥不进入教程。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -21,7 +21,7 @@ fn lesson(name: str, title: str, demo: Demo, a: str, b: str, c: str) -> Lesson {
 }
 
 fn guide_groups() -> Vec<str> {
-    ["选中改写", "常用操作", "听写与鼠标", "语音标注", "收纳篮", "翻译与续改", "写作工具", "朗读", "语音识别", "AI 模型", "最近输入", "通用设置"]
+    ["选中改写", "常用操作", "听写与鼠标", "语音标注", "收纳篮", "翻译与重贴", "写作工具", "朗读", "语音识别", "AI 模型", "最近输入", "通用设置"]
 }
 
 fn keyboard_lesson(s: voco.AppState, tap: bool) -> Lesson {
@@ -45,7 +45,7 @@ fn keyboard_lesson(s: voco.AppState, tap: bool) -> Lesson {
 fn mark_lesson(s: voco.AppState) -> Lesson {
     let key = voco.annotation_trigger(s.cfg, s.platform)
     if key is .Off {
-        return lesson("语音标注", "选一个独立的标注键", .Menu, "输入方式", if s.platform is .Mac { "更多快捷键" } else { "语音标注" }, "选择不同于听写的按键")
+        return lesson("语音标注", "选一个独立的标注键", .Menu, "输入方式", "更多快捷键", "选择不同于听写的按键")
     }
     let label = key.label(s.platform)
     lesson("语音标注", "给海报留一句修改意见", .Mark, label, "按一下 ${label}，说出修改意见", "再按一下 ${label}，留下标注")
@@ -97,7 +97,12 @@ fn writing_key(s: voco.AppState, key: str, enabled: bool) -> str {
 
 fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
     let mac = s.platform is .Mac
-    let dictation = voco.current_trigger(s.cfg.hotkey_trigger, s.platform)
+    let clear = voco.double_trigger(s.cfg,s.platform,.ClearMarks)
+    let shot = voco.double_trigger(s.cfg,s.platform,.CopyMarks)
+    let clear_clip = if clear is .Off { lesson("清屏","一次清空所有标注",.Menu,"右键标注","选择「清空所有标注」","收纳篮和最近输入都保留") }
+        else { lesson("清屏","一次清空所有标注",.Clear,clear.label(s.platform),"空闲时快速连按两次","收纳篮和最近输入都保留") }
+    let shot_clip = if shot is .Off { lesson("截图","截图快捷键已关闭",.Menu,"输入方式","复制标注截图","选择一个双击键") }
+        else { lesson("截图","复制标注所在的整屏",.Menu,shot.label(s.platform),"有标注时快速连按两次",if mac { "按 ⌘ V 粘贴" } else { "按 Ctrl + V 粘贴" }) }
     if !mac {
         match group {
             1 => return [
@@ -110,13 +115,12 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
                 lesson("移动","拖动标注到目标位置",.Menu,"按住标注","拖到空白处","松开定位"),
                 lesson("复制","右键点标注",.Menu,"标注文字","复制标注","按 Ctrl + V 粘贴"),
                 lesson("删除","移除一条标注",.Menu,"右键标注","删除标注","最近输入仍保留"),
-                lesson("清屏","清空全部标注",.Clear,"右键标注","清空所有标注","收纳篮仍保留")
+                move clear_clip, move shot_clip
             ]
             5 => return [
                 lesson("开启快捷键","先选择 AI 服务",.Menu,"输入方式","写作快捷键","启用翻译或改写会发送文字给所选服务"),
                 lesson("翻译输入","按一次开始，再按一次翻译",.Change,"Ctrl + Alt + T","明天见。","See you tomorrow."),
                 lesson("选中翻译","先看译文再决定是否替换",.Menu,"Ctrl + Alt + Y","预览译文","复制或替换选文"),
-                lesson("续改","光标留在刚输入的句尾",.Menu,"Ctrl + Alt + E","说出修改要求","再按一次应用修改"),
                 lesson("重贴","按键后点击输入框",.Change,"Ctrl + Alt + V","上一句","明天见。")
             ]
             7 => return [
@@ -157,8 +161,8 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
             lesson("改字", "双击标注，原地改字", .Edit, "双击文字", "修改文字", "回车保存，Esc 取消"),
             lesson("移位置", "拖动文字，箭头仍指向原处", .Move, "按住标注", "拖到空白处", "松手，原来的位置不变"),
             lesson("样式与复制", "右键点标注", .Menu, "标注文字", "选择颜色或切换「显示箭头」", "也能复制或移除"),
-            lesson("清屏", "一次清空所有标注", .Clear, if mac && !(dictation is .LeftOption) { "左 Option" } else { "右键标注" }, if mac && !(dictation is .LeftOption) { "空闲时快速连按两次" } else { "选择「清空所有标注」" }, "收纳篮和最近输入都保留"),
-            lesson("改标注键", "标注键和听写键要分开", .Menu, "输入方式", if mac { "更多快捷键" } else { "语音标注" }, "更换或关闭标注键")
+            move clear_clip, move shot_clip,
+            lesson("改标注键", "标注键和听写键要分开", .Menu, "输入方式", "更多快捷键", "更换或关闭标注键")
         ]
         4 => [
             lesson("单条拖放", "只带走其中一句", .Single, "按住一条文字", "拖到支持拖放的输入框", "松手填入，篮里仍保留"),
@@ -175,8 +179,7 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
             lesson("开启翻译", "主动翻译会发送文字给 AI 服务", .Switch, "输入方式 · 翻译输入", "翻译选中的文字，先预览译文", if mac && s.cfg.read_hotkey == "⌥ T" { "先在「朗读」更换冲突的快捷键" } else if mac { "选中后按 ⌥ T 预览译文" } else { "当前平台暂不支持" }),
             lesson("换语言", "录音时只换这一次", .Choices, "输入方式 · 翻译输入", "选择默认目标语言", "录音中点浮窗语言临时切换"),
             lesson("选中翻译", "选中文字，先看译文", .Change, writing_key(s, "⌥ T", s.writing.selection), "See you tomorrow.", "明天见。"),
-            lesson("重贴", "点进新的输入框，再贴一次", .Change, writing_key(s, "⌃ ⌥ V", s.writing.paste), "上一句  ·  明天见。", "明天见。"),
-            lesson("修改上一句", "输入后 30 秒内，说完再按一次", .Change, writing_key(s, "⌃ ⌥ E", s.writing.edit), "明天三点见。", "明天四点见。")
+            lesson("重贴", "点进新的输入框，再贴一次", .Change, writing_key(s, "⌃ ⌥ V", s.writing.paste), "上一句  ·  明天见。", "明天见。")
         ]
         6 => [
             lesson("快捷短语", "整句说出短语，自动展开", .Pair, "写作工具 · 快捷短语", "我的地址  →  中山路 18 号", "点「添加」，再说「我的地址」"),

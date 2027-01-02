@@ -1,5 +1,5 @@
 // [INPUT]: 读取分镜文案、当前帧和调色板。
-// [OUTPUT]: 绘制听写、选中改写、海报标注、收纳篮点击、移位、右边缘唤出与设置分镜。
+// [OUTPUT]: 绘制听写、选中改写、翻译与重贴、海报标注、收纳篮点击、移位、右边缘唤出与设置分镜。
 // [POS]: Blood 复用原生界面样式。演示层没有点击回调或系统调用。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -16,7 +16,6 @@ fn guide_cue(s: voco.AppState, l: Lesson, f: u64) -> str {
         .Clear => if f >= 70 { l.c.clone() } else { l.b.clone() }
         .Change => if l.a.contains("已关闭") || l.a.contains("已占用") { "到「输入方式」开启或更换快捷键" }
             else if l.a == "暂不支持" { "当前平台暂不支持此快捷键" }
-            else if l.name == "修改上一句" { "说「改成四点」" }
             else if l.name == "选中翻译" { "可朗读、复制或替换" }
             else if l.name == "翻译输入" { "示例目标语言为英语" }
             else if l.name == "自动学词" { "下次听写自动替换" }
@@ -355,7 +354,7 @@ fn topic_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
         block(p,mut v,"before",50.0,15.0,356.0,50.0,l.b,false)
         note_at(mut v,"down",215.0,67.0,p.muted,19.0,"↓")
         if f >= 46 { block(p,mut v,"after",50.0,111.0-13.0*end,356.0,50.0,l.c,true) }
-        let double = l.name == "翻译输入" || l.name == "修改上一句"
+        let double = l.name == "翻译输入"
         if l.name == "自动整理" || l.name == "自动学词" {
             note_at(mut v,"setting",113.0,182.0,p.secondary,15.0,l.a)
         } else {

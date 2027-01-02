@@ -1,5 +1,5 @@
 // [INPUT]: 复用 shelf.m 的私有粘贴板与模拟事件环境。
-// [OUTPUT]: 单独提供离屏标注键测试。隔离整理耗时。验证按键放行、选区改写、单按 Tab 收纳、置顶图片遮挡、标注编辑、菜单清屏及左 Option 连按。
+// [OUTPUT]: 核对关闭清屏后的按键复用。单独提供离屏标注键测试。隔离整理耗时。验证按键放行、选区改写、单按 Tab 收纳、置顶图片遮挡、标注编辑、菜单清屏及左 Option 连按。
 // [POS]: 只调用原生事件处理函数，不向真实桌面发送点击。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static BOOL annotationMouse(VocoNative *native,CGEventType type,NSPoint point,double t) {
@@ -430,13 +430,15 @@ static void testDoubleOptionClear(void) {
     modifier(native,58,0,p);
     assert(native.finishing && board.located && NSEqualPoints(board.anchor,q) && board.count == 1);
     annotationCancel(native);
-    // 清屏固定在左 Option。普通听写绑定左 Option 时优先。
+    // 关闭清屏后，左 Option 听写不再等待第二次按键。
     g_annotation_hotkey = 9;
+    g_clear_hotkey = 7;
     g_hotkey_mode = 1;
     tapLeftOption(native,p);
     assert(native.capturing && !native.annotationSession && board.count == 1);
     annotationCancel(native);
     g_hotkey_mode = 0;
+    g_clear_hotkey = 1;
     tapLeftOption(native,p);
     tapLeftOption(native,p);
     assert(!board.count && !native.capturing && !native.annotationTapTimer);

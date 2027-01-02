@@ -1,5 +1,5 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 绘制 Windows 组合键和数据发送说明。绘制翻译设置、更多快捷键和三种写作工具。分栏展示错词与正确写法。
+// [OUTPUT]: 折叠入口由听写页统一绘制。仅 Windows 显示选中改写组合键。绘制翻译设置、更多快捷键和三种写作工具。分栏展示错词与正确写法。
 // [POS]: 输入方式只显示常用入口。所有写入交给 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -30,7 +30,7 @@ fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if s.input_panel is .Translate {
         v.col("win_options", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
             caption(p,mut v,"privacy","改写和翻译会把选文或转写结果发给所选 AI 服务。")
-            shortcut_switch(p,s,mut v,"rewrite","改写选文或续改刚输入的一句","Ctrl + Alt + E",w.edit,3)
+            shortcut_switch(p,s,mut v,"rewrite","改写选中的文字","Ctrl + Alt + E",w.edit,3)
             shortcut_switch(p,s,mut v,"translate","翻译输入","Ctrl + Alt + T",w.voice,0)
             shortcut_switch(p,s,mut v,"selection","预览选文翻译","Ctrl + Alt + Y",w.selection,1)
             if w.voice || w.selection { language_choices(p,s,mut v,false) }
@@ -56,14 +56,7 @@ fn writing_keys(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             caption(p, mut v, "explain", "选中的文字会发给 AI 服务。外文译成简体中文，中文译成${target}。")
         }
     }
-    divider(p, mut v, "more_line")
-    let more = s.input_panel is .More | .Annotation
-    picker(p, s, mut v, "other_keys", "更多快捷键", if more { "收起" } else { "展开" }, if s.input_panel is .Annotation { .Annotation } else { .More })
-    if more {
-        shortcut_switch(p,s,mut v,"again","重新粘贴上一句","⌃ ⌥ V",w.paste,2)
-        shortcut_switch(p,s,mut v,"revise","说出修改要求（输入后 30 秒内）","⌃ ⌥ E",w.edit,3)
-    }
-    if s.tools.unavailable || (!s.tools.status.is_empty() && (more || s.input_panel is .Translate)) {
+    if s.tools.unavailable || (!s.tools.status.is_empty() && (s.input_panel is .More | .Annotation | .ClearMarks | .CopyMarks | .Translate)) {
         caption(p,mut v,"write_status",if s.tools.unavailable { "无法读取写作设置" } else { s.tools.status })
     }
 }

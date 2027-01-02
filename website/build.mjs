@@ -1,5 +1,5 @@
 // [INPUT]: 读取官网模板、可选的本地介绍片、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 网页与文本下载入口共用 Windows 签名提示。导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 网页与文本共用 Windows 签名提示和选中改写说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {existsSync,readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -48,7 +48,7 @@ export function render(manifest,out) {
     ['Windows 版怎么开始听写？','在 Windows 10 或 11 的 x64 电脑上安装 EXE，允许桌面应用使用麦克风。打开记事本，按住右 Ctrl 说话，松开输入。SenseVoice 随安装包提供，普通听写可以断网使用。关闭设置窗口后，单击托盘里的 V 可重新打开。'],
     ...(enhanced?[
       ['Windows 版怎么更新？','1.1.1 需要先从托盘退出 Voco，手动安装到原目录。增量包会复用原有模型，首次安装或模型有变请下载完整包。1.1.2 起默认启动时和每 6 小时检查一次，验证更新清单签名后自动下载，退出时安装。增量下载或校验失败会改下完整包。在「关于」可检查更新、关闭自动下载、跳过或立即重启。'],
-      ['Windows 版的快捷键有哪些？','听写时按 Tab 收纳，Esc 取消。Alt + R 朗读，可在「朗读」里改键。在「输入方式 → 写作快捷键」按需开启 Ctrl + Alt + E 改写选文或续改上一句、Ctrl + Alt + T 翻译输入、Ctrl + Alt + Y 预览选文翻译、Ctrl + Alt + V 重贴。改写和翻译要先配置 AI。'],
+      ['Windows 版的快捷键有哪些？','听写时按 Tab 收纳，Esc 取消。Alt + R 朗读，可在「朗读」里改键。在「输入方式 → 写作快捷键」按需开启 Ctrl + Alt + E 改写选文、Ctrl + Alt + T 翻译输入、Ctrl + Alt + Y 预览选文翻译、Ctrl + Alt + V 重贴。改写和翻译要先配置 AI。'],
       ['Windows 上怎么用收纳篮和标注？','在任一屏幕右边缘稍停，单击篮子展开。按住一条文字拖出，或拖动「全部复制」按收纳顺序插入所有文字。双击语音标注改字，按 Enter 保存，右键换色或切换箭头。'],
       ['Windows 上可以离线听写和朗读吗？','安装包自带 SenseVoice，另可下载 TinyASR 中文、英文或 Whisper tiny 或 small。默认用 Windows 系统语音朗读，也可试听并启用云端音色。云端朗读会发送正文。本机 AI 工具是否联网取决于工具配置。']
     ]:[['Windows 版的快捷键有哪些？','听写时按 Tab 收纳本句，按 Esc 取消。Alt + R 使用系统音色朗读选中文字。需要改写、翻译或重贴时，在「输入方式 → 写作快捷键」分别开启 Ctrl + Alt + E、T 或 V。改写和翻译需要配置 AI 服务。']])

@@ -1,0 +1,122 @@
+// [INPUT]: 使用两端实际布局、配置编解码、FakeShell 和合成点击。
+// [OUTPUT]: 验证所有物理键的分流、冲突、关闭与默认值。
+// [POS]: 无头测试不写用户配置，不向系统发送按键。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+test "同键单按和双击共存，重复绑定与双击听写冲突" {
+    let cfg = voco.config.AppConfig {}
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        voco.reset_input_keys(mut cfg,platform)
+        let mark = voco.annotation_trigger(cfg,platform)
+        let key = voco.current_trigger(cfg.hotkey_trigger,platform)
+        assert(voco.double_trigger(cfg,platform,.ClearMarks) == mark)
+        assert(voco.double_trigger(cfg,platform,.CopyMarks) == key)
+        assert(voco.key_conflict(cfg,platform,.Keyboard,key,false).is_empty())
+        assert(voco.key_conflict(cfg,platform,.Keyboard,key,true).contains("截图"))
+        assert(voco.key_conflict(cfg,platform,.Annotation,key,false).contains("听写"))
+        assert(voco.key_conflict(cfg,platform,.Keyboard,mark,false).contains("标注"))
+        assert(voco.key_conflict(cfg,platform,.CopyMarks,mark,false).contains("清屏"))
+        assert(voco.key_conflict(cfg,platform,.ClearMarks,key,false).contains("截图"))
+        assert(voco.key_conflict(cfg,platform,.ClearMarks,.Off,false).is_empty())
+        cfg.hotkey_lock_mode = "double"
+        voco.normalize_keys(mut cfg,platform)
+        assert(cfg.shot_hotkey == "off")
+        assert(voco.key_conflict(cfg,platform,.CopyMarks,key,false).contains("双击听写"))
+        cfg.clear_hotkey = "left_shift"
+        cfg.shot_hotkey = "left_shift"
+        cfg.annotation_hotkey = cfg.hotkey_trigger.clone()
+        voco.normalize_keys(mut cfg,platform)
+        assert(cfg.shot_hotkey == "off" && cfg.annotation_hotkey == "off")
+        let parsed = voco.config.decode_json(voco.config.encode_json(cfg))
+        assert(parsed.shot_hotkey == "off" && parsed.clear_hotkey == "left_shift")
+    }
+}
+
+test "最窄窗口明暗主题的标注键盘可选择左右键，关闭与重置可见" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        s.platform = platform
+        voco.reset_input_keys(mut s.cfg,platform)
+        for theme in ["light","dark"] {
+            s.cfg.theme = theme.clone()
+            for panel in [voco.InputPanel.Annotation,.CopyMarks,.ClearMarks] {
+                s.input_panel = panel
+                let id = if panel is .Annotation { "annotation" } else if panel is .CopyMarks { "copy_annotation_shot" } else { "clear_annotations" }
+                scene.invalidate()
+                let _ = scene.step_with(s,mut shell,text,draw)
+                let field = base.child("${id}_keys")
+                let row = field.child("keys")
+                assert(scene.rect_of(field.child("options").child("off")) is .Some(_))
+                assert(scene.rect_of(base.child("restore").child("reset")) is .Some(_))
+                for name in ["annotation","clear_annotations","copy_annotation_shot"] {
+                    let .Some(a) = scene.rect_of(base.child(name).child("label")) else { assert(false); return }
+                    let .Some(b) = scene.rect_of(base.child(name).child("value")) else { assert(false); return }
+                    assert(a.x+a.w+6.0 <= b.x && b.x+b.w <= 704.0)
+                }
+                for cap in ["fn","ls","rs","lc","rc","la","ra","lo","ro","lm","rm"] {
+                    let shown = if cap == "la" || cap == "ra" { platform is .Windows }
+                        else if cap == "lc" || cap == "rc" || cap == "ls" || cap == "rs" { true } else { platform is .Mac }
+                    assert((scene.rect_of(row.child(cap)) is .Some(_)) == shown)
+                    if scene.rect_of(row.child(cap)) is .Some(r) {
+                        assert(r.x >= 162.0 && r.x+r.w <= 704.0 && r.w >= 42.0)
+                    }
+                }
+                if panel is .Annotation {
+                    let .Some(r) = scene.rect_of(row.child("rs")) else { assert(false); return }
+                    let x = r.x+r.w*0.5
+                    let y = r.y+r.h*0.5
+                    let tape = ui.Tape { steps: [ui.Input.Move { x,y }, ui.Input.Down { x,y }, ui.Input.Up { x,y }] }
+                    s.cfg.annotation_hotkey = "off"
+                    let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                        if msg is .SetMarkKey(.Annotation,key) { state.cfg.annotation_hotkey = key.id() }
+                        move cmds
+                    })
+                    assert(s.cfg.annotation_hotkey == "right_shift")
+                }
+            }
+        }
+    }
+}
+
+test "两端三个选择器分别发送自己的按键，展开时也可直接收起更多快捷键" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(840.0,900.0)
+    let s = voco.AppState { has_mic: true, has_ax: true }
+    let base = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        s.platform = platform
+        for panel in [voco.InputPanel.Annotation,.CopyMarks,.ClearMarks] {
+            voco.reset_input_keys(mut s.cfg,platform)
+            s.input_panel = panel
+            let id = if panel is .Annotation { "annotation" } else if panel is .CopyMarks { "copy_annotation_shot" } else { "clear_annotations" }
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let row = base.child("${id}_keys").child("keys")
+            let .Some(r) = scene.rect_of(row.child("ls")) else { assert(false); return }
+            let .Some(m) = scene.rect_of(base.child("other_keys")) else { assert(false); return }
+            let x = r.x+r.w*0.5
+            let y = r.y+r.h*0.5
+            let a = m.x+m.w*0.5
+            let b = m.y+m.h*0.5
+            let tape = ui.Tape { steps: [
+                ui.Input.Move { x,y }, ui.Input.Down { x,y }, ui.Input.Up { x,y },
+                ui.Input.Move { x:a,y:b }, ui.Input.Down { x:a,y:b }, ui.Input.Up { x:a,y:b }
+            ] }
+            let _ = tape.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+                if msg is .SetMarkKey(target,key) {
+                    assert(target == state.input_panel)
+                    state.key_notice = key.id()
+                } else if msg is .OpenInputPanel(next) { state.input_panel = next }
+                move cmds
+            })
+            assert(s.key_notice == "left_shift" && s.input_panel is .Closed)
+            s.key_notice = ""
+        }
+    }
+}

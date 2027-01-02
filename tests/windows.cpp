@@ -1,6 +1,6 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证词对空格与标点容错。删除最新记录保留失败录音。
-// 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
+// [OUTPUT]: 验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../Native/windows/voco.cpp"
@@ -55,6 +55,20 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
+    RAWKEYBOARD stroke{};
+    stroke.VKey = VK_CONTROL;
+    check(physicalKey(stroke) == 9, "left Ctrl");
+    stroke.Flags = RI_KEY_E0 | RI_KEY_BREAK;
+    check(physicalKey(stroke) == 4, "right Ctrl release");
+    stroke.VKey = VK_MENU;
+    check(physicalKey(stroke) == 13, "right Alt");
+    stroke.Flags = 0;
+    check(physicalKey(stroke) == 12, "left Alt");
+    stroke.VKey = VK_SHIFT;
+    stroke.MakeCode = 0x36;
+    check(physicalKey(stroke) == 11, "right Shift");
+    stroke.MakeCode = 0x2a;
+    check(physicalKey(stroke) == 10, "left Shift");
     SetConsoleOutputCP(CP_UTF8);
     OleInitialize(nullptr);
     fs::path dir = argv[1];
@@ -259,6 +273,8 @@ int wmain(int argc, wchar_t** argv) {
     current.focus = nullptr;
     check(!paste("wrong"), "changed focus blocks delivery");
     current.focus = edit;
+    cfg.learn = false;
+    cfg.writing["edit"] = true;
     check(paste(zh), "send Unicode to independent process");
     pump(500);
     wchar_t actual[5000]{};
@@ -266,15 +282,15 @@ int wmain(int argc, wchar_t** argv) {
     if (utf(actual) != zh)
         cout << "expected=" << zh << " actual=" << utf(actual) << endl;
     check(utf(actual) == zh, "exact text in external control");
-    check(previousSentence(edit, edit), "validate original caret and inserted text");
-    current.continuation = true;
+    check(!recent.focus, "rewrite shortcut alone never tracks delivered text");
     current.selection = zh;
-    check(paste("Voko"), "continue last sentence");
-    current.continuation = false;
+    check(!paste("Voko"), "caret alone cannot replace a previous sentence");
     current.selection.clear();
+    cfg.learn = true;
+    SendMessageW(edit, EM_SETSEL, 0, -1);
+    check(paste("Voko") && recent.focus == edit, "learn from explicit replacement");
     SendMessageW(edit, EM_SETSEL, 0, -1);
     SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"Voco");
-    check(!previousSentence(edit, edit), "never rewrite changed text");
     auto now = GetTickCount64();
     observeEdit(now);
     observeEdit(now + 1700);
