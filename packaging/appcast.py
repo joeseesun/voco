@@ -47,7 +47,7 @@ def snapshot(app):
 
 def validate(app, arch):
     run('codesign', '--verify', '--deep', '--strict', '-R',
-        'anchor apple generic and certificate leaf[subject.OU] = "BRCU3DPFH4"', app)
+        '=anchor apple generic and certificate leaf[subject.OU] = "BRCU3DPFH4"', app)
     check(metadata(app)['CFBundleIdentifier'] == ACCOUNT, '应用标识不符')
     check(run('lipo', '-archs', app / 'Contents/MacOS/Voco') == arch, '架构不符')
     check(not (app / 'Contents/Frameworks/libneutts.dylib').exists(), '不发布本机定制版')
