@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前会话的配置来源和设置草稿。
-// [OUTPUT]: 遵守仅本机处理偏好。区分临时偏好和持久设置。提交成功才切换代理、启动项和恢复策略。
+// [OUTPUT]: 联动长听写保护和保留开关。遵守仅本机处理偏好。区分临时偏好和持久设置。提交成功才切换代理、启动项和恢复策略。
 // [POS]: 供设置消息和原生事件共用。磁盘读写留给 config。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco

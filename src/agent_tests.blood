@@ -1,5 +1,5 @@
 // [INPUT]: 使用临时用户目录、合成听写和实际原生桥。
-// [OUTPUT]: 授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
+// [OUTPUT]: 验证本机模式拒绝历史查询和文本请求。授权页使用模型与连接入口。验证默认拒绝、两种授权、原稿配对和词对预览。可供外部进程联调。
 // [POS]: 只在 Blood 测试进程中启动接口，不打开窗口或采集音频。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco

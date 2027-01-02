@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
-// [OUTPUT]: 按应用控制原话保留。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [OUTPUT]: 配置按应用暂停。按应用控制原话保留。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
 // [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
