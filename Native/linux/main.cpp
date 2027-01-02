@@ -180,7 +180,8 @@ void stop(bool abort) {
     discard=abort;
     recording=false;
     finishing=true;
-    if (capture) g_subprocess_send_signal(capture,SIGTERM);
+    if (capture && !discard) g_subprocess_send_signal(capture,SIGTERM);
+    else if (capture) g_subprocess_force_exit(capture);
     if (abort) gtk_widget_hide(hud);
     else label(caption,"正在转写…");
     label(status,abort?"正在取消…":"正在转写…");
@@ -428,6 +429,12 @@ int command(GApplication *application,GApplicationCommandLine *cmd,gpointer) {
     auto **argv=g_application_command_line_get_arguments(cmd,&count);
     string arg=count==2?argv[1]:"";
     g_strfreev(argv);
+    if (!g_application_command_line_get_is_remote(cmd) &&
+        (arg=="--status" || arg=="--cancel" || arg=="--quit")) {
+        if (arg=="--status") g_application_command_line_print(cmd,"stopped\n");
+        g_application_quit(application);
+        return 0;
+    }
     if (arg=="--status") g_application_command_line_print(cmd,"%s\n",recording?"recording":finishing?"processing":"idle");
     else if (arg=="--toggle") toggle(true);
     else if (arg=="--cancel") stop(true);
