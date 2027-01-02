@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生 C 接口、事件队列、LocalEngine 和 AiHttpRequest。
-// [OUTPUT]: 按事件 36 的编号传回预览请求。打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [OUTPUT]: 桥接 Windows 本机模型发现和独立 WAV 测试。按事件 36 的编号传回预览请求。打开原生设备菜单。同步设备及预览偏好，接收事件 35。按顺序传递标注、清屏和截图键。分离最新录音和失败录音。校验编辑后的短词。桥接 桌面更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
 // [POS]: 连接设置、标注、收纳与原生窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.bridge
@@ -41,6 +41,7 @@ pub const EV_CRISP_JSON: i32 = 33
 pub const EV_UPDATER: i32 = 34
 pub const EV_INPUT: i32 = 35
 pub const EV_LIVE_POLISH: i32 = 36
+pub const EV_ASR_TEST: i32 = 37
 
 pub extern service VocoMac {
     fn shelf_open() = "voco_shelf_open"
@@ -160,6 +161,9 @@ pub extern service VocoMac {
     fn update_action(action: i32) = "voco_update_action"
     fn open_url(url: std.ffi.CStr) = "voco_open_url"
     fn reveal_app() = "voco_reveal_app"
+    fn scan_asr_files(recent: std.ffi.CStr, @ptr out: [u8], cap: i32) -> i32 = "voco_scan_asr_files"
+    fn pick_asr_model(@ptr out: [u8], cap: i32) -> i32 = "voco_pick_asr_model"
+    fn test_asr(ticket: i32, profile: std.ffi.CStr, terms: std.ffi.CStr) -> i32 = "voco_test_asr"
     fn pick_executable(@ptr out_path: [u8], out_cap: i32) -> i32 = "voco_pick_executable"
     fn set_launch_at_login(enabled: i32) = "voco_set_launch_at_login"
     fn set_app_icon(png_path: std.ffi.CStr) -> i32 = "voco_set_app_icon"
@@ -269,6 +273,29 @@ pub fn list_dir_files(dir_path: str) -> str needs { VocoMac } {
         n = VocoMac.list_dir_files(cs, buf.view_of(), 32_768)
     }
     buf_to_str(buf.view_of(), n)
+}
+
+pub fn scan_asr_files(recent: Vec<str>) -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(65_536, 0)
+    let n = 0i32
+    with_cstr(std.json.encode(recent)) { paths =>
+        n = VocoMac.scan_asr_files(paths, buf.view_of(), 65_536)
+    }
+    buf_to_str(buf.view_of(), n)
+}
+
+pub fn pick_asr_model() -> str needs { VocoMac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let n = VocoMac.pick_asr_model(buf.view_of(), 4096)
+    buf_to_str(buf.view_of(), n)
+}
+
+pub fn test_asr(ticket: i32, profile: str, terms: str) -> bool needs { VocoMac } {
+    let started = false
+    with_cstr(profile) { p =>
+        with_cstr(terms) { t => started = VocoMac.test_asr(ticket, p, t) != 0 }
+    }
+    started
 }
 
 pub fn pick_executable() -> str needs { VocoMac } {

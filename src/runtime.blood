@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
+// [OUTPUT]: 隔离 Windows 试识别回执，向 Qwen3-ASR 传入常用词。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -311,6 +311,10 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             b_buf = Vec.filled((-kind).to_u64(), 0)
             continue
         }
+        if kind == voco.bridge.EV_ASR_TEST {
+            finish_external_test(mut s.external, int_v, event_text(a_buf), event_text(b_buf))
+            continue
+        }
         if kind == voco.bridge.EV_LIVE_POLISH {
             let ctx = voco.core.app_context_category(event_text(b_buf))
             if preview_mode(s) == 2 && ctx != "code" {
@@ -515,7 +519,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             if mid == "sensevoice-builtin" {
                 finish_sensevoice(mut s, int_v, detail)
             } else if int_v == 1 {
-                s.local_asr_models = voco.local_asr.scan_local_asr_models(s.sv_ready)
+                refresh_local_models(mut s)
                 let activated = for i in 0..s.local_asr_models.len() {
                     let m = s.local_asr_models[i]
                     if m.id == mid && m.ready {
@@ -565,8 +569,12 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                         break
                     }
                 }
+                let words = if eng == "qwen3" && s.platform is .Windows {
+                    runner = external_profile(mpath, s.cfg.asr_exe, s.cfg.asr_extra)
+                    external_terms(s.cfg.asr_terms)
+                } else { s.cfg.asr_terms.clone() }
                 let local = voco.bridge.LocalEngine { engine: eng, model_path: mpath, runtime_dir: runner }
-                voco.bridge.local_asr_transcribe_async(int_v, local, s.cfg.dictation_lang, s.cfg.asr_terms, fallback_txt)
+                voco.bridge.local_asr_transcribe_async(int_v, local, s.cfg.dictation_lang, words, fallback_txt)
             } else {
                 start_cloud_asr(s, int_v)
             }

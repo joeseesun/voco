@@ -1,5 +1,5 @@
 // [INPUT]: 读取 SenseVoice 就绪状态、本机模型目录、文件名、运行库和音频。
-// [OUTPUT]: Windows 列出 SenseVoice、TinyASR 与 Whisper。提供离线模型列表与转写结果。拒绝截断的 JSON 和无效 UTF-8。将已移除的模型选择迁回 SenseVoice。
+// [OUTPUT]: Windows 列出内置模型。外部模型由 windows_asr 追加。提供离线模型列表与转写结果。拒绝截断的 JSON 和无效 UTF-8。将已移除的模型选择迁回 SenseVoice。
 // [POS]: 为语音识别页查找可用模型，原生层调用本机程序。本层解析全部转写段。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.local_asr
@@ -176,7 +176,7 @@ fn catalog_specs() -> Vec<CatalogSpec> {
     ]
 }
 
-fn parse_u64_digits(s: str) -> u64 {
+pub fn parse_u64_digits(s: str) -> u64 {
     let acc = 0u64
     let t = s.trim()
     for i in 0..t.len() {

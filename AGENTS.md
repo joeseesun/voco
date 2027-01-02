@@ -2,7 +2,7 @@
 
 Blood 0.0.30 + ui.app + Objective-C/C + TinyASR + Pokka 1.0.8 + 可选 NeuTTS 2.0.1。
 Mac 构建支持 arm64 和 x86_64。公开包只含 Pokka 本机朗读库。Apple Silicon 本机构建可加入 NeuTTS。
-Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice、TinyASR 和 Whisper 离线转写。SAPI 与已启用的云服务按段朗读。
+Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice、TinyASR、Whisper 和自选 Qwen3-ASR 离线转写。SAPI 与已启用的云服务按段朗读。
 
 ## 多任务并行开发
 
@@ -142,6 +142,9 @@ Windows 使用 WM_INPUT 区分左右键，使用 GDI 复制标注所在屏。
 外部识别在后台使用单次私有目录。
 Antigravity 按需读取可用模型和思考深度。
 Windows 校验更新清单签名。默认后台下载，退出安装。
+Windows 扫描常见目录与最近选用的模型目录。
+扫描仅列出候选。用户指定 EXE 后可用 WAV 测试。
+启用后才将本句录音和常用词交给该程序。失败不转云端。
 Windows 预装 SenseVoice Small。Mac 首次启动后台下载。
 下载期间默认使用 Apple 听写。
 模型与词表校验后存入应用支持目录。
