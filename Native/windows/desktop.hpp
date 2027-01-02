@@ -48,11 +48,12 @@ static string selected() {
     SysFreeString(text);
     return value;
 }
+#include "revision.hpp"
 static bool paste(const string& text) {
     if (!validTarget(current.target, current.focus) || down(VK_MENU) || down(VK_CONTROL) || down(VK_LWIN) ||
         down(VK_RWIN))
         return false;
-    if (!current.selection.empty() && selected() != current.selection)
+    if (!current.continuation && !current.selection.empty() && selected() != current.selection)
         return false;
     // 原生编辑框直接替换当前选区，避免输入法重解释 Unicode 按键。
     wchar_t name[128]{};
@@ -70,10 +71,11 @@ static bool paste(const string& text) {
         }
         if (!validTarget(current.target, current.focus))
             return false;
-        DWORD_PTR result = 0;
-        return SendMessageTimeoutW(current.focus, EM_REPLACESEL, TRUE, (LPARAM)input.c_str(),
-                                   SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &result) != 0;
+        return replaceEdit(input);
     }
+    if (current.continuation)
+        return false;
+    recent = {};
     vector<INPUT> actions;
     for (auto ch : wide(text)) {
         if (ch == L'\r')
@@ -224,40 +226,7 @@ static int menuChoice(HMENU menu) {
     PostMessageW(mainWindow, WM_NULL, 0, 0);
     return choice;
 }
-static void showShelf() {
-    auto menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING | (cfg.collect ? MF_CHECKED : 0), 1, L"连续收纳");
-    AppendMenuW(menu, basket.empty() ? MF_GRAYED : MF_STRING, 2, L"复制全部");
-    AppendMenuW(menu, basket.empty() ? MF_GRAYED : MF_STRING, 3, L"清空收纳篮");
-    for (size_t i = 0; i < basket.size(); i++) {
-        auto item = CreatePopupMenu();
-        AppendMenuW(item, MF_STRING, 100 + 2 * i, L"复制");
-        AppendMenuW(item, MF_STRING, 101 + 2 * i, L"删除");
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)item, wide(basket[i]).substr(0, 42).c_str());
-    }
-    int action = menuChoice(menu);
-    if (action == 1)
-        emit(VOCO_EV_SHELF_TOGGLE);
-    if (action == 2) {
-        string all;
-        for (auto& v : basket) {
-            if (!all.empty())
-                all += "\r\n\r\n";
-            all += v;
-        }
-        voco_clipboard_set(all.c_str());
-    }
-    if (action == 3 &&
-        MessageBoxW(mainWindow, L"清空所有收纳内容？", L"Voco", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
-        emit(VOCO_EV_SHELF_CLEAR, "", "", int(basket.size()));
-    if (action >= 100 && size_t((action - 100) / 2) < basket.size()) {
-        int idx = (action - 100) / 2;
-        if (action % 2)
-            emit(VOCO_EV_SHELF_REMOVE, "", "", idx);
-        else
-            voco_clipboard_set(basket[idx].c_str());
-    }
-}
+#include "shelf.hpp"
 static void trayMenu() {
     auto menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"打开 Voco 设置");
@@ -304,8 +273,12 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     start.bundle = utf(executable(start.target).filename());
     if (rewrite) {
         start.selection = selected();
+        if (start.selection.empty() && previousSentence(start.target, start.focus)) {
+            start.continuation = true;
+            start.selection = utf(recent.text);
+        }
         if (start.selection.empty()) {
-            toast("请在支持读取选区的应用中选中文字");
+            toast("请选中文字，或在输入后 30 秒内将光标留在原句末尾");
             return;
         }
     }
@@ -331,6 +304,44 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
                         : "正在听写 · Esc 取消",
           0);
 }
+static void translateSelection() {
+    if (current.phase != Session::Idle)
+        return;
+    Session s;
+    s.target = GetForegroundWindow();
+    s.focus = focusOf(s.target);
+    s.bundle = utf(executable(s.target).filename());
+    s.selection = selected();
+    if (s.selection.empty()) {
+        toast("请在支持读取选区的应用中选中文字");
+        return;
+    }
+    s.translation = true;
+    s.preview = true;
+    s.phase = Session::Waiting;
+    s.id = ++generation;
+    s.began = GetTickCount64();
+    s.deadline = s.began + 45000;
+    voco_tts_stop();
+    current = move(s);
+    toast("正在翻译选文…", 0);
+    emit(VOCO_EV_RENDER, current.selection, renderInstruction(), current.id);
+}
+static void previewTranslation(const string& text) {
+    current.deadline = 0;
+    auto msg = wide(text + "\n\n选择“是”替换原选文，选择“否”复制译文。");
+    int action =
+        MessageBoxW(nullptr, msg.c_str(), L"Voco · 译文预览", MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_TOPMOST);
+    ShowWindow(hud, SW_HIDE);
+    if (action == IDNO)
+        voco_clipboard_set(text.c_str());
+    if (action == IDYES && !paste(text)) {
+        if (MessageBoxW(nullptr, L"原选区已变化或无法核验。复制译文？", L"Voco", MB_OKCANCEL | MB_TOPMOST) ==
+            IDOK)
+            voco_clipboard_set(text.c_str());
+    }
+    current = {};
+}
 struct Gesture {
     bool key = false, mark = false, mouse = false, left = false, tab = false, esc = false;
     bool hold = false, drag = false, skip = false;
@@ -348,9 +359,9 @@ static DWORD lastInput() {
 static void writingHotkeys() {
     if (!mainWindow)
         return;
-    const char* names[] = {"edit", "voice", "paste"};
-    const char keys[] = "ETV";
-    for (int i = 0; i < 3; i++) {
+    const char* names[] = {"edit", "voice", "paste", "selection"};
+    const char keys[] = "ETVY";
+    for (int i = 0; i < 4; i++) {
         UnregisterHotKey(mainWindow, 43 + i);
         if (cfg.writing.contains(names[i]) && cfg.writing[names[i]] == true &&
             !RegisterHotKey(mainWindow, 43 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, keys[i]))
@@ -363,6 +374,7 @@ static bool trigger(int k) {
 static void tick() {
     audioTick();
     ULONGLONG now = GetTickCount64();
+    observeEdit(now);
     if (current.deadline && now >= current.deadline) {
         if (current.phase == Session::Ready) {
             current = Session{};
@@ -383,6 +395,11 @@ static void tick() {
          esc = (speaking || current.phase != Session::Idle) && down(VK_ESCAPE);
     POINT pos{};
     GetCursorPos(&pos);
+    shelfTick(pos, now, left, shelf.open && down(VK_ESCAPE));
+    if (shelf.hit >= 0 || shelf.busy || WindowFromPoint(pos) == shelf.window) {
+        left = false;
+        g.leftAt = now;
+    }
     DWORD stamp = (key || mark) ? lastInput() : 0;
     if (esc && !g.esc && speaking)
         voco_tts_stop();
@@ -402,7 +419,12 @@ static void tick() {
                 current = Session{};
             } else {
                 current.collect = true;
-                toast("本句将存入收纳篮", 0);
+                current.selection.clear();
+                current.continuation = false;
+                if (current.phase == Session::Recording)
+                    submit();
+                else
+                    toast("本句将存入收纳篮", 0);
             }
         } else if (current.phase == Session::Ready) {
             if (!left && g.left) {
@@ -506,7 +528,7 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
             trayMenu();
         return 0;
     }
-    if (msg == WM_HOTKEY && wp >= 42 && wp <= 45) {
+    if (msg == WM_HOTKEY && wp >= 42 && wp <= 46) {
         gesture.skip = true;
         gesture.markPressed = false;
         if (wp == 42)
@@ -519,6 +541,8 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
             else
                 beginRecording(false, true, wp == 43, wp == 44);
         }
+        if (wp == 46)
+            translateSelection();
         if (wp == 45 && !lastFinal.empty() && current.phase == Session::Idle) {
             current.target = GetForegroundWindow();
             current.focus = focusOf(current.target);
@@ -553,6 +577,7 @@ static void initDesktop() {
     uiFont = CreateFontW(-18, 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                          L"Microsoft YaHei UI");
     hud = panel();
+    initShelf();
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     SetWindowSubclass(mainWindow, handleWindow, 1, 0);
     installTray();
@@ -564,7 +589,7 @@ static void shutdownDesktop() {
     endMic();
     if (mainWindow) {
         KillTimer(mainWindow, 8652);
-        for (int i = 42; i <= 45; i++)
+        for (int i = 42; i <= 46; i++)
             UnregisterHotKey(mainWindow, i);
         RemoveWindowSubclass(mainWindow, handleWindow, 1);
     }
@@ -574,6 +599,8 @@ static void shutdownDesktop() {
         DestroyIcon(appIcon);
     for (auto w : marks)
         DestroyWindow(w);
+    if (shelf.window)
+        DestroyWindow(shelf.window);
     if (hud)
         DestroyWindow(hud);
     if (uiFont)

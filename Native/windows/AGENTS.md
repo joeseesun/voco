@@ -8,6 +8,8 @@
 - models.hpp 校验 Whisper 归档。向用户目录安装两个档位。
 - process.hpp 仅直接启动绝对路径的 EXE。限制子进程、时间和输出。
 - speech.hpp 用 WinMM 录制 PCM。由 Sherpa ONNX 或已选云服务转写。核对会话后交付。
+- shelf.hpp 显示可移位的浮窗。只绘制可见行。OLE 拖出不动剪贴板。
+- revision.hpp 仅核验原编辑框的本句范围。稳定改词后回传词对。
 - desktop.hpp 绑定 Blood 窗口。显示托盘、标注和浮窗。核对焦点后调用原生编辑框接口或发送 Unicode。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

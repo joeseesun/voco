@@ -337,14 +337,15 @@ void voco_retry_failed(int index) {
 }
 static void cancel() {
     endMic();
-    if (current.phase != Session::Ready)
+    if (current.phase != Session::Ready && !current.preview)
         audio.clear();
     current = Session{};
     voco_preview_sound(2);
     toast("已取消", 950);
 }
 static void fail(const string& msg) {
-    saveFailed();
+    if (!current.preview)
+        saveFailed();
     current = Session{};
     toast(msg);
 }
@@ -419,6 +420,14 @@ int voco_accept_draft(int id, const char* text, int proofread) {
 void voco_complete_ai_for_session(int id, const char* text, const char* error) {
     if (id != current.id || current.phase != Session::Waiting)
         return;
+    if (current.preview) {
+        if (!*text) {
+            current = {};
+            toast(*error ? error : "翻译失败");
+        } else
+            previewTranslation(text);
+        return;
+    }
     if (!*text) {
         fail(*error ? error : "未能完成改写");
         return;

@@ -35,6 +35,10 @@ static string probeVoice(fs::path file, const string& language) {
     return text;
 }
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && wstring(argv[1]) == L"--echo") {
+        cout << utf(argv[2]);
+        return 0;
+    }
     if (argc > 1 && wstring(argv[1]) == L"--edit") {
         HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_VISIBLE | WS_OVERLAPPEDWINDOW | ES_MULTILINE, 40, 40,
                                     740, 260, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -46,7 +50,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
     SetConsoleOutputCP(CP_UTF8);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    OleInitialize(nullptr);
     fs::path dir = argv[1];
     check(voco_sensevoice_ready(), "model and tokens");
     auto zh = probeVoice(dir / L"zh.wav", "zh");
@@ -55,6 +59,9 @@ int wmain(int argc, wchar_t** argv) {
     check(fetchModel("tiny", 1), "verified Whisper download");
     check(wide(decode(audio, "en", "tiny")).size() > 3, "Whisper English inference");
     activeDownload = 0;
+    check(events.size() == 2 && events.front().kind == VOCO_EV_DL_PROGRESS && events.back().id == 90,
+          "model progress isolated");
+    events.clear();
     error_code ec;
     fs::remove_all(modelHome() / L"tiny", ec);
     fs::remove(modelHome(), ec);
@@ -106,6 +113,51 @@ int wmain(int argc, wchar_t** argv) {
           "final and original");
     check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_SHELF_ADD && string(a) == "测试终稿",
           "shelf delivery");
+    string result;
+    wstring words = L"带 空格 \"引号\" & %PATH% \\";
+    check(runExe(executable(), {L"--echo", words}, result, 5) && result == utf(words),
+          "direct CLI literal arguments");
+    check(!runExe(L"tool.cmd", {}, result, 1), "no shell wrappers");
+    check(passages(L"第一段\n第二段").size() == 2, "reader paragraphs");
+    string link;
+    check(voiceData("doubao", R"({"code":0,"data":"AQI="})", link).size() == 46, "Doubao PCM header");
+    check(voiceData("minimax", R"({"base_resp":{"status_code":0},"data":{"audio":"494433"}})", link) == "ID3",
+          "MiniMax hex");
+    check(voiceData("qwen", R"({"output":{"audio":{"data":"YWJj"}}})", link) == "abc", "Qwen inline audio");
+    check(
+        voicePost(Json{{"engine", "deepseek"}, {"url", "https://example.invalid"}}, "hello", "").url.empty(),
+        "reject missing voice key");
+    check(voicePost(Json{{"engine", "mimo"}, {"url", "https://example.invalid"}}, "中文", "test")
+                  .body.at("messages")
+                  .at(1)
+                  .at("content") == "中文",
+          "MiMo voice payload");
+    basket = {"甲", "乙", "丙"};
+    check(shelfText(-1) == "甲\r\n\r\n乙\r\n\r\n丙" && shelfIndex(0) == 2 && shelfText(1) == "乙",
+          "shelf display and chronological drag order");
+    check(atRight({-1920, 0, 0, 1080}, {-35, 123}, 36) && !atRight({-1920, 0, 0, 1080}, {-37, 99}, 36),
+          "negative monitor edge");
+    auto seq = GetClipboardSequenceNumber();
+    auto obj = textObject(shelfText(-1));
+    FORMATETC fmt{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM med{};
+    check(obj && SUCCEEDED(obj->GetData(&fmt, &med)), "OLE text data");
+    auto str = (wchar_t*)GlobalLock(med.hGlobal);
+    check(str && utf(str) == shelfText(-1) && seq == GetClipboardSequenceNumber(),
+          "drag leaves clipboard untouched");
+    GlobalUnlock(med.hGlobal);
+    ReleaseStgMedium(&med);
+    obj.Reset();
+    cfg.learn = true;
+    learnPair(L"今天用维可听写", L"今天用Voco听写");
+    check(events.size() == 1 && events.front().kind == VOCO_EV_LEARN && events.front().a == "维可" &&
+              events.front().b == "Voco",
+          "learn short proper noun");
+    events.clear();
+    learnPair(L"not", L"now");
+    learnPair(L"密码", L"Voco");
+    learnPair(L"输入", L"输入追加");
+    check(events.empty(), "reject sensitive and appended words");
     DWORD pid = 0;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
@@ -128,6 +180,21 @@ int wmain(int argc, wchar_t** argv) {
     if (utf(actual) != zh)
         cout << "expected=" << zh << " actual=" << utf(actual) << endl;
     check(utf(actual) == zh, "exact text in external control");
+    check(previousSentence(edit, edit), "validate original caret and inserted text");
+    current.continuation = true;
+    current.selection = zh;
+    check(paste("Voko"), "continue last sentence");
+    current.continuation = false;
+    current.selection.clear();
+    SendMessageW(edit, EM_SETSEL, 0, -1);
+    SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"Voco");
+    check(!previousSentence(edit, edit), "never rewrite changed text");
+    auto now = GetTickCount64();
+    observeEdit(now);
+    observeEdit(now + 1700);
+    check(events.size() == 1 && events.front().a == "Voko" && events.front().b == "Voco",
+          "edited range learns after debounce");
+    events.clear();
     SendMessageW(edit, EM_SETSEL, 0, -1);
     check(paste("第一行\nSecond"), "replace selection");
     SendMessageW(edit, WM_GETTEXT, 5000, (LPARAM)actual);
@@ -136,5 +203,5 @@ int wmain(int argc, wchar_t** argv) {
     check(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "independent editor exited");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    CoUninitialize();
+    OleUninitialize();
 }

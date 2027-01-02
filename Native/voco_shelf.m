@@ -1,6 +1,6 @@
 // [INPUT]: 读取 Blood 的收纳快照、显隐偏好和当前听写状态。使用本机私有文件写入接口。
-// [OUTPUT]: 逆序显示收纳条目。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
-// [POS]: 主线程驱动点击展开、拖动定位、原位唤出和开合动效。条目索引始终来自 Blood。
+// [OUTPUT]: 逆序按需显示收纳条目。原位切换置顶。支持单条与整篮拖出。整篮拖出和复制共用正序合并稿。
+// [POS]: 主线程优先保留指针下的按钮，分发单击与辅助点按。各屏右边缘按指针停留位置临时定位，拖动才保存位置。条目索引始终来自 Blood。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_shelf.h"
 #import "voco_shelf_handle.h"
@@ -16,7 +16,8 @@
 @end
 @implementation VocoFloatingPanel
 - (void)sendEvent:(NSEvent *)event {
-    if (event.type != NSEventTypeRightMouseDown) { [super sendEvent:event]; return; }
+    BOOL controlClick = event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl);
+    if (!controlClick && event.type != NSEventTypeRightMouseDown) { [super sendEvent:event]; return; }
     NSMenu *menu = [NSMenu new];
     [self.shelf appendVisibilityItemToMenu:menu];
     self.showingMenu = YES;
@@ -86,68 +87,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     }
 }
 
-// ==== 条目。单击与拖动只提交一种操作 ====
-@interface VocoShelfRowButton : VocoShelfButton <NSDraggingSource>
-@property(nonatomic,copy) NSString *text;
-@property(nonatomic) NSPoint origin;
-@property(nonatomic) BOOL trackingClick;
-@end
-
-@implementation VocoShelfRowButton
-- (void)mouseDown:(NSEvent *)event {
-    if (!self.enabled || !self.text.length) return;
-    self.origin = event.locationInWindow;
-    self.trackingClick = YES;
-    [self highlight:YES];
-}
-- (void)mouseUp:(NSEvent *)event {
-    if (!self.trackingClick) return;
-    self.trackingClick = NO;
-    [self highlight:NO];
-    if (NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds))
-        [self sendAction:self.action to:self.target];
-}
-- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
-    return NSDragOperationCopy;
-}
-- (NSImage *)dragPreview {
-    NSUInteger end;
-    [self.text getLineStart:NULL end:NULL contentsEnd:&end forRange:NSMakeRange(0,0)];
-    NSRange first = [self.text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,MIN(end,128))];
-    NSString *line = [self.text substringWithRange:first];
-    NSColor *fg = self.contentTintColor;
-    NSColor *bg = self.base.alphaComponent ? self.base : [NSColor colorWithCGColor:self.superview.layer.backgroundColor];
-    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName:fg, NSParagraphStyleAttributeName:style};
-    CGFloat width = MIN(246,MAX(72,ceil([line sizeWithAttributes:attrs].width)+44));
-    return [NSImage imageWithSize:NSMakeSize(width,38) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,0.5,0.5) xRadius:11 yRadius:11];
-        [bg setFill]; [path fill];
-        [[fg colorWithAlphaComponent:0.18] setStroke]; [path stroke];
-        NSImage *icon = [symbol(@"text.alignleft",13) imageWithSymbolConfiguration:
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[fg]]];
-        [icon drawInRect:NSMakeRect(11,12,14,14)];
-        [line drawInRect:NSMakeRect(32,10,width-42,18) withAttributes:attrs];
-        return YES;
-    }];
-}
-- (void)mouseDragged:(NSEvent *)event {
-    NSPoint point = event.locationInWindow;
-    if (!self.trackingClick || hypot(point.x-self.origin.x,point.y-self.origin.y) < 5) return;
-    self.trackingClick = NO;
-    [self highlight:NO];
-    // 交给拖放会话自己的粘贴板。取消或放下都不改系统剪贴板。
-    NSPasteboardItem *payload = [[NSPasteboardItem alloc] init];
-    [payload setString:self.text forType:NSPasteboardTypeString];
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:payload];
-    NSImage *preview = [self dragPreview];
-    NSPoint p = [self convertPoint:point fromView:nil];
-    [item setDraggingFrame:NSMakeRect(p.x-16,p.y-19,preview.size.width,preview.size.height) contents:preview];
-    [self beginDraggingSessionWithItems:@[item] event:event source:self];
-}
-@end
+#import "voco_shelf_list.h"
 
 // ==== 收纳篮 ====
 @interface VocoShelfPanel ()
@@ -155,8 +95,13 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 @property(nonatomic,strong) VocoFloatingPanel *edge;
 @property(nonatomic,weak) VocoShelfHandle *entryHandle;
 @property(nonatomic) VocoShelfEdgeState edgeState;
+@property(nonatomic,copy) NSArray<NSValue *> *rightStrips;
+@property(nonatomic) NSRect homeZone;
+@property(nonatomic) BOOL pendingEntry;
 @property(nonatomic,strong) NSScreen *screen;
 @property(nonatomic,strong) NSScrollView *list;
+@property(nonatomic,strong) VocoShelfRows *rows;
+@property(nonatomic,weak) VocoShelfButton *pinButton;
 @property(nonatomic,copy) NSArray<NSString *> *items;
 @property(nonatomic,strong) NSTextField *hint;
 @property(nonatomic,strong) VocoShelfButton *clearButton;
@@ -175,6 +120,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 @property(nonatomic) NSUInteger arrival;
 @property(nonatomic) BOOL arrived;
 @property(nonatomic,copy) NSDictionary *position;
+@property(nonatomic,strong) NSValue *revealPoint;
 @property(nonatomic,strong) CADisplayLink *motion;
 @property(nonatomic) CFTimeInterval began;
 @property(nonatomic) BOOL firstFrame;
@@ -221,6 +167,17 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
 - (NSColor *)card { return ink(self.dark ? 0x202020 : 0xffffff); }
 - (NSColor *)contrast { return self.dark ? NSColor.blackColor : NSColor.whiteColor; }
 - (NSColor *)pressed { return ink(self.dark ? 0xd4d4d4 : 0x343434); }
+// 屏幕布局由系统通知失效。常规采样不查询 NSScreen 列表与 Dock 留白。
+- (BOOL)atRightEdge:(NSPoint)point {
+    if (!_rightStrips) {
+        NSMutableArray *strips = [NSMutableArray array];
+        for (NSScreen *screen in NSScreen.screens)
+            [strips addObject:[NSValue valueWithRect:shelfRightStrip(screen.frame)]];
+        _rightStrips = strips.copy;
+    }
+    for (NSValue *strip in _rightStrips) if (NSPointInRect(point,strip.rectValue)) return YES;
+    return NO;
+}
 - (void)selectScreen {
     for (NSScreen *screen in NSScreen.screens) {
         if ([self.position[@"display"] isEqual:screen.deviceDescription[@"NSScreenNumber"]]) {
@@ -230,24 +187,34 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     }
     self.screen = shelfScreenAt(NSEvent.mouseLocation);
 }
+- (NSScreen *)activeScreen {
+    return self.revealPoint ? shelfScreenAt(self.revealPoint.pointValue) : self.screen;
+}
 - (NSRect)frameFor:(NSSize)size {
-    NSRect area = self.screen.visibleFrame;
-    return shelfFit(shelfCenter(self.position,area),size,area);
+    NSRect area = self.activeScreen.visibleFrame;
+    NSPoint center = self.revealPoint ? NSMakePoint(NSMaxX(area),self.revealPoint.pointValue.y) : shelfCenter(self.position,area);
+    return shelfFit(center,size,area);
 }
 - (VocoShelfHandle *)handle:(NSRect)rect {
     VocoShelfHandle *handle = [[VocoShelfHandle alloc] initWithFrame:rect];
     __weak VocoShelfPanel *weak = self;
-    handle.didMove = ^(NSWindow *window, NSScreen *screen) {
-        weak.screen = screen;
-        weak.position = shelfPosition(window.frame,screen);
-        [NSUserDefaults.standardUserDefaults setObject:weak.position forKey:shelfPositionKey];
-        if (window == weak.edge && !NSEqualSizes(window.frame.size,weak.entrySize)) [weak refreshEdge];
+    handle.didFinish = ^(NSWindow *window, BOOL moved) {
+        if (moved && window.screen) {
+            weak.screen = window.screen;
+            weak.homeZone = NSZeroRect;
+            weak.revealPoint = nil;
+            weak.position = shelfPosition(window.frame,window.screen);
+            [NSUserDefaults.standardUserDefaults setObject:weak.position forKey:shelfPositionKey];
+        }
+        if (window == weak.edge && weak.pendingEntry) [weak refreshEdge];
     };
     return handle;
 }
 - (void)screensChanged:(NSNotification *)note {
+    _rightStrips = nil;
     [self finishMotion];
     [self selectScreen];
+    self.revealPoint = nil;
     _edgeState = (VocoShelfEdgeState){0};
     if (self.expanded) [self render:NO]; else [self refreshEdge];
 }
@@ -281,30 +248,61 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     NSMenuItem *item = [menu addItemWithTitle:self.autoHide ? @"取消自动隐藏" : @"隐藏收纳篮"
         action:@selector(toggleVisibility:) keyEquivalent:@""];
     item.target = self;
-    item.toolTip = self.autoHide ? @"让小篮子保持显示" : @"隐藏后，将鼠标移回小篮子原位即可唤出";
+    item.toolTip = self.autoHide ? @"让小篮子保持显示" : @"隐藏后，鼠标移到屏幕右边缘或原位稍停即可唤出";
 }
 - (void)toggleVisibility:(id)sender {
     self.autoHide = !self.autoHide;
     if (self.onEdit) self.onEdit(VOCO_EV_SHELF_AUTO_HIDE,self.autoHide);
 }
+- (NSRect)revealZone {
+    if (!NSIsEmptyRect(_homeZone)) return _homeZone;
+    NSScreen *screen = self.activeScreen;
+    NSRect button = self.edge.isVisible ? self.edge.frame : [self frameFor:self.entrySize];
+    _homeZone = shelfRevealZone(button,screen.visibleFrame,screen.frame);
+    return _homeZone;
+}
+// 在外面收起后，第一次移回就能唤出。指针仍在原位时避免立即弹回。
+- (void)resetEdgeAt:(NSPoint)point {
+    BOOL inside = [self atRightEdge:point] || NSPointInRect(point,[self revealZone]);
+    _edgeState = (VocoShelfEdgeState){ .waitForExit = self.autoHide && inside, .candidate = point };
+}
 - (void)setAutoHide:(BOOL)value {
     if (_autoHide == value) return;
     _autoHide = value;
-    _edgeState = (VocoShelfEdgeState){ .waitForExit = value };
+    self.revealPoint = nil;
     if (value) {
         self.pinned = NO;
         [self collapse];
         [self finishMotion];
     }
+    [self resetEdgeAt:NSEvent.mouseLocation];
     [self refreshEdge];
 }
 - (void)checkScreenEdge {
-    if (!self.autoHide || self.expanded || self.motion || self.edge.showingMenu || self.panel.showingMenu) return;
     [self trackPointer:NSEvent.mouseLocation dragging:NSEvent.pressedMouseButtons != 0 now:CACurrentMediaTime()];
 }
 - (void)trackPointer:(NSPoint)point dragging:(BOOL)dragging now:(CFTimeInterval)now {
-    NSRect button = self.edge.isVisible ? self.edge.frame : [self frameFor:self.entrySize];
-    if (voco_shelf_track_edge(&_edgeState,point,button,dragging,now)) [self refreshEdge];
+    if (self.expanded || self.motion || self.edge.showingMenu || self.panel.showingMenu) return;
+    // 常显和自动隐藏共用每块屏幕的右缘。
+    VocoShelfHit hit = ShelfOutside;
+    if (self.edge.isVisible && NSPointInRect(point,self.edge.frame)) {
+        // 触发区覆盖按钮的一部分。此时保留原按钮，避免点击前移位或重建。
+        hit = _edgeState.revealed ? ShelfNearButton : ShelfOutside;
+    } else if ([self atRightEdge:point]) {
+        BOOL moved = !self.revealPoint || shelfMoved(point,self.revealPoint.pointValue);
+        hit = _edgeState.revealed && moved ? ShelfNewAnchor : ShelfRightEdge;
+    } else if ((self.autoHide || _edgeState.revealed) && NSPointInRect(point,[self revealZone])) {
+        hit = ShelfNearButton;
+    }
+    if (!voco_shelf_track_edge(&_edgeState,point,hit,dragging,now)) return;
+    self.revealPoint = (hit == ShelfRightEdge || hit == ShelfNewAnchor) ? [NSValue valueWithPoint:point] : nil;
+    // 换位只移动已有窗口，保留按钮、跟踪区、提示和辅助功能对象。
+    if (self.edge.isVisible && (_edgeState.revealed || (!self.autoHide && !self.emptyEntry))) {
+        _homeZone = NSZeroRect;
+        [self.edge setFrameOrigin:[self frameFor:self.edge.frame.size].origin];
+    } else {
+        [self refreshEdge];
+    }
 }
 - (void)configureCollect:(BOOL)collect dark:(BOOL)dark {
     if (_collecting == collect && _dark == dark) return;
@@ -330,11 +328,16 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     if (self.wideEntry) return NSMakeSize(self.receiving ? 92 : 130,40);
     return NSMakeSize(self.count < 100 ? 46 : 62,60);
 }
+- (BOOL)emptyEntry {
+    return !self.count && !self.collecting && !self.receiving && !self.unsaved;
+}
 - (void)refreshEdge {
+    _homeZone = NSZeroRect;
+    _pendingEntry = self.entryHandle.trackingPress && !self.receiving && self.edge.isVisible;
+    if (_pendingEntry) return;
     if (self.motion) [self finishMotion];
     self.edge.ignoresMouseEvents = NO;
-    BOOL empty = !self.count && !self.collecting && !self.receiving && !self.unsaved;
-    if (self.expanded || (self.autoHide ? !_edgeState.revealed : empty)) {
+    if (self.expanded || (!_edgeState.revealed && (self.autoHide || self.emptyEntry))) {
         [self.edge orderOut:nil];
         return;
     }
@@ -379,9 +382,15 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
         [self drawFold:0];
     } else {
         [self.panel orderOut:nil];
+        if (!_edgeState.revealed) self.revealPoint = nil;
         self.panel.contentView = nil;
         self.shell = nil;
         self.list = nil;
+        self.hint = nil;
+        self.clearButton = nil;
+        self.confirmButton = nil;
+        self.allButton = nil;
+        ++self.feedback;
         self.confirming = NO;
     }
 }
@@ -450,10 +459,11 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     if (self.receiving) return;
     if (self.expanded) { [self.panel orderFrontRegardless]; return; }
     self.arrived = NO;
+    self.pendingEntry = NO;
     ++self.arrival;
     BOOL reversing = self.motion != nil;
     if (!self.edge.isVisible && !self.autoHide) [self selectScreen];
-    BOOL fromEdge = self.edge.isVisible && [self.edge.screen isEqual:self.screen];
+    BOOL fromEdge = self.edge.isVisible && [self.edge.screen isEqual:self.activeScreen];
     CGFloat start = reversing ? self.fold : (fromEdge ? 1 : 0.12);
     if (!reversing || self.confirming || !fromEdge) {
         self.compact = self.edge.isVisible ? self.edge.frame.size : self.entrySize;
@@ -485,15 +495,29 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     [self.motion invalidate];
     self.motion = nil;
     self.panel.ignoresMouseEvents = YES;
-    _edgeState = (VocoShelfEdgeState){ .waitForExit = self.autoHide };
+    // 跨屏唤出的面板先在本屏收起。常显入口等指针离开后再回到保存位置。
+    [self resetEdgeAt:NSEvent.mouseLocation];
+    if (!self.autoHide && self.revealPoint) _edgeState.revealed = YES;
     [self refreshEdge];
     self.compact = self.edge.isVisible ? self.edge.frame.size : self.entrySize;
     [self animateFrom:start];
 }
-- (void)togglePin:(id)sender { self.pinned = !self.pinned; [self render:NO]; }
+- (void)togglePin:(id)sender {
+    self.pinned = !self.pinned;
+    [self updatePin];
+}
+- (void)updatePin {
+    self.pinButton.image = symbol(self.pinned ? @"pin.fill" : @"pin",14);
+    self.pinButton.toolTip = self.pinned ? @"取消置顶" : @"切换应用时保持展开";
+    [self.pinButton setAccessibilityLabel:self.pinButton.toolTip];
+    NSColor *base = self.pinned ? self.tint : NSColor.clearColor;
+    styleButton(self.pinButton,base,self.tint,self.pinned ? self.primary : self.subtle);
+}
 - (void)toggleMode:(id)sender { if (self.onEdit) self.onEdit(VOCO_EV_SHELF_TOGGLE,0); }
 - (void)apply:(NSArray<NSString *> *)items change:(NSInteger)change saved:(BOOL)saved {
     self.items = items;
+    if (!self.expanded && self.rows.items != self.items) self.rows = nil;
+    if (change != 1) { self.arrived = NO; ++self.arrival; }
     self.unsaved = !saved;
     self.confirming = NO;
     self.waiting = NO;
@@ -508,8 +532,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if (self.arrival != stamp) return;
             self.arrived = NO;
-            // 拖动中保留原按钮。松手后按新位置恢复数量。
-            if (!self.expanded && !self.entryHandle.moving) [self refreshEdge];
+            if (!self.expanded) [self refreshEdge];
         });
     }
     [self refreshEdge];
@@ -520,11 +543,35 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     if (self.unsaved) return @"未写入磁盘，请先复制";
     return self.count ? @"拖一条到输入框，或拖动「全部复制」带走整篮" : @"收下的文字仅保存在这台 Mac 上";
 }
+- (VocoShelfCell *)newCell {
+    VocoShelfCell *row = [[VocoShelfCell alloc] initWithFrame:NSZeroRect];
+    row.wantsLayer = YES;
+    row.layer.cornerRadius = 13;
+    row.layer.backgroundColor = self.card.CGColor;
+    row.number = label(row,NSMakeRect(12,12,58,18),@"",12,NSFontWeightMedium,self.accent);
+    row.number.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightSemibold];
+    row.body = label(row,NSZeroRect,@"",14,NSFontWeightRegular,self.primary);
+    row.body.lineBreakMode = NSLineBreakByWordWrapping;
+    row.body.maximumNumberOfLines = 0;
+    row.body.cell.wraps = YES;
+    row.body.cell.scrollable = NO;
+    row.clipboardIcon = [NSImageView imageViewWithImage:symbol(@"doc.on.doc",14)];
+    row.clipboardIcon.contentTintColor = self.accent;
+    [row addSubview:row.clipboardIcon];
+    row.hit = [[VocoShelfRowButton alloc] initWithFrame:NSZeroRect];
+    [self attach:row.hit to:row title:@"" symbol:nil help:@"单击复制，或拖到输入框" action:@selector(copyOne:)];
+    row.hit.layer.cornerRadius = 13;
+    styleButton(row.hit,NSColor.clearColor,[self.accent colorWithAlphaComponent:0.07],self.accent);
+    row.remove = [self button:row rect:NSZeroRect title:@"" symbol:@"xmark" help:@"从收纳篮移除" action:@selector(removeOne:)];
+    row.remove.image = symbol(@"xmark",11);
+    return row;
+}
 - (void)render:(BOOL)latest {
     if (self.motion) [self finishMotion];
+    ++self.feedback;
     self.confirming = NO;
     CGFloat old = latest ? 0 : self.list.contentView.bounds.origin.y;
-    CGFloat height = MIN(484, self.screen.visibleFrame.size.height-32);
+    CGFloat height = MIN(484, self.activeScreen.visibleFrame.size.height-32);
     [self.panel setFrame:[self frameFor:NSMakeSize(360,height)] display:NO];
     self.panel.appearance = [NSAppearance appearanceNamed:self.dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     VocoTopDown *host = [[VocoTopDown alloc] initWithFrame:(NSRect){NSZeroPoint,self.panel.frame.size}];
@@ -547,9 +594,10 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     title.toolTip = @"拖动标题栏移动收纳篮";
     [title setAccessibilityElement:NO];
     [root addSubview:title];
-    VocoShelfButton *pin = [self button:root rect:NSMakeRect(277,14,31,31) title:@""
-        symbol:self.pinned ? @"pin.fill" : @"pin" help:self.pinned ? @"取消置顶" : @"切换应用时保持展开" action:@selector(togglePin:)];
-    if (self.pinned) styleButton(pin,self.tint,self.tint,self.accent);
+    self.pinButton = [self button:root rect:NSMakeRect(277,14,31,31) title:@""
+        symbol:nil help:@"" action:@selector(togglePin:)];
+    self.pinButton.imagePosition = NSImageOnly;
+    [self updatePin];
     [self button:root rect:NSMakeRect(314,14,31,31) title:@"" symbol:@"chevron.down" help:@"收起收纳篮" action:@selector(collapse)];
     label(root,NSMakeRect(18,60,218,21),@"连续收纳",14,NSFontWeightMedium,self.collecting ? self.accent : self.primary);
     label(root,NSMakeRect(18,81,274,19),self.collecting ? @"每句都进篮子，不粘贴到输入框" : @"听写时按 Tab，只收下这一句",12,NSFontWeightRegular,self.subtle);
@@ -570,7 +618,6 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     [toggle.layer addSublayer:thumb];
     toggle.state = self.collecting ? NSControlStateValueOn : NSControlStateValueOff;
 
-
     self.list = [[NSScrollView alloc] initWithFrame:NSMakeRect(12,112,336,height-200)];
     self.list.hasVerticalScroller = YES;
     self.list.autohidesScrollers = YES;
@@ -578,47 +625,30 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     self.list.borderType = NSNoBorder;
     [root addSubview:self.list];
     CGFloat w = self.list.contentSize.width;
-    VocoTopDown *doc = [[VocoTopDown alloc] initWithFrame:NSMakeRect(0,0,w,1)];
-    CGFloat y = 0;
-    // 只反转显示次序。复制、删除与序号共用原始索引。
-    for (NSUInteger remaining = self.count; remaining > 0; --remaining) {
-        NSUInteger i = remaining - 1;
-        NSString *s = self.items[i];
-        CGFloat lineWidth = w-66;
-        NSFont *font = [NSFont systemFontOfSize:14];
-        CGFloat h = ceil([s boundingRectWithSize:NSMakeSize(lineWidth-5,CGFLOAT_MAX)
-            options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading
-            attributes:@{NSFontAttributeName:font}].size.height);
-        CGFloat cellH = MAX(80,h+53);
-        VocoTopDown *row = [[VocoTopDown alloc] initWithFrame:NSMakeRect(0,y,w,cellH)];
-        row.wantsLayer = YES;
-        row.layer.cornerRadius = 13;
-        row.layer.backgroundColor = self.card.CGColor;
-        [doc addSubview:row];
-        NSTextField *seq = label(row,NSMakeRect(12,12,50,18),[NSString stringWithFormat:@"%02lu",i+1],12,NSFontWeightMedium,self.accent);
-        seq.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightSemibold];
-        NSTextField *body = label(row,NSMakeRect(12,34,lineWidth,cellH-39),s,14,NSFontWeightRegular,self.primary);
-        body.lineBreakMode = NSLineBreakByWordWrapping;
-        body.maximumNumberOfLines = 0;
-        body.cell.wraps = YES;
-        body.cell.scrollable = NO;
-        NSImageView *copy = [NSImageView imageViewWithImage:symbol(@"doc.on.doc",14)];
-        copy.frame = NSMakeRect(w-37,cellH-34,22,20);
-        copy.contentTintColor = self.accent;
-        [row addSubview:copy];
-        VocoShelfRowButton *hit = [[VocoShelfRowButton alloc] initWithFrame:row.bounds];
-        [self attach:hit to:row title:@"" symbol:nil help:@"单击复制，或拖到输入框" action:@selector(copyOne:)];
-        hit.text = s;
-        hit.tag = i;
-        hit.layer.cornerRadius = 13;
-        [hit setAccessibilityLabel:[NSString stringWithFormat:@"复制第 %lu 条，%@",i+1,s]];
-        styleButton(hit,NSColor.clearColor,[self.accent colorWithAlphaComponent:0.07],self.accent);
-        VocoShelfButton *remove = [self button:row rect:NSMakeRect(w-40,3,30,28) title:@"" symbol:@"xmark" help:@"从收纳篮移除" action:@selector(removeOne:)];
-        remove.image = symbol(@"xmark",11);
-        remove.tag = i;
-        y += cellH+8;
-    }
-    if (!self.count) {
+    if (self.count) {
+        if (self.rows.items != self.items || self.rows.width != w)
+            self.rows = [[VocoShelfRows alloc] initWithItems:self.items width:w previous:self.rows];
+        if ([self.rows fitsHeight:self.list.contentSize.height]) {
+            VocoTopDown *doc = [[VocoTopDown alloc] initWithFrame:(NSRect){NSZeroPoint,self.list.contentSize}];
+            CGFloat y = 0;
+            for (NSUInteger n=self.count; n>0; --n) {
+                VocoShelfCell *cell = [self newCell];
+                [cell bind:self.rows index:n-1];
+                [cell setFrameOrigin:NSMakePoint(0,y)];
+                [doc addSubview:cell];
+                y += NSHeight(cell.frame)+shelfRowGap;
+            }
+            self.list.documentView = doc;
+        } else {
+            __weak VocoShelfPanel *weak = self;
+            VocoShelfTable *table = [[VocoShelfTable alloc] initWithRows:self.rows factory:^{ return [weak newCell]; }];
+            self.list.documentView = table;
+            [table scrollPoint:NSMakePoint(0,MIN(old,MAX(0,NSHeight(table.frame)-self.list.contentSize.height)))];
+            [table layoutSubtreeIfNeeded];
+        }
+    } else {
+        self.rows = nil;
+        VocoTopDown *doc = [[VocoTopDown alloc] initWithFrame:(NSRect){NSZeroPoint,self.list.contentSize}];
         CGFloat mid = self.list.contentSize.height/2;
         for (int i=-1;i<=1;i++) {
             NSImageView *sheet = [NSImageView imageViewWithImage:symbol(@"text.bubble.fill",39)];
@@ -629,11 +659,8 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
         }
         label(doc,NSMakeRect(0,mid+6,w,24),@"想稍后再发的话，先放在这里",15,NSFontWeightMedium,self.primary).alignment = NSTextAlignmentCenter;
         label(doc,NSMakeRect(0,mid+34,w,22),@"点一条复制，也可以一次复制全部",13,NSFontWeightRegular,self.subtle).alignment = NSTextAlignmentCenter;
+        self.list.documentView = doc;
     }
-    CGFloat contentH = MAX(y-8,self.list.contentSize.height);
-    doc.frame = NSMakeRect(0,0,w,contentH);
-    self.list.documentView = doc;
-    [doc scrollPoint:NSMakePoint(0,MIN(old,contentH-self.list.contentSize.height))];
     self.hint = label(root,NSMakeRect(18,height-78,322,20),[self footnote],12,NSFontWeightRegular,
         self.unsaved ? self.primary : self.subtle);
     self.clearButton = [self button:root rect:NSMakeRect(12,height-54,74,38) title:@"清空" symbol:nil help:@"清空收纳篮" action:@selector(clear:)];
@@ -643,7 +670,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     styleButton(self.confirmButton,self.primary,self.pressed,self.contrast);
     self.allButton = [[VocoShelfRowButton alloc] initWithFrame:NSMakeRect(174,height-54,172,38)];
     [self attach:self.allButton to:root title:@"全部复制" symbol:@"doc.on.doc" help:@"单击复制或拖出全部，按收纳顺序分段" action:@selector(copyAll:)];
-    self.allButton.text = [self.items componentsJoinedByString:@"\n\n"];
+    self.allButton.batch = self.items;
     self.allButton.enabled = self.count > 0;
     styleButton(self.allButton,self.count ? self.primary : self.subtle,self.pressed,self.contrast);
 }
@@ -663,17 +690,17 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     [self feedback:[pb setString:text forType:NSPasteboardTypeString] ? message : @"复制失败，请重试"];
 }
 - (void)copyOne:(NSButton *)button {
-    if (button.tag < 0 || button.tag >= self.count) return;
+    if (!self.list || ![button isDescendantOf:self.list] || button.tag < 0 || button.tag >= self.count) return;
     if (self.confirming) [self clear:nil];
     [self copyText:self.items[button.tag] message:[NSString stringWithFormat:@"已复制第 %ld 条",button.tag+1]];
 }
 - (void)copyAll:(id)sender {
-    if (self.confirming) return;
+    if (self.confirming || sender != self.allButton) return;
     if (self.count) [self copyText:self.allButton.text
         message:[NSString stringWithFormat:@"已复制全部 %lu 条",self.count]];
 }
 - (void)removeOne:(NSButton *)sender {
-    if (!self.waiting && self.onEdit && sender.tag >= 0 && sender.tag < self.count) {
+    if (!self.waiting && self.onEdit && self.list && [sender isDescendantOf:self.list] && sender.tag >= 0 && sender.tag < self.count) {
         self.waiting = YES;
         self.onEdit(VOCO_EV_SHELF_REMOVE,(int32_t)sender.tag);
     }
@@ -691,7 +718,7 @@ static void styleButton(VocoShelfButton *b, NSColor *base, NSColor *hover, NSCol
     styleButton(self.clearButton,NSColor.clearColor,self.tint,self.subtle);
 }
 - (void)confirmClear:(id)sender {
-    if (!self.confirming || self.waiting || !self.onEdit) return;
+    if (sender != self.confirmButton || !self.confirming || self.waiting || !self.onEdit) return;
     self.waiting = YES;
     self.onEdit(VOCO_EV_SHELF_CLEAR,(int32_t)self.count);
 }

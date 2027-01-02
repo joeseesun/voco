@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、配置、窗口资源和平台服务。
-// [OUTPUT]: 按 Windows 能力初始化快捷键和系统朗读。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 已有配置支持 --background。按 Windows 能力初始化快捷键和系统朗读。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -369,6 +369,11 @@ pub fn main() -> u8 {
         }
 
         voco.bridge.VocoMac.init_runtime(sh.host_handle())
+        if existing {
+            for arg in std.os.args() {
+                if arg == "--background" { voco.bridge.VocoMac.hide_main_window() }
+            }
+        }
         voco.bridge.VocoMac.set_window_theme(if init_dark { 1 } else { 0 })
         load_writing(mut state)
         match read_dictionary() {

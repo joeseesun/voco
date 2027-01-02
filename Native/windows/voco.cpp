@@ -124,9 +124,11 @@ static void submit();
 static void cancel();
 static void recognize();
 static void showShelf();
+static void refreshShelf();
 static void finish(const string& text);
 static void fail(const string& reason);
 static void annotate(const string& text);
+static void previewTranslation(const string& text);
 static void audioTick();
 static string selected();
 static bool paste(const string& text);
@@ -144,6 +146,7 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
+    bool continuation = false, preview = false;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
@@ -203,6 +206,7 @@ int voco_apple_silicon() {
 void voco_sync_config(int enabled, const char* lang, int output, int collect, int hide, int key, int single,
                       int mark, int hold, int mouse, int, int sound, int style, int volume, int mute,
                       int backend, int, int learn, const char* learned, const char* proxy) {
+    bool changed = cfg.hide != bool(hide) || cfg.collect != bool(collect);
     cfg.hide = hide;
     cfg.learn = learn;
     cfg.mute = mute;
@@ -210,6 +214,8 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.lang = lang;
     cfg.automatic = output;
     cfg.collect = collect;
+    if (changed)
+        layoutShelf();
     cfg.key = key;
     cfg.single = single;
     cfg.mark = mark;

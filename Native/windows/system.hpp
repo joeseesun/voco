@@ -77,7 +77,7 @@ static wstring choose(bool save = false, bool pdf = false) {
     dialog.hwndOwner = mainWindow;
     dialog.lpstrFile = file;
     dialog.nMaxFile = MAX_PATH;
-    dialog.lpstrFilter = pdf ? L"PDF\\0*.pdf\\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
+    dialog.lpstrFilter = pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
     dialog.lpstrDefExt = pdf ? L"pdf" : save ? L"md" : L"exe";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
@@ -269,6 +269,7 @@ void voco_shelf_sync(const char* path, const char* data, int change) {
     for (auto& row : j["entries"])
         if (row.is_string())
             basket.push_back(row.get<string>());
+    refreshShelf();
     if (change && !saveFile(wide(path), data))
         toast("收纳篮仅本次有效，未能保存");
     else if (change == 1)

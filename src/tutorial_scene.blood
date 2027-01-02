@@ -1,5 +1,5 @@
 // [INPUT]: 读取分镜文案、当前帧和调色板。
-// [OUTPUT]: 绘制听写、选中改写、海报标注、收纳篮点击、移位、唤出与设置分镜。
+// [OUTPUT]: 绘制听写、选中改写、海报标注、收纳篮点击、移位、右边缘唤出与设置分镜。
 // [POS]: Blood 复用原生界面样式。演示层没有点击回调或系统调用。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -458,9 +458,12 @@ fn edge_scene(p: Palette, l: Lesson, mut v: ui.View<voco.Msg>, f: u64) {
             block(p,mut v,"pin",313.0,49.0,68.0,35.0,if f<80 { "图钉" } else { "已置顶" },f>=80)
             block(p,mut v,"item",227.0,105.0,154.0,62.0,"先定时间。",false)
         }
-    } else if !hide || f<54 || f>87 { block(p,mut v,"edge",394.0,79.0,46.0,73.0,"2",true) }
+    } else if !hide || f<54 || f>87 {
+        let y = if hide && f>87 { 124.0 } else { 79.0 }
+        block(p,mut v,"edge",394.0,y,46.0,73.0,"2",true)
+    }
     if hide {
-        pointer(mut v,238.0+170.0*t-93.0*glide(f,30,45)+99.0*show,90.0+28.0*t,(f>=27 && f<31) || (f>=45 && f<51))
+        pointer(mut v,238.0+170.0*t-93.0*glide(f,30,45)+119.0*show,90.0+28.0*t+42.0*show,(f>=27 && f<31) || (f>=45 && f<51))
     } else { pointer(mut v,218.0+196.0*t-65.0*show,93.0+19.0*t-45.0*show,(f>=29 && f<34) || (f>=78 && f<84)) }
 }
 

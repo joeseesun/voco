@@ -1,5 +1,5 @@
-// [INPUT]: 接收小入口或标题栏的左键事件，使用收纳篮的屏幕限位。
-// [OUTPUT]: 绘制收纳按钮。单击发送按钮动作。拖动只移动窗口，松手提交位置。
+// [INPUT]: 只追踪从小入口或标题栏按下的左键手势，使用收纳篮的屏幕限位。
+// [OUTPUT]: 绘制收纳按钮。单击发送按钮动作。松手后提交拖动位置和延后的入口更新。
 // [POS]: 与正文拖放分离。右键仍由 VocoFloatingPanel 统一分发。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -45,8 +45,9 @@
 @interface VocoShelfHandle : VocoShelfButton
 @property(nonatomic) NSPoint start;
 @property(nonatomic) NSPoint offset;
+@property(nonatomic) BOOL trackingPress;
 @property(nonatomic) BOOL moving;
-@property(nonatomic,copy) void (^didMove)(NSWindow *, NSScreen *);
+@property(nonatomic,copy) void (^didFinish)(NSWindow *, BOOL);
 @end
 
 @implementation VocoShelfHandle
@@ -54,12 +55,14 @@
     [self addCursorRect:self.bounds cursor:self.action ? NSCursor.pointingHandCursor : NSCursor.openHandCursor];
 }
 - (void)mouseDown:(NSEvent *)event {
+    self.trackingPress = YES;
     self.start = [self.window convertPointToScreen:event.locationInWindow];
     self.offset = event.locationInWindow;
     self.moving = NO;
     if (self.action) [self highlight:YES];
 }
 - (void)mouseDragged:(NSEvent *)event {
+    if (!self.trackingPress) return;
     NSPoint p = [self.window convertPointToScreen:event.locationInWindow];
     if (!self.moving && hypot(p.x-self.start.x,p.y-self.start.y) < 5) return;
     self.moving = YES;
@@ -69,12 +72,14 @@
     [self.window setFrameOrigin:shelfFit(center,size,shelfScreenAt(p).visibleFrame).origin];
 }
 - (void)mouseUp:(NSEvent *)event {
+    if (!self.trackingPress) return;
+    self.trackingPress = NO;
     [self highlight:NO];
-    if (self.moving) {
-        self.moving = NO;
-        if (self.window.screen && self.didMove) self.didMove(self.window,self.window.screen);
-    } else if (self.action && NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds)) {
+    BOOL moved = self.moving;
+    self.moving = NO;
+    NSWindow *window = self.window;
+    if (!moved && self.action && NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds))
         [self sendAction:self.action to:self.target];
-    }
+    if (self.didFinish) self.didFinish(window,moved);
 }
 @end

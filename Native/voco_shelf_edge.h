@@ -1,5 +1,5 @@
-// [INPUT]: 使用可见屏幕、入口位置、指针按键和单调时钟。
-// [OUTPUT]: 限制窗口边界，保存拖动位置，判断原位唤出和移开隐藏。
+// [INPUT]: 使用显示器边界、可用区、入口位置、指针按键和单调时钟。
+// [OUTPUT]: 限制窗口边界，保存拖动位置，识别各屏右侧 36 点内停留、沿边换位和原位唤出。
 // [POS]: 收纳篮复用主循环采样。隐藏时没有透明窗口拦截点击。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -36,20 +36,56 @@ typedef struct {
     BOOL revealed;
     BOOL waitForExit;
     CFTimeInterval since;
+    NSPoint candidate;
+    BOOL entering;
 } VocoShelfEdgeState;
 
-// ==== 只在入口周围停留才唤出。拖过后必须先离开 ====
-static BOOL voco_shelf_track_edge(VocoShelfEdgeState *state, NSPoint point, NSRect button,
+// ==== 用物理屏幕边缘触发。入口和面板仍在可用区内绘制 ====
+static NSRect shelfRightStrip(NSRect screen) {
+    const CGFloat width = 36;
+    return NSMakeRect(NSMaxX(screen)-width,NSMinY(screen),width,NSHeight(screen));
+}
+
+// ==== 贴边时扩大纵向范围，跨过 Dock 留白，止于本屏。内侧入口只在原位附近响应 ====
+static NSRect shelfRevealZone(NSRect button, NSRect visible, NSRect screen) {
+    NSRect zone = NSInsetRect(button,-20,-22);
+    BOOL right = NSMaxX(button) >= NSMaxX(visible)-shelfMarginX-1;
+    BOOL left = NSMinX(button) <= NSMinX(visible)+shelfMarginX+1;
+    if (right || left) {
+        CGFloat x = left ? NSMinX(screen) : NSMinX(zone);
+        CGFloat end = right ? NSMaxX(screen) : NSMaxX(zone);
+        zone = NSMakeRect(x,NSMidY(button)-110,end-x,220);
+    }
+    return NSIntersectionRect(zone,screen);
+}
+
+// ==== 沿边换位与初次唤出共用停留时间。进入按钮后固定位置 ====
+static BOOL shelfMoved(NSPoint point, NSPoint from) {
+    return fabs(point.y-from.y) > 12 || fabs(point.x-from.x) > 12;
+}
+
+typedef NS_ENUM(NSUInteger, VocoShelfHit) {
+    ShelfOutside, ShelfNearButton, ShelfRightEdge, ShelfNewAnchor
+};
+
+static BOOL voco_shelf_track_edge(VocoShelfEdgeState *state, NSPoint point, VocoShelfHit hit,
                                   BOOL dragging, CFTimeInterval now) {
-    BOOL inside = NSPointInRect(point,NSInsetRect(button,-shelfMarginX,-shelfMarginY));
-    if (!inside) state->waitForExit = NO;
-    if (dragging || state->waitForExit || inside == state->revealed) {
+    BOOL inside = hit != ShelfOutside;
+    if (!inside || (hit == ShelfRightEdge && shelfMoved(point,state->candidate))) state->waitForExit = NO;
+    if (dragging || state->waitForExit || (hit != ShelfNewAnchor && inside == state->revealed)) {
         state->since = 0;
-        if (dragging && inside && !state->revealed) state->waitForExit = YES;
+        if (dragging && inside && !state->revealed) {
+            state->waitForExit = YES;
+            state->candidate = point;
+        }
         return NO;
     }
-    if (!state->since) state->since = now;
-    if (now-state->since < (inside ? 0.09 : 0.25)) return NO;
+    if (!state->since || state->entering != inside || (inside && shelfMoved(point,state->candidate))) {
+        state->candidate = point;
+        state->since = now;
+        state->entering = inside;
+    }
+    if (now-state->since < (inside ? 0.09 : 0.45)) return NO;
     state->revealed = inside;
     state->since = 0;
     return YES;

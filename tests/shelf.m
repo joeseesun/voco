@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: 验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: 分发收纳篮离屏验证。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: 只供本地测试。与签名应用分开编译。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
@@ -108,8 +108,14 @@ static NSEvent *pointerEvent(NSEventType type,NSWindow *window,NSPoint pt) {
     return [NSEvent mouseEventWithType:type location:pt modifierFlags:0 timestamp:0
         windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
 }
+static VocoShelfCell *shelfCellAt(VocoShelfPanel *s, NSInteger pos) {
+    NSView *doc = s.list.documentView;
+    if ([doc isKindOfClass:NSTableView.class])
+        return [(NSTableView *)doc viewAtColumn:0 row:pos makeIfNecessary:YES];
+    return (VocoShelfCell *)doc.subviews[pos];
+}
 static void testDrag(VocoShelfPanel *s) {
-    NSView *row = s.list.documentView.subviews.firstObject;
+    NSView *row = shelfCellAt(s,0);
     TestDragSource *test = [[TestDragSource alloc] initWithFrame:row.bounds];
     [s attach:test to:row title:@"" symbol:nil help:@"测试" action:@selector(copyOne:)];
     test.text = @"完整首行\n第二行 · 中文和 emoji 👋";
@@ -143,16 +149,19 @@ static void testDrag(VocoShelfPanel *s) {
 }
 static void testOrder(VocoShelfPanel *s,NSArray<NSString *> *items) {
     assert(s.list.contentView.bounds.origin.y == 0);
-    NSUInteger pos = 0;
-    for (NSView *row in s.list.documentView.subviews) {
-        NSInteger i = items.count-1-pos++;
+    NSView *doc = s.list.documentView;
+    NSInteger count = [doc isKindOfClass:NSTableView.class] ? [(NSTableView *)doc numberOfRows] : doc.subviews.count;
+    assert(count == items.count);
+    for (NSInteger pos=0; pos<count; ++pos) {
+        NSInteger i = items.count-1-pos;
+        NSView *row = shelfCellAt(s,pos);
         VocoShelfRowButton *button = (VocoShelfRowButton *)[row hitTest:NSMakePoint(35,NSMidY(row.frame))];
         assert([button isKindOfClass:VocoShelfRowButton.class]);
         assert([button.text isEqual:items[i]] && button.tag == i && row.subviews.lastObject.tag == i);
         [button performClick:nil];
         assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:items[i]]);
     }
-    assert(pos == items.count);
+
     [s.allButton performClick:nil];
     assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:[items componentsJoinedByString:@"\n\n"]]);
     assert(s.count == items.count);
@@ -251,6 +260,7 @@ static void testSettingsDock(void) {
     puts("OK: settings startup, focus loss, hide, theme, reopen, native close and panel isolation");
 }
 #import "shelf_edge.m"
+#import "shelf_list.m"
 #import "reading.m"
 #import "writing.m"
 static void testSounds(void) {
@@ -277,11 +287,13 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        if (getenv("VOCO_SETTINGS_ONLY")) { testHistoryExport(); testExportNotice(); testSounds(); testSettingsDock(); return 0; }
+        BOOL offscreen = [NSProcessInfo.processInfo.environment[@"VOCO_SHELF_OFFSCREEN"] isEqual:@"1"];
+        if (!offscreen && getenv("VOCO_SETTINGS_ONLY")) { testHistoryExport(); testExportNotice(); testSounds(); testSettingsDock(); return 0; }
         testBoard = [NSPasteboard pasteboardWithUniqueName];
         method_setImplementation(class_getClassMethod(NSPasteboard.class,@selector(generalPasteboard)),(IMP)privateBoard);
         g_haptics_enabled = NO;
         g_sound_enabled = NO;
+        if (offscreen) { testShelfOffscreen(); testShelfList(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
         // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。
         [NSUserDefaults.standardUserDefaults removeObjectForKey:shelfPositionKey];
@@ -332,7 +344,7 @@ int main(void) {
         [s.confirmButton performClick:nil];
         assert(kind == VOCO_EV_SHELF_CLEAR && idx == 3);
         [s apply:items change:0 saved:YES];
-        [(NSButton *)[s.list.documentView.subviews.firstObject subviews].lastObject performClick:nil];
+        [shelfCellAt(s,0).remove performClick:nil];
         assert(kind == VOCO_EV_SHELF_REMOVE && idx == 2);
         NSArray *kept = [items subarrayWithRange:NSMakeRange(0,2)];
         [s apply:kept change:2 saved:YES];
