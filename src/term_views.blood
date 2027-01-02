@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: 按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
+// [OUTPUT]: 呈现语境授权、词对策略、历史建议和撤销入口。按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
 // 常驻标签区分错词和正确写法。历史选词填入左栏。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -12,7 +12,13 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     v.col("term_tools", ui.Box { w: .Fill, gap: 10.0, pad: inset }) { mut v =>
         let seconds: u64 = if s.platform is .Windows { 30 } else { 20 }
         let hint = if s.cfg.auto_learn { "听写后 ${seconds} 秒内在原输入框改一个短词，或修改标注并保存。" } else { "已暂停自动学习和已学词替换。手动词对仍生效。" }
-        toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+        if s.smart.review.open {
+            draw_review_tools(p,s,mut v)
+            return
+        }
+        if !draft.adding && draft.original.is_empty() {
+            toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+        }
         if !s.dictionary_readable || s.dictionary_write_failed {
             let warn = st_warn(p, mut v)
             v.text("error", if !s.dictionary_readable { "无法读取词典，原文件已保留。" } else { "无法保存修改，请检查文件夹权限后重试。" }, warn)
@@ -30,12 +36,12 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     ui.EditorSpec { style: st, h: .Fixed(94.0) }) { move change => .Terms(.Pad(move change)) }
             }
             if draft.adding && draft.pad is .None {
-                v.text("manual", "听写时自动替换错词。关闭自动学习后，手动词对仍生效。", muted)
+                v.text("manual", "关闭自动学习后，手动添加的词对仍然生效。", muted)
             }
             if draft.removing {
                 v.text("ask", "移除「${draft.original} → ${draft.previous}」？", label)
             } else if !draft.batch {
-                if !draft.adding { v.text("edited", "保存后，这组词将作为手动词对使用。", muted) }
+                if !draft.adding { v.text("edited", "修改词语后转为手动词对。只改应用方式会保留来源。", muted) }
                 v.row("labels", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
                     v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", "识别错的词", label) }
                     v.spacer("gap", .Fixed(16.0), .Fixed(1.0))
@@ -49,6 +55,16 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     v.describe_label("正确写法")
                 }
             }
+            if !draft.removing && !draft.batch {
+                v.row("mode",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>
+                    v.text("label","应用方式",muted)
+                    v.spacer("fill",.Fill,.Fixed(1.0))
+                    pill_btn(p,mut v,"smart","智能判断",draft.mode=="smart",.Terms(.Mode("smart")))
+                    pill_btn(p,mut v,"always","始终替换",draft.mode=="always",.Terms(.Mode("always")))
+                    pill_btn(p,mut v,"off","暂停使用",draft.mode=="off",.Terms(.Mode("off")))
+                }
+                if draft.mode=="smart" { caption(p,mut v,"how","明确拼写直接纠正。歧义词由 AI 按语境选择，未启用或未及时返回就保留原词。") }
+            }
             if !draft.error.is_empty() { v.text("reason", draft.error, st_warn(p, mut v)) }
             v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.spacer("space", .Fill, .Fixed(1.0))
@@ -57,27 +73,46 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
             return
         }
-        v.row("buttons", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            ghost_btn(p,mut v,"import","导入",.Terms(.Transfer(false)))
-            ghost_btn(p,mut v,"export","导出",.Terms(.Transfer(true)))
-            v.spacer("fill", .Fill, .Fixed(1.0))
-            ghost_btn(p, mut v, "batch", "批量添加", .Terms(.Batch))
-            primary_btn(p, mut v, "add", "添加词对", .Terms(.Add))
-        }
-        if !draft.notice.is_empty() { caption(p,mut v,"notice",draft.notice) }
         let total = s.dictionary.entries.len()
         let learned = voco.term_hits(s.dictionary,"",.Learned).len()
         let manual = total - learned
+
+        v.row("buttons", ui.Box { w:.Fill, gap:8.0, align:.Center }) { mut v =>
+            v.col("search",ui.Box { w:.Fill }) { mut v =>
+                v.field("query", "搜索错词或正确写法…", draft.search, field_spec(p, mut v, draft.search, 32.0)) { move val =>
+                    .Terms(.Search(move val))
+                }
+            }
+            quiet_btn(p,mut v,"more",if draft.more { "收起" } else { "更多" },.Terms(.More))
+            ghost_btn(p,mut v,"add","＋",.Terms(.Add))
+            v.describe_label("手动添加词对")
+            primary_btn(p,mut v,"review","AI 学词",.Terms(.Smart(.Review)))
+        }
+        if draft.more {
+            v.key(.Escape,ui.Mods {},.Terms(.More))
+            v.row("extra",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>
+                quiet_btn(p,mut v,"batch","批量添加",.Terms(.Batch))
+                quiet_btn(p,mut v,"import","导入",.Terms(.Transfer(false)))
+                quiet_btn(p,mut v,"export","导出",.Terms(.Transfer(true)))
+                v.spacer("gap",.Fill,.Fixed(1.0))
+                let on=s.cfg.semantic_terms && !s.cfg.local_only && s.cfg.live_preview && !s.cfg.default_provider.starts_with("cli-")
+                let title=if on { "AI 语境判断 · 开" } else if s.cfg.semantic_terms { "AI 语境判断 · 暂停" } else { "AI 语境判断 · 关" }
+                ghost_btn(p,mut v,"context",title,.Terms(.Smart(.Consent)))
+            }
+        }
+        if s.smart.undo is .Some(_) {
+            v.row("feedback",ui.Box { w:.Fill,gap:6.0,align:.Center }) { mut v =>
+                v.col("text",ui.Box { w:.Fill }) { mut v => caption(p,mut v,"message",s.smart.feedback) }
+                ghost_btn(p,mut v,"undo","撤销",.Terms(.Smart(.Undo)))
+            }
+        }
+        if !draft.notice.is_empty() { caption(p,mut v,"notice",draft.notice) }
+        if total==0 { return }
         v.row("sources",ui.Box { w:.Fill, gap:8.0, align:.Center }) { mut v =>
             pill_btn(p,mut v,"all","全部 ${total}",draft.source is .All,.Terms(.Filter(.All)))
             pill_btn(p,mut v,"learned","自动学习 ${learned}",draft.source is .Learned,.Terms(.Filter(.Learned)))
-            pill_btn(p,mut v,"manual","手动添加 ${manual}",draft.source is .Manual,.Terms(.Filter(.Manual)))
-        }
-        if total == 0 { return }
-        v.row("search", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-            v.field("query", "搜索错词或正确写法…", draft.search, field_spec(p, mut v, draft.search, 32.0)) { move val =>
-                .Terms(.Search(move val))
-            }
+            pill_btn(p,mut v,"manual","已确认 ${manual}",draft.source is .Manual,.Terms(.Filter(.Manual)))
+            v.spacer("fill",.Fill,.Fixed(1.0))
             let n = if draft.source is .Manual { manual } else if draft.source is .Learned { learned } else { total }
             let count = if draft.search.trim().is_empty() { "${n} 组" } else { "${voco.term_hits(s.dictionary, draft.search, draft.source).len()} / ${n} 组" }
             v.text("count", count, muted)
@@ -86,13 +121,14 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 }
 
 fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
+    if s.smart.review.open { draw_review_rows(p,s,mut v); return }
     if !s.dictionary_readable || s.terms.adding { return }
     let hits = voco.term_hits(s.dictionary, s.terms.search, s.terms.source)
     if hits.is_empty() {
         let hint = if s.terms.source is .Learned && s.terms.search.trim().is_empty() {
             "还没有自动学习的词对。Voco 只记录能核实的单处改词。无法读取原输入框时，可在最近输入里手动纠错。"
-        } else if s.terms.source is .Manual && s.terms.search.trim().is_empty() { "还没有手动添加的词对。" }
-        else if s.dictionary.entries.is_empty() { "还没有词对。可以手动添加「维可 → Voco」，也可以从最近输入里选词纠错。" } else { "没有匹配的词对，换个词试试。" }
+        } else if s.terms.source is .Manual && s.terms.search.trim().is_empty() { "还没有确认的词对。" }
+        else if s.dictionary.entries.is_empty() { "点「AI 学词」从最近输入中找出可能听错的词，确认后加入词典。也可以点「＋」手动添加。" } else { "没有匹配的词对，换个词试试。" }
         caption(p, mut v, "empty", hint)
         return
     }
@@ -112,7 +148,8 @@ fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.col("left", ui.Box { w: .Fill }) { mut v => v.text("wrong", pair.wrong, body) }
                 v.col("right", ui.Box { w: .Fill }) { mut v => v.text("right", pair.right, body) }
                 v.col("source", ui.Box { w: .Fixed(64.0) }) { mut v =>
-                    v.text("label", if pair.manual { "手动添加" } else { "自动学习" }, muted)
+                    v.text("label", if pair.suggested { "AI 学词" } else if pair.manual { "手动添加" } else { "自动学习" }, muted)
+                    if pair.mode!="smart" { v.text("mode",if pair.mode=="off" { "已暂停" } else { "始终替换" },muted) }
                 }
                 v.row("actions", ui.Box { w: .Fixed(94.0), justify: .End, align: .Center }) { mut v =>
                     if s.terms.original.is_empty() {
@@ -121,7 +158,63 @@ fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     }
                 }
             }
+            if pair.uses>0 && s.terms.original==pair.wrong {
+                v.text("used_${i}","已使用 ${pair.uses} 次  ·  最近 ${pair.last_used}",muted)
+            }
         }
+    }
+}
+
+fn draw_review_tools(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    let r=s.smart.review
+    let n=r.lines.len()
+    let provider=s.cfg.default_provider
+    let title=if r.consent { "AI 语境判断" } else { "AI 学词" }
+    v.key(.Escape,ui.Mods {},.Terms(.Smart(.Cancel)))
+    v.row("review_tools",ui.Box { w:.Fill,gap:8.0,align:.Center }) { mut v =>
+        v.text("title",title,st_label(p,mut v))
+        v.spacer("gap",.Fill,.Fixed(1.0))
+        quiet_btn(p,mut v,"back","返回",.Terms(.Smart(.Cancel)))
+        if !r.items.is_empty() {
+            let selected=0u64
+            for item in r.items { if item.picked { selected+=1 } }
+            primary_btn(p,mut v,"apply","添加选中 (${selected})",.Terms(.Smart(.Apply)))
+        } else if !s.cfg.local_only && !provider.starts_with("cli-") {
+            if r.consent && s.cfg.live_preview { primary_btn(p,mut v,"enable","开启",.Terms(.Smart(.Enable))) }
+            else if !r.consent && r.job.ticket==0 && n>0 { primary_btn(p,mut v,"analyze","发送并分析",.Terms(.Smart(.Analyze))) }
+        }
+    }
+    if s.cfg.local_only { caption(p,mut v,"local","仅本机处理已开启，不会发送文字。") }
+    else if provider.starts_with("cli-") { caption(p,mut v,"api","请在模型与连接选择文本 API。") }
+    else if r.consent {
+        caption(p,mut v,"explain",if !s.cfg.live_preview { "请先开启实时文字预览。" } else {
+            "普通听写命中歧义词时，将相关片段、场景和候选词发给 ${provider}，可能产生费用。只允许模型选择词对，停录时不等待回复。"
+        })
+    } else if !r.message.is_empty() { caption(p,mut v,"status",r.message) }
+    else if n==0 { caption(p,mut v,"none","没有可分析的最近输入。") }
+    else { caption(p,mut v,"explain","以下 ${n} 条最近输入的原文将发给 ${provider}，可能产生费用。请检查是否含敏感信息。分析后可选择要添加的词对。") }
+}
+
+fn draw_review_rows(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    let r=s.smart.review
+    if r.consent || s.cfg.local_only { return }
+    let body=st_body(p,mut v)
+    if r.items.is_empty() {
+        for i in 0..r.lines.len() {
+            divider(p,mut v,"line_${i}")
+            caption(p,mut v,"sample_${i}",r.lines[i])
+        }
+        return
+    }
+    for i in 0..r.items.len() {
+        let item=r.items[i]
+        divider(p,mut v,"line_${i}")
+        v.row("suggestion_${i}",ui.Box { w:.Fill,gap:8.0,align:.Center }) { mut v =>
+            v.col("words",ui.Box { w:.Fill }) { mut v => v.text("pair","${item.wrong}  →  ${item.right}",body) }
+            caption(p,mut v,"count","${item.count} 条")
+            pill_btn(p,mut v,"pick",if item.picked { "已选中" } else { "已忽略" },item.picked,.Terms(.Smart(.Pick(i))))
+        }
+        caption(p,mut v,"example_${i}",item.example)
     }
 }
 

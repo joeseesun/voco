@@ -1,5 +1,5 @@
 // [INPUT]: 使用最小设置窗口、FakeShell 和合成输入。
-// [OUTPUT]: 验证从选词返回历史与来源筛选。验证 Agent 开关与连接按钮。检查两平台的批量输入、拖选填词、单行替换、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
+// [OUTPUT]: 核验两平台常驻学词和展开后的批量入口。验证从选词返回历史与来源筛选。验证 Agent 开关与连接按钮。检查两平台的批量输入、拖选填词、单行替换、纠错词对、删除确认、工具栏、搜索结果、勾选和导出格式。
 // [POS]: 分发实际选择消息。截获导出消息，不打开系统面板。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -112,7 +112,7 @@ test "两平台最小窗口从侧栏查看、搜索、编辑和移除词对" {
         assert(s.terms.source is .Learned)
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, text, draw)
-        assert(scene.rect_of(tools.child("search").child("query")) is .Some(_))
+        assert(scene.rect_of(tools.child("buttons").child("search").child("query")) is .Some(_))
         assert(scene.rect_of(base.child("pairs").child("pair_0")) is .None)
         let actions = base.child("pairs").child("pair_1").child("actions")
         for key in [actions.child("edit"), actions.child("remove")] {
@@ -141,7 +141,12 @@ test "两平台从空词典批量粘贴和从最近输入选择中文错词" {
         let tools = pane.child("term_tools")
         let _ = scene.step_with(s, mut shell, text, draw)
         assert(scene.rect_of(tools.child("buttons").child("add")) is .Some(_))
-        let .Some(r) = scene.rect_of(tools.child("buttons").child("batch")) else { assert(false); return }
+        assert(scene.rect_of(tools.child("buttons").child("review")) is .Some(_))
+        assert(scene.rect_of(tools.child("extra")) is .None)
+        let .Some(more) = scene.rect_of(tools.child("buttons").child("more")) else { assert(false); return }
+        let expand=shelf_click(more)
+        let _=expand.run_with(mut scene,mut s,mut shell,text,draw,history_event)
+        let .Some(r) = scene.rect_of(tools.child("extra").child("batch")) else { assert(false); return }
         let x = r.x + r.w / 2.0
         let y = r.y + r.h / 2.0
         let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }

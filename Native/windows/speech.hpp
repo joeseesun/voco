@@ -1,9 +1,12 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 按需写入长听写快照，核对风格稿。首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 录音预览和终稿共用词对判断，候选按录音编号隔离。按需写入长听写快照，核对风格稿。首帧触发提示音，断流和全零分开提示。标注定位时记录落点窗口。转写和翻译沿用起录会话的模型和服务类别。同语言风格改写先应用本地规则。交付前复核聊天标点。外部 Qwen3-ASR 和 Whisper 使用所选路径。分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
 #include "../voco_signal.h"
+#define VOCO_TERM_EVENT emit
+#include "../voco_context.h"
+static bool validTarget(HWND w, HWND focus);
 
 struct Block {
     WAVEHDR h{};
@@ -371,6 +374,9 @@ static string decode(const vector<short>& input, string lang, string size = "", 
 static constexpr int CAPTION = 104;
 static bool captionPending = false;
 static void previewAudio() {
+    if (livePreview && current.phase==Session::Recording && voco_context.ticket &&
+        !voco_context.sent && !cfg.localOnly && validTarget(current.target,current.focus))
+        voco_context_tick(GetTickCount64()/1000.0,current.bundle.c_str());
     if (!livePreview || captionPending || current.phase != Session::Recording ||
         audio.size() < current.nextCaption || !current.lastVoice || audio.size()-current.lastVoice > 19200)
         return;
@@ -516,7 +522,7 @@ static void submit(bool markLocated) {
     }
     recognize();
 }
-static string applyDictionary(const string& text);
+static string applyDictionary(const string& text, int phase=VOCO_LOOKUP);
 static string applyRules(string text) {
     auto& rules = cfg.writing;
     if (rules.contains("rules") && rules["rules"].is_array()) {
@@ -528,32 +534,58 @@ static string applyRules(string text) {
                 return field(item, "value");
         }
     }
-    return applyDictionary(text);
+    return applyDictionary(text,VOCO_FINAL);
 }
-static string applyDictionary(const string& text) {
+static string applyDictionary(const string& text, int phase) {
     if (!cfg.dictionary.contains("entries")) return text;
+    VocoTermScan scan;
+    voco_scan_start(&scan,phase,text.c_str());
     // 与 Mac 一致。按最早位置、最长错词选择，只扫描原文。
     string out;
     size_t cursor = 0;
     while (cursor < text.size()) {
         size_t best = string::npos, len = 0;
-        string replacement;
+        string replacement, original;
+        bool judge=false;
         for (auto& entry : cfg.dictionary["entries"]) {
             auto wrong = field(entry, "wrong"), right = field(entry, "right");
             if (wrong.empty() || right.empty()) continue;
-            auto pos = text.find(wrong, cursor);
+            bool contextual=entry.contains("judge") && entry["judge"]==true;
+            auto locate=[&](size_t start) -> size_t {
+                if (!contextual) return text.find(wrong,start);
+                for (size_t i=start;i+wrong.size()<=text.size();++i) {
+                    size_t j=0;
+                    while (j<wrong.size() && voco_fold_ascii(text[i+j])==voco_fold_ascii(wrong[j])) ++j;
+                    if (j==wrong.size()) return i;
+                }
+                return string::npos;
+            };
+            auto pos = locate(cursor);
+            auto joined=[](unsigned char c) { return (c<128 && (isalnum(c) || strchr("_/@-#",c))); };
+            if (static_cast<unsigned char>(wrong[0])<128 && isalpha(static_cast<unsigned char>(wrong[0]))) {
+                while (pos!=string::npos) {
+                    size_t end=pos+wrong.size();
+                    if (!(pos && (joined(text[pos-1]) || text[pos-1]=='.')) &&
+                        !(end<text.size() && joined(text[end])) &&
+                        !(end+1<text.size() && text[end]=='.' && joined(text[end+1]))) break;
+                    pos=locate(end);
+                }
+            }
             if (pos != string::npos && (pos < best || (pos == best && wrong.size() > len))) {
                 best = pos;
                 len = wrong.size();
                 replacement = right;
+                original = wrong;
+                judge = contextual;
             }
         }
         if (best == string::npos) break;
         out.append(text, cursor, best - cursor);
-        out += replacement;
+        out += voco_use_term(&scan,original.c_str(),judge) ? replacement : text.substr(best,len);
         cursor = best + len;
     }
     out.append(text, cursor, string::npos);
+    voco_scan_end(&scan,text.c_str(),current.bundle.c_str(),GetTickCount64()/1000.0);
     return out;
 }
 static void finish(string text) {
@@ -682,11 +714,22 @@ static string renderInstruction(bool* styleOnly = nullptr) {
     return "output:" + (target.empty() ? "Keep the original language" : "Translate into " + target) +
            ". Style: " + (style.empty() ? "natural" : style) + ".";
 }
+static void refreshTerms() {
+    bool plain = current.mark || current.collect || current.translation || !current.selection.empty() ||
+        (current.rule.contains("verbatim") && current.rule["verbatim"]==true);
+    current.displayCaption=plain ? current.caption : applyDictionary(current.caption,VOCO_PREVIEW);
+}
+int32_t voco_term_answer(int32_t ticket,int32_t mask) {
+    if (cfg.localOnly || !livePreview || current.phase!=Session::Recording || !voco_context_reply(ticket,mask)) return 0;
+    if (mask>0) { refreshTerms(); toast(current.recordingTitle,0); }
+    return 1;
+}
 static void onResult(Event e) {
     if (e.kind == CAPTION) {
         captionPending = false;
         if (current.id == e.id && current.phase == Session::Recording && livePreview) {
             if (!e.a.empty()) current.caption = current.captionPrefix + e.a;
+            refreshTerms();
             if (e.b=="commit") {
                 if (!current.caption.empty()) current.captionPrefix = current.caption + " ";
                 current.captionOffset += 96000;
@@ -726,6 +769,6 @@ static void onResult(Event e) {
         current.styleInstruction = instruction;
         current.phase = Session::Draft;
         // 风格改写不展开本机快捷短语，避免把短语内容带到外部服务。
-        emit(VOCO_EV_PREPARE, styleOnly ? applyDictionary(e.a) : applyRules(e.a), current.bundle, e.id);
+        emit(VOCO_EV_PREPARE, styleOnly ? applyDictionary(e.a,VOCO_FINAL) : applyRules(e.a), current.bundle, e.id);
     }
 }

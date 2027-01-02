@@ -1,8 +1,11 @@
 // [INPUT]: 接收已交付的听写、同一输入框的局部文本或标注保存前后的文字。
-// [OUTPUT]: 同一输入框内短暂等待粘贴完成。组字后只复核新变化。只把可靠的错词与正词发送给 Blood。忽略中英文间空格和句末标点。暂停学习时仍应用手动词。
+// [OUTPUT]: 按原文顺序收集候选，语境结论仅用于匹配的片段。同一输入框内短暂等待粘贴完成。组字后只复核新变化。只把可靠的错词与正词发送给 Blood。忽略中英文间空格和句末标点。暂停学习时仍应用手动词。
 // [POS]: 原生层判断改词范围。Blood 保存词对并控制启用和忘记。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
+
+#define VOCO_TERM_EVENT voco_push_event
+#import "voco_context.h"
 
 static BOOL g_auto_learn;
 static NSArray<NSDictionary *> *g_learned;
@@ -136,6 +139,7 @@ static void voco_learn_edit(NSString *before, NSString *after) {
 
 static void voco_set_learning(BOOL enabled, const char *json) {
     if (!enabled) g_probe_id++;
+    voco_context_clear();
     g_auto_learn = enabled;
     g_learned = nil;
     if (!json || !*json) return;
@@ -155,19 +159,25 @@ static void voco_set_learning(BOOL enabled, const char *json) {
     g_learned = rules;
 }
 
-static NSString *voco_apply_learned(NSString *text) {
+static NSString *voco_match_terms(NSString *text, int phase, NSString *app) {
     if (!g_learned.count || !text.length) return text;
     // 只匹配原稿。新写入的词不参与下一条规则，避免连环替换。
     NSMutableString *result = [NSMutableString string];
+    VocoTermScan scan;
+    const char *raw=text.UTF8String;
+    if (!raw) return text;
+    voco_scan_start(&scan,phase,raw);
     NSUInteger start=0;
     while (start<text.length) {
         NSRange best = NSMakeRange(NSNotFound,0);
-        NSString *replacement = nil;
+        NSDictionary *winner = nil;
         for (NSDictionary *pair in g_learned) {
             NSString *old = pair[@"wrong"];
+            NSStringCompareOptions flags = NSLiteralSearch;
+            if ([pair[@"judge"] boolValue]) flags |= NSCaseInsensitiveSearch;
             NSUInteger cursor = start;
             while (cursor<text.length && cursor<=best.location) {
-                NSRange r = [text rangeOfString:old options:NSLiteralSearch range:NSMakeRange(cursor,text.length-cursor)];
+                NSRange r = [text rangeOfString:old options:flags range:NSMakeRange(cursor,text.length-cursor)];
                 if (r.location==NSNotFound || r.location>best.location) break;
                 cursor = NSMaxRange(r);
                 if (voco_latin([old characterAtIndex:0]) &&
@@ -176,17 +186,22 @@ static NSString *voco_apply_learned(NSString *text) {
                     (cursor+1<text.length && [text characterAtIndex:cursor]=='.' && voco_latin([text characterAtIndex:cursor+1])))) continue;
                 if (r.location<best.location || r.length>best.length) {
                     best=r;
-                    replacement=pair[@"right"];
+                    winner=pair;
                 }
                 break;
             }
         }
-        if (!replacement) { [result appendString:[text substringFromIndex:start]]; break; }
+        if (!winner) { [result appendString:[text substringFromIndex:start]]; break; }
         [result appendString:[text substringWithRange:NSMakeRange(start,best.location-start)]];
-        [result appendString:replacement];
+        BOOL use=voco_use_term(&scan,[winner[@"wrong"] UTF8String],[winner[@"judge"] boolValue]);
+        [result appendString:use ? winner[@"right"] : [text substringWithRange:best]];
         start = NSMaxRange(best);
     }
+    voco_scan_end(&scan,raw,app.UTF8String,CACurrentMediaTime());
     return result;
+}
+static NSString *voco_apply_learned(NSString *text) {
+    return voco_match_terms(text,VOCO_LOOKUP,nil);
 }
 
 // ==== 仅在实际粘贴的输入框内核对刚才那一段，不读全文或按键 ====

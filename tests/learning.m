@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成的输入框片段与测试标注的双击编辑事件。
-// [OUTPUT]: 验证延迟粘贴确认和改词停顿。验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
+// [OUTPUT]: 按出现位置检验语境选择、超时回退及原稿保护。可选计量本地纠错耗时。验证延迟粘贴确认和改词停顿。验证手动优先、空格和标点容错、词对提取、组字等待、关闭、取消、保存、重用和原文隔离。
 // [POS]: 复用 shelf.m 的测试进程。只访问临时词典与测试窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void checkLearned(NSString *a, NSString *b, NSString *old, NSString *word) {
@@ -22,7 +22,56 @@ static VocoCorrectionProbe *syntheticProbe(void) {
     p.deadline=20;
     return p;
 }
+static void testTermLatency(void) {
+    if (!getenv("VOCO_TERM_BENCH")) return;
+    for (int n=5;n<=256;n+=251) {
+        NSMutableArray *pairs=[NSMutableArray array];
+        for (int i=0;i<n;i++) [pairs addObject:@{@"manual":@YES,@"wrong":[NSString stringWithFormat:@"错词%d例",i],@"right":@"示例"}];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"entries":pairs} options:0 error:nil];
+        voco_set_learning(YES,[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
+        NSString *line=@"今天先整理一下会议记录，明天把错词2例发给大家，发布之前再逐项检查一遍。";
+        NSMutableArray *times=[NSMutableArray array];
+        for (int j=0;j<501;j++) @autoreleasepool {
+            double start=CACurrentMediaTime();
+            NSString *result=voco_apply_learned(line);
+            double us=(CACurrentMediaTime()-start)*1e6;
+            assert([result containsString:@"示例"]);
+            if(j) [times addObject:@(us)];
+        }
+        [times sortUsingSelector:@selector(compare:)];
+        printf("terms=%d samples=500 median=%.2fus p95=%.2fus\n",n,[times[249] doubleValue],[times[474] doubleValue]);
+    }
+    voco_set_learning(NO,NULL);
+}
+static void testContextVotes(void) {
+    char a[256],b[256];
+    int32_t ticket;
+    voco_set_learning(YES,"{\"entries\":[{\"manual\":true,\"wrong\":\"cloud\",\"right\":\"Claude\",\"judge\":true}]}");
+    NSString *phrase=@"用 Cloud 写代码再上传到 cloud";
+    assert([voco_match_terms(phrase,VOCO_PREVIEW,@"demo") isEqual:phrase]);
+    double now=voco_context.changed;
+    voco_context_tick(now+0.1,"demo");
+    checkDelivery(VOCO_EV_NONE,nil);
+    voco_context_tick(now+0.2,"demo");
+    voco_context_tick(now+1.2,"demo");
+    assert(voco_poll_event(a,256,b,256,&ticket)==VOCO_EV_CONTEXT);
+    assert(!strcmp(a,phrase.UTF8String) && !strcmp(b,"demo\ncloud\ncloud"));
+    assert([voco_match_terms(phrase,VOCO_FINAL,@"demo") isEqual:phrase]);
+    checkDelivery(VOCO_EV_NONE,nil);
+    assert(voco_context_reply(ticket,1));
+    assert([voco_match_terms(phrase,VOCO_PREVIEW,@"demo") isEqual:@"用 Claude 写代码再上传到 cloud"]);
+    assert([voco_match_terms(@"用cloud写代码再上传到cloud。",VOCO_FINAL,@"demo") isEqual:@"用Claude写代码再上传到cloud。"]);
+    int32_t unused;
+    assert(voco_poll_event(a,256,b,256,&unused)==VOCO_EV_TERM_USED && !strcmp(a,"cloud"));
+    assert([voco_match_terms(@"Cloud storage",VOCO_PREVIEW,@"demo") isEqual:@"Cloud storage"]);
+    assert(!voco_context_reply(ticket,1));
+    assert([voco_match_terms(@"cloud.com /cloud/file",VOCO_PREVIEW,@"demo") isEqual:@"cloud.com /cloud/file"]);
+    assert(!voco_context.ticket);
+    voco_set_learning(NO,NULL);
+}
 static void testLearningRules(void) {
+    testContextVotes();
+    testTermLatency();
     checkLearned(@"请打开维可设置。",@"请打开Voco设置。",@"维可",@"Voco");
     checkLearned(@"打开维可设置。",@"打开 voco 设置！",@"维可",@"voco");
     checkLearned(@"打开维可。",@"打开Voco！",@"维可",@"Voco");

@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
-// [OUTPUT]: 验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 检查 AI 授权、建议和撤销在两端最小窗口的布局。验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -100,6 +100,28 @@ test "设置导航离屏画面仅使用合成数据" {
                     update_term_draft(mut s, .Cancel)
                     assert(s.tab is .History)
                     s.tab = .Corrections
+                    s.cfg.semantic_terms=true
+                    for step in ["more","consent","suggest","undo"] {
+                        s.terms.more=step=="more"
+                        if step=="consent" { s.smart.review=TermReview {open:true,consent:true} }
+                        if step=="suggest" {
+                            s.smart.review=TermReview { open:true,message:"发现 2 组候选，取消勾选可忽略。" }
+                            s.smart.review.items.push(TermSuggestion { wrong:"codeex",right:"Codex",example:"帮我打开 codeex，再检查一下设置。",count:3 })
+                            s.smart.review.items.push(TermSuggestion { wrong:"维扣",right:"Voco",example:"试用维扣听写。",count:2,picked:false })
+                        }
+                        if step=="undo" {
+                            s.smart.review=TermReview {}
+                            s.smart.undo=.Some(Dictionary {})
+                            s.smart.feedback="已学会 乔母 → 乔木"
+                        }
+                        let preview=ui.Scene.new<Msg>(w,h)
+                        let shot=preview.step_host_with(s,mut sh,voco.ui_views.draw)
+                        let _=sh.present_offscreen(mut preview,shot,false)
+                        assert(sh.screenshot("${dir}/${os}-${step}.png"))
+                    }
+                    s.smart=SmartTerms {}
+                    s.dictionary.entries[0].uses=3
+                    s.dictionary.entries[0].last_used="01-02 07:10"
                 }
                 let scene = ui.Scene.new<Msg>(w,h)
                 let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)
