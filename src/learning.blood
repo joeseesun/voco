@@ -205,7 +205,7 @@ fn valid_manual_word(word: str) -> bool {
 fn append_manual(mut incoming: Dictionary, wrong: str, right: str, rules: Vec<voco.core.VocabReplacement>) -> str {
     if !valid_manual_word(wrong) || !valid_manual_word(right) { return "请填写两列，每列限 48 字，不含箭头。" }
     if wrong == right { return "错词和正确写法不能相同。" }
-    if manual_wins(rules, wrong, right) { return "与「语音识别」的常用词替换冲突。" }
+    if manual_wins(rules, wrong, right) { return "与「识别与输出」的常用词替换冲突。" }
     for i in 0..incoming.entries.len() {
         let old = incoming.entries[i]
         if old.wrong == wrong || old.wrong == right || old.right == wrong { return "重复或连续替换，请检查两列。" }

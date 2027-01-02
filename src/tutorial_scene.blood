@@ -14,7 +14,7 @@ fn guide_cue(s: voco.AppState, l: Lesson, f: u64) -> str {
         .Switch | .Choices | .Pair | .Edge | .Playback | .Menu => if f < 63 { l.b.clone() } else { l.c.clone() }
         .Speak => if f < 34 { l.b.clone() } else if f < 75 { "开始朗读" } else { l.c.clone() }
         .Clear => if f >= 70 { l.c.clone() } else { l.b.clone() }
-        .Change => if l.a.contains("已关闭") || l.a.contains("已占用") { "到「输入方式」开启或更换快捷键" }
+        .Change => if l.a.contains("已关闭") || l.a.contains("已占用") { "到「语音输入」开启或更换快捷键" }
             else if l.a == "暂不支持" { "当前平台暂不支持此快捷键" }
             else if l.name == "选中翻译" { "可朗读、复制或替换" }
             else if l.name == "翻译输入" { "示例目标语言为英语" }
@@ -191,7 +191,7 @@ fn rewrite_scene(p: Palette, s: voco.AppState, l: Lesson, mut v: ui.View<voco.Ms
     let click = voco.output_mode(s.cfg) is .Click
     let done = f >= (if click { 84u64 } else { 73u64 })
     let setup = if s.cfg.collect_to_shelf { "先关闭连续收纳" }
-        else if l.a == "听写键" { "先在「输入方式」选择听写键" }
+        else if l.a == "听写键" { "先在「语音输入」选择听写键" }
         else { "需配置 AI 模型" }
     block(p,mut v,"draft",12.0,9.0,432.0,100.0,"",false)
     note_at(mut v,"source",32.0,24.0,p.secondary,13.0,"会议通知")

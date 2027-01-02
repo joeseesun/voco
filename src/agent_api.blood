@@ -120,7 +120,7 @@ fn agent_review(s: AppState) -> str needs { voco.bridge.VocoMac } {
 fn agent_change(mut s: AppState, req: AgentRequest) -> str needs { voco.bridge.VocoMac, std.sys.Env } {
     let remove = req.op == "remove"
     let check = req.op == "check"
-    if !check && !s.cfg.agent_write { return agent_error("请先在「纠错词对」允许添加和移除手动词对。") }
+    if !check && !s.cfg.agent_write { return agent_error("请先在「模型与连接 → CLI 与 MCP」允许添加和移除手动词对。") }
     let wrong = req.wrong.trim()
     let right = req.right.trim()
     if !valid_manual_word(wrong) || !valid_manual_word(right) { return agent_error("词对不能为空或含箭头、控制字符，每列限 48 字。") }

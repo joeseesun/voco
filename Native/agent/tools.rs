@@ -1,5 +1,5 @@
 // [INPUT]: 接收 CLI 或 MCP 提供的已命名参数，通过本机连接请求 Blood。
-// [OUTPUT]: 提供同一组工具、参数校验、稳定内容编号和去重的纠错候选。
+// [OUTPUT]: 连接失败时提示授权入口。提供同一组工具、参数校验、稳定内容编号和去重的纠错候选。
 // [POS]: 只把查询命中的内容交给调用者。写入授权由应用再次核对。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::wire;
@@ -129,7 +129,7 @@ fn request(req: Value) -> Result<Value, String> {
     }
     let mut stream = wire::endpoint()
         .and_then(wire::UnixStream::connect)
-        .map_err(|_| "请启动支持 CLI 的 Voco，并在「纠错词对」开启本机 CLI 和 MCP 读取。")?;
+        .map_err(|_| "请启动支持 CLI 的 Voco，并在「模型与连接 → CLI 与 MCP」开启本机 CLI 和 MCP 读取。")?;
     let mut exchange = || -> io::Result<Vec<u8>> {
         stream.set_read_timeout(Some(Duration::from_secs(6)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;

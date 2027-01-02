@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 主线程按授权领取本机 Agent 请求。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
+// [OUTPUT]: 按设备标识复核选择。保存失败时恢复旧设备。主线程按授权领取本机 Agent 请求。实时预览使用独立的排版提示。仅对开启的 Mac 普通听写片段组装润色请求。接收设备选择并保存。把录音偏好同步至原生层。同步两种双击键。菜单换键也检查冲突。同步收纳篮显隐和复制反馈。接收桌面更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -61,6 +61,42 @@ test "AI 预览必须主动启用，关闭字幕和选择命令行工具时不�
     s.cfg.live_preview = true
     s.cfg.default_provider = "cli-agent"
     assert(preview_mode(s) == 1)
+}
+
+@derive(std.Json)
+pub struct InputChoice {
+    pub uid: str
+    pub name: str
+    pub system: bool
+}
+
+fn refresh_inputs(mut s: AppState) needs { voco.bridge.VocoMac } {
+    let buf: Vec<u8> = Vec.filled(65536,0)
+    let n = voco.bridge.VocoMac.input_list(buf.view_of(),buf.len().to_i32())
+    s.inputs = []
+    if n <= 0 { return }
+    let data = voco.bridge.buf_to_str(buf.view_of(),n)
+    s.inputs = std.json.decode<Vec<InputChoice>>(data) catch { std.json.Bad { .. } => [] }
+}
+
+fn choose_input(mut s: AppState,i: u64) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if i > s.inputs.len() { return }
+    let uid = if i == 0 { "" } else { s.inputs[i-1].uid.clone() }
+    refresh_inputs(mut s)
+    let name = for item in s.inputs { if item.uid == uid { break item.name.clone() } } else { "" }
+    if !uid.is_empty() && name.is_empty() { s.basic_status = "设备已断开，请重新选择"; return }
+    let old_uid = s.cfg.mic_uid.clone()
+    let old_name = s.cfg.mic_name.clone()
+    s.cfg.mic_uid = move uid
+    s.cfg.mic_name = move name
+    if !voco.config.save(s.cfg) {
+        s.cfg.mic_uid = move old_uid
+        s.cfg.mic_name = move old_name
+        s.basic_status = "无法保存设备偏好，请重试"
+        return
+    }
+    s.basic_status = ""
+    sync_native(s)
 }
 
 fn sync_native(s: AppState) needs { voco.bridge.VocoMac } {
@@ -248,7 +284,7 @@ fn prepare_ai_http(cfg: voco.config.AppConfig, action: voco.services.AiAction, t
     let preset = voco.presets.find_llm_preset(pid)
     let needs_k = if preset is .Some(p) { p.needs_key } else { true }
     if needs_k && key.is_empty() {
-        return .Err("请先到「AI 模型」填写服务商提供的密钥")
+        return .Err("请先到「模型与连接」填写服务商提供的密钥")
     }
     let body = voco.services.build_llm_body_ctx(proto, model, action, transcript, selection, app_ctx)
     if !key.is_empty() && !valid_asr_key(key) { return .Err("请检查密钥中的空格和换行") }
@@ -328,6 +364,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             continue
         }
         if kind == voco.bridge.EV_INPUT {
+            if s.tab is .Recording { refresh_inputs(mut s); s.basic_status = "" }
             s.cfg.mic_uid = event_text(a_buf)
             s.cfg.mic_name = event_text(b_buf)
             let _ = voco.config.save(s.cfg)
@@ -381,6 +418,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             continue
         }
         if kind == voco.bridge.EV_SHOW_WINDOW || kind == voco.bridge.EV_OPEN_SETTINGS {
+            s.dictionary_sample = ""
             s.input_panel = .Closed
             s.confirming_clear = false
             cancel_read_key(mut s)
@@ -482,7 +520,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             let sel = voco.bridge.buf_to_str(b_buf.view_of(), blen)
             if kind == voco.bridge.EV_RENDER {
                 if s.cfg.default_provider.starts_with("cli-") {
-                    voco.bridge.complete_ai_for_session(int_v, "", "请到「AI 模型」选择「AI 服务」中的模型")
+                    voco.bridge.complete_ai_for_session(int_v, "", "请到「模型与连接」选择「AI 服务」中的模型")
                 } else {
                     dispatch_llm_async(mut s, int_v, .Translate, tr, "", sel)
                 }

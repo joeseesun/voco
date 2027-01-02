@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 的音色、音量和开关。加载应用内的单声道 WAV。
-// [OUTPUT]: 试听与听写共用播放路径。切换时停止上一声。
+// [OUTPUT]: 临时加载其他音色供单次试听。试听与听写共用播放路径。切换时停止上一声。
 // [POS]: 由 voco_mac.m 引入。在主线程保留当前的三个提示音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 typedef NS_ENUM(int32_t, VocoCue) { VocoCueStart, VocoCueStop, VocoCueCancel };
@@ -51,4 +51,15 @@ static void voco_play_cue(VocoCue cue) {
 void voco_preview_sound(int32_t cue) {
     if (g_native.capturing || g_native.finishing || g_native.reader.active) return;
     voco_play_cue(cue);
+}
+
+void voco_preview_style(int32_t style, int32_t cue) {
+    if (!g_sound_enabled || style < 0 || style > 4 || cue < 0 || cue > 2 ||
+        g_native.capturing || g_native.finishing || g_native.reader.active) return;
+    if (style == g_sound_style) { voco_play_cue((VocoCue)cue); return; }
+    NSString *directory = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"assets/sounds"];
+    [g_playing_cue stop];
+    g_playing_cue = voco_load_cue(directory, style, (VocoCue)cue);
+    g_playing_cue.volume = g_sound_volume;
+    [g_playing_cue play];
 }

@@ -1,5 +1,5 @@
 // [INPUT]: 接收终端参数、管道文本和 MCP 启动参数。
-// [OUTPUT]: 命令行与 MCP 共享工具。标准输出只写结果，诊断走标准错误。
+// [OUTPUT]: 帮助指向模型与连接。命令行与 MCP 共享工具。标准输出只写结果，诊断走标准错误。
 // [POS]: 随 Voco 打包的独立入口。不启动界面或后台录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 mod mcp;
@@ -22,7 +22,7 @@ fn version() -> &'static str {
 }
 fn help() {
     println!(
-        "Voco {} · 在「纠错词对」打开本机访问。使用 --json 输出 JSON。",
+        "Voco {} · 在「模型与连接 → CLI 与 MCP」打开本机访问。使用 --json 输出 JSON。",
         version()
     );
     for t in TOOLS {

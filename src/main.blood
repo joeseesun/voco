@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、窗口资源和平台服务。
-// [OUTPUT]: 恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -155,6 +155,14 @@ fn initial_tab_from_args() -> AppTab needs { std.sys.Env } {
     let args = std.os.args()
     for i in 0..args.len() {
         match args[i] {
+            "--tab=annotation" => return .Annotate
+            "--tab=recording" => return .Recording
+            "--tab=sounds" => return .Sounds
+            "--tab=rules" => return .Rules
+            "--tab=dictionary" => return .Dictionary
+            "--tab=format" => return .Format
+            "--tab=translation" => return .Translation
+            "--tab=privacy" => return .Privacy
             "--tab=corrections" => return .Corrections
             "--tab=shelf" => return .Shelf
             "--tab=history" => return .History
@@ -176,6 +184,7 @@ fn initial_model_tab_from_args(def: ModelSubTab) -> ModelSubTab needs { std.sys.
     for i in 0..args.len() {
         match args[i] {
             "--model-tab=agents" => return .Agents
+            "--model-tab=access" => return .Access
             "--model-tab=api" => return .Api
             _ => ()
         }
@@ -407,6 +416,12 @@ pub fn main() -> u8 {
         present_shelf(state, 0)
         apply_app_icon(state)
 
+        if start_tab is .Recording { refresh_inputs(mut state) }
+        if start_tab is .Annotate { state.input_panel = .Annotation }
+        if start_tab is .Translation { state.input_panel = .Translate }
+        if start_tab is .Rules | .Dictionary {
+            update_writing(mut state,.Page(if start_tab is .Dictionary { 2 } else { 1 }))
+        }
         if (state.tab is .Models && state.model_tab is .Agents) || state.cfg.default_provider.starts_with("cli-") {
             state.agents = voco.agents.scan_agents(state.cfg)
             probe_versions(mut state)

@@ -1,5 +1,5 @@
 // [INPUT]: 读取标注按下位置、16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
+// [OUTPUT]: 分开处理空闲试听和录音事件提示音。单独暴露词对预览，不展开快捷短语。终稿排版改变正文时回退到本地稿。新端点交回有效音频后接续原录音。按段累积预览。用已选端点录音。SenseVoice 在后台预览最近六秒，拒绝过期字幕。仅在原文匹配词对，避免连续替换。录音时按偏好静音。支持 SenseVoice、TinyASR、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../voco_layout.h"
@@ -171,14 +171,14 @@ void voco_request_mic_permission() {
 void voco_request_ax_permission() {
     voco_show_main_window();
 }
-void voco_preview_sound(int cue) {
-    if (!cfg.sound || cue < 0 || cue > 2)
+static void playCueStyle(int style, int cue) {
+    if (!cfg.sound || style < 0 || style > 4 || cue < 0 || cue > 2)
         return;
     const char* styles[] = {"bubble", "wood", "bell", "pluck", "bell"};
     const char* cues[] = {"start", "stop", "cancel"};
     static string sound;
     PlaySoundW(nullptr, nullptr, 0);
-    sound = readBytes(root() / L"assets/sounds" / (string(styles[cfg.soundStyle]) + "-" + cues[cue] + ".wav"),
+    sound = readBytes(root() / L"assets/sounds" / (string(styles[style]) + "-" + cues[cue] + ".wav"),
                       1024 * 1024);
     auto off = sound.find("data");
     if (off == string::npos || sound.size() < off + 10)
@@ -191,6 +191,11 @@ void voco_preview_sound(int cue) {
     }
     PlaySoundW((LPCWSTR)sound.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
+void voco_preview_style(int style, int cue) {
+    if (current.phase == Session::Idle && !speaking)
+        playCueStyle(style, cue);
+}
+void voco_preview_sound(int cue) { playCueStyle(cfg.soundStyle, cue); }
 static string wav() {
     string bytes("RIFF....WAVEfmt \x10\0\0\0\1\0\1\0\x80\x3e\0\0\0\x7d\0\0\2\0\x10\0data....", 44);
     uint32_t len = uint32_t(audio.size() * 2), total = len + 36;

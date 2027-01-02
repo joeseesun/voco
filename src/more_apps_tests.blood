@@ -29,8 +29,9 @@ test "更多应用在两平台最小窗口可进入，官网与源码一一对�
         let _ = scene.step_with(s, mut shell, text, draw)
         let .Some(about) = scene.rect_of(sidebar.child("tab_about")) else { assert(false); return }
         let .Some(nav) = scene.rect_of(sidebar.child("tab_apps")) else { assert(false); return }
-        let .Some(toggle) = scene.rect_of(sidebar.child("enabled")) else { assert(false); return }
-        assert(about.y + about.h <= nav.y && nav.y + nav.h <= toggle.y && toggle.y + toggle.h <= 520.0)
+        assert(scene.rect_of(sidebar.child("enabled")) is .None)
+        let .Some(basic) = scene.rect_of(sidebar.child("tab_basic")) else { assert(false); return }
+        assert(basic.y+basic.h <= about.y && about.y+about.h <= nav.y && nav.y+nav.h <= 520.0)
         let x = nav.x + nav.w * 0.5
         let y = nav.y + nav.h * 0.5
         let enter = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }

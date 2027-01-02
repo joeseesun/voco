@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 两端关于页提供自动下载与安装操作。显示统一版本和各平台录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
+// [OUTPUT]: 绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -36,27 +36,10 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let is_dark = s.cfg.theme == "dark"
 
     v.col("basic", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
-        // Smart Processing & Feedback
-        v.col("smart_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            group_label(p, mut v, "sec_smart", "文字整理与录音")
-            v.col("smart_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
-                toggle_row(p, mut v, "fil_row", "自动整理口述内容", "在本机去掉重复和口头禅，改口时以最后说的为准", s.cfg.filler_scrub, .ToggleFillerScrub)
-                divider(p, mut v, "recovery_line")
-                recovery_row(p, s, mut v)
-                divider(p, mut v, "sd1")
-                toggle_row(p, mut v, "aa_row", "根据应用调整文字", "聊天、写文档或写代码时，使用不同的标点和润色方式", s.cfg.app_aware, .ToggleAppAware)
-                divider(p, mut v, "sd2")
-                if s.platform is .Mac {
-                    toggle_row(p, mut v, "hp_row", "触控板振动提示", "", s.cfg.haptics_enabled, .ToggleHaptics)
-                    divider(p, mut v, "sd3")
-                }
-                toggle_row(p, mut v, "snd_row", "听写提示音", "", s.cfg.sound_enabled, .ToggleSound)
-                if s.cfg.sound_enabled { sound_options(p, s, mut v) }
-                divider(p, mut v, "sd4")
-                toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
-            }
+        v.row("feedback",ui.Box { w:.Fill,align:.Center,gap:10.0 }) { mut v =>
+            ghost_btn(p,mut v,"sounds","提示音与录音反馈",.SelectTab(.Sounds))
+            ghost_btn(p,mut v,"format","文字整理",.SelectTab(.Format))
         }
-
         // Appearance & System
         v.col("sys_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             group_label(p, mut v, "sec_sys", "外观与系统")
@@ -280,33 +263,69 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     }
 }
 
+fn draw_preferences(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    let group = st_card_grouped(p,mut v)
+    if s.tab is .Format {
+        group_label(p,mut v,"local_title","本机整理")
+        v.col("format",ui.Box { w:.Fill,style:group }) { mut v =>
+            toggle_row(p,mut v,"fil_row","自动整理口述内容","去掉重复和口头禅，改口时以最后说的为准",s.cfg.filler_scrub,.ToggleFillerScrub)
+            divider(p,mut v,"line")
+            toggle_row(p,mut v,"aa_row","根据应用调整文字","聊天、写文档或写代码时，使用不同的标点和润色方式",s.cfg.app_aware,.ToggleAppAware)
+        }
+        group_label(p,mut v,"ai_title","AI 排版")
+        v.col("ai",ui.Box { w:.Fill,style:group }) { mut v =>
+            final_layout_toggle(p,s,mut v,"final")
+            divider(p,mut v,"line")
+            ghost_btn(p,mut v,"preview","录音与预览",.SelectTab(.Recording))
+        }
+    } else if s.tab is .Privacy {
+        group_label(p,mut v,"title","本机存储")
+        v.col("storage",ui.Box { w:.Fill,style:group }) { mut v =>
+            recovery_row(p,s,mut v)
+            divider(p,mut v,"line")
+            caption(p,mut v,"hint","主动收纳的内容和词典单独保存。")
+            ghost_btn(p,mut v,"shelf","查看收纳篮",.SelectTab(.Shelf))
+        }
+        group_label(p,mut v,"permissions","本机程序与 AI 访问")
+        agent_permissions(p,s,mut v)
+    } else {
+        v.col("sounds",ui.Box { w:.Fill,style:group,gap:4.0 }) { mut v =>
+            toggle_row(p,mut v,"snd_row","听写提示音","",s.cfg.sound_enabled,.ToggleSound)
+            if s.cfg.sound_enabled { sound_options(p,s,mut v) }
+        }
+        group_label(p,mut v,"feedback","录音反馈")
+        v.col("recording",ui.Box { w:.Fill,style:group }) { mut v =>
+            toggle_row(p,mut v,"mute_row","录音时让电脑静音","录音结束后恢复原来的声音设置",s.cfg.mute_during_record,.ToggleMuteDuringRecord)
+            if s.platform is .Mac {
+                divider(p,mut v,"sd3")
+                toggle_row(p,mut v,"hp_row","触控板振动提示","",s.cfg.haptics_enabled,.ToggleHaptics)
+            }
+        }
+    }
+}
+
 fn sound_options(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let muted = st_muted(p, mut v)
     let play = s.icons.play_ok.pick(s.cfg.theme == "dark")
-    let row = ui.Box { w: .Fill, gap: 6.0, align: .Center }
-    v.col("sounds", ui.Box { w: .Fill, gap: 9.0, pad: ui.Insets { left: 6.0, right: 6.0, top: 0.0, bottom: 11.0 } }) { mut v =>
-        v.row("style", row) { mut v =>
-            v.text("name", "音色", muted)
-            v.spacer("space", .Fill, .Fixed(1.0))
-            let names = ["水泡", "木琴", "瓷铃", "轻弦", "经典"]
-            for i in 0..names.len() {
-                pill_btn(p, mut v, "style_${i}", names[i], s.cfg.sound_style == i, .SetSoundStyle(i))
-            }
+    let row = ui.Box { w:.Fill,gap:8.0,align:.Center,pad:ui.Insets.xy(6.0,3.0) }
+    v.row("level",row) { mut v =>
+        v.text("name","音量",muted)
+        v.spacer("gap",.Fill,.Fixed(1.0))
+        let levels = ["轻柔","适中","清晰"]
+        for i in 0..levels.len() {
+            pill_btn(p,mut v,"level_${i}",levels[i],s.cfg.sound_level == i,.SetSoundLevel(i))
         }
-        v.row("level", row) { mut v =>
-            v.text("name", "音量", muted)
-            v.spacer("space", .Fill, .Fixed(1.0))
-            let levels = ["轻柔", "适中", "清晰"]
-            for i in 0..levels.len() {
-                pill_btn(p, mut v, "level_${i}", levels[i], s.cfg.sound_level == i, .SetSoundLevel(i))
-            }
-        }
-        v.row("preview", row) { mut v =>
-            v.text("name", "试听", muted)
-            v.spacer("space", .Fill, .Fixed(1.0))
-            icon_quiet_btn(p, mut v, "start", play, "开始", .PreviewSound(0))
-            icon_quiet_btn(p, mut v, "stop", play, "结束", .PreviewSound(1))
-            icon_quiet_btn(p, mut v, "cancel", play, "取消", .PreviewSound(2))
+    }
+    divider(p,mut v,"sound_line")
+    caption(p,mut v,"hint","点击音色名称选用。右侧按钮只试听。")
+    let names = ["水泡","木琴","瓷铃","轻弦","经典"]
+    for i in 0..names.len() {
+        v.row("style_${i}",row) { mut v =>
+            pill_btn(p,mut v,"name",names[i],s.cfg.sound_style == i,.SetSoundStyle(i))
+            v.spacer("gap",.Fill,.Fixed(1.0))
+            icon_quiet_btn(p,mut v,"start",play,"开始",.PreviewSound(i,0))
+            icon_quiet_btn(p,mut v,"stop",play,"结束",.PreviewSound(i,1))
+            icon_quiet_btn(p,mut v,"cancel",play,"取消",.PreviewSound(i,2))
         }
     }
 }
