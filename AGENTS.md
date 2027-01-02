@@ -50,7 +50,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 
 - package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
 - package.lock 固定包依赖。
-- Info.plist 定义 macOS 包信息和权限说明。
+- Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
 - test.sh 依次执行检查、测试和 lint。
 - build.sh 用 uv 提取 16 kHz 检测分支。组装后调用 local-sign.sh 签名。
 - README.md 说明使用和构建方式。
