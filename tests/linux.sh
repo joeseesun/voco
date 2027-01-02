@@ -50,6 +50,13 @@ import -window root settings.png
 width=$(convert settings.png -crop 130x37+450+142 +repage -colorspace gray -threshold 65% -trim -format '%w' info:)
 echo "中文标题宽度 $width px"
 (( width >= 76 && width <= 105 ))
+# 只在隔离的 CI 桌面点击共享设置窗口，确认按钮确实控制录音。
+window=$(xdotool search --onlyvisible --name '^Voco$' | head -1)
+xdotool mousemove --window "$window" 690 171 click 1
+wait_for recording
+voco --cancel
+wait_for idle
+xdotool mousemove 50 50
 /usr/bin/python3 - <<'PY' &
 import gi
 gi.require_version("Gtk","3.0")

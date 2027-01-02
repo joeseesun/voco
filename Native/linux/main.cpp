@@ -1,13 +1,14 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗展示预览。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量与预览。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
 #include <X11/Xatom.h>
 #include <unistd.h>
+#include <cmath>
 namespace desktop {
 static GApplication *app=nullptr;
-static GtkWidget *hud,*caption,*heading,*copyButton;
+static GtkWidget *hud,*caption,*heading,*copyButton,*meter;
 static GSubprocess *capture=nullptr;
 static Audio audio;
 static int16_t samples[1600];
@@ -25,20 +26,48 @@ static void clearMarks() {
     marks.clear();
 }
 static void position(GtkWidget *widget,GtkAllocation *size,gpointer) {
+    // X11 无合成器时也裁去弹窗四角。
+    if(display && gtk_widget_get_realized(widget)) {
+        auto *region=cairo_region_create();
+        for(int y=0;y<size->height;y++) {
+            int dy=std::max(0,13-std::min(y,size->height-1-y));
+            int pad=13-int(std::sqrt(169-dy*dy));
+            cairo_rectangle_int_t line{pad,y,size->width-2*pad,1};
+            cairo_region_union_rectangle(region,&line);
+        }
+        gtk_widget_shape_combine_region(widget,region);
+        cairo_region_destroy(region);
+    }
     auto *d=gdk_display_get_default();
     auto *m=gdk_display_get_primary_monitor(d);
     GdkRectangle area;
     gdk_monitor_get_workarea(m?m:gdk_display_get_monitor(d,0),&area);
     gtk_window_move(GTK_WINDOW(widget),area.x+(area.width-size->width)/2,area.y+area.height-size->height-72);
 }
+// 直接画声波，避免用字体中的方块模拟电平。
+static gboolean drawMeter(GtkWidget *w,cairo_t *cr,gpointer) {
+    double mid=gtk_widget_get_allocated_height(w)/2.0;
+    double ink=dark?.95:.10;
+    cairo_set_source_rgb(cr,ink,ink,ink);
+    cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_width(cr,2.4);
+    const double profile[]={.38,.75,1,.62,.88,.55,.32};
+    for(int i=0;i<7;i++) {
+        double h=1+(2+level*.055)*profile[i];
+        cairo_move_to(cr,2+5*i,mid-h);
+        cairo_line_to(cr,2+5*i,mid+h);
+    }
+    cairo_stroke(cr);
+    return TRUE;
+}
 static void createHud() {
     auto *css=gtk_css_provider_new();
     gtk_css_provider_load_from_data(css,
-        "#voco { background:#fff; color:#191919; border:1px solid #222; border-radius:14px; padding:13px 18px; }"
+        "#voco { background:#fff; color:#191919; border:1px solid #222; border-radius:14px; }"
         "#voco.dark {background:#191919; color:#f6f6f6; border-color:#aaa;}"
         "#voco label {font-size:15px; color:inherit;} #voco #caption {font-size:17px;}"
         "#voco button {background:none; border:1px solid #aaa; color:inherit; padding:3px 12px; border-radius:8px; box-shadow:none; text-shadow:none;}"
-        "#voco #title {font-weight:600;font-size:13px;} #voco button:hover {background:rgba(128,128,128,.18);}",-1,nullptr);
+        "#voco #dismiss {border:none; padding:0; min-width:22px; min-height:22px; font-size:18px;} #voco #title {font-weight:600;font-size:13px;} #voco button:hover {background:rgba(128,128,128,.18);}",-1,nullptr);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),GTK_STYLE_PROVIDER(css),GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
     hud=gtk_window_new(display?GTK_WINDOW_POPUP:GTK_WINDOW_TOPLEVEL);
@@ -49,8 +78,17 @@ static void createHud() {
     gtk_widget_set_name(hud,"voco");
     auto *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
     auto *bar=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,10);
+    gtk_widget_set_margin_start(box,16);
+    gtk_widget_set_margin_end(box,16);
+    gtk_widget_set_margin_top(box,10);
+    gtk_widget_set_margin_bottom(box,14);
     gtk_container_add(GTK_CONTAINER(hud),box);
     gtk_box_pack_start(GTK_BOX(box),bar,false,false,0);
+    meter=gtk_drawing_area_new();
+    gtk_widget_set_size_request(meter,34,20);
+    gtk_widget_set_no_show_all(meter,true);
+    g_signal_connect(meter,"draw",G_CALLBACK(drawMeter),nullptr);
+    gtk_box_pack_start(GTK_BOX(bar),meter,false,false,0);
     heading=gtk_label_new("");
     gtk_widget_set_name(heading,"title");
     gtk_label_set_xalign(GTK_LABEL(heading),0);
@@ -60,6 +98,8 @@ static void createHud() {
     g_signal_connect(copyButton,"clicked",G_CALLBACK(+[](GtkButton*,gpointer){copy(output);gtk_widget_hide(hud);}),nullptr);
     gtk_box_pack_start(GTK_BOX(bar),copyButton,false,false,0);
     auto *close=gtk_button_new_with_label("×");
+    gtk_widget_set_name(close,"dismiss");
+    gtk_widget_set_tooltip_text(close,"取消或关闭");
     g_signal_connect(close,"clicked",G_CALLBACK(+[](GtkButton*,gpointer){stop(true);gtk_widget_hide(hud);}),nullptr);
     gtk_box_pack_start(GTK_BOX(bar),close,false,false,0);
     caption=gtk_label_new("");
@@ -80,6 +120,7 @@ static void showHud(const string &title,const string &text,bool ready=false) {
     ++epoch;
     label(heading,title);
     label(caption,text);
+    gtk_widget_set_visible(meter,recording);
     gtk_widget_set_visible(copyButton,ready);
     gtk_widget_show_all(hud);
 }
@@ -241,6 +282,7 @@ static void stop(bool abort) {
     finishing=true;
     if (capture && !discard) g_subprocess_send_signal(capture,SIGTERM);
     else if (capture) g_subprocess_force_exit(capture);
+    gtk_widget_hide(meter);
     if (abort) gtk_widget_hide(hud);
     else label(heading,"正在转写…");
     voco_preview_sound(abort?2:1);
@@ -290,8 +332,8 @@ static void receive(GObject *stream,GAsyncResult *res,gpointer) {
     level=std::min(100,int(peak*400));
     if(recording) {
         string title=marking?"语音标注":"正在听写";
-        title+="   ·   "+std::to_string(audio.size()/rate)+" 秒     ";
-        for(int i=0;i<6;i++) title+=(i*16<level?"▮":"▯");
+        title+="   ·   "+std::to_string(audio.size()/rate)+" 秒";
+        gtk_widget_queue_draw(meter);
         label(heading,title);
         if(audio.size()>rate*27) label(caption,"长录音仍在继续，结束后显示完整内容。");
         if(audio.size()>=limit) stop(false);

@@ -191,12 +191,20 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             }
             let segment = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(2.0) })
             if s.input_panel is .Language { v.key(.Escape,ui.Mods {},.OpenInputPanel(.Closed)) }
-            group_label(p,mut v,"output_title","语言与输出")
-            v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
-                output_settings(p,s,mut v,segment)
-                divider(p,mut v,"replay_line")
-                shortcut_switch(p,s,mut v,"again","重新粘贴上一句",if s.platform is .Windows { "Ctrl + Alt + V" } else { "⌃ ⌥ V" },s.writing.paste,2)
-                if !s.tools.status.is_empty() { caption(p,mut v,"error",s.tools.status) }
+            if voco.linux_host() {
+                if s.has_ax {
+                    v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
+                        shortcut_switch(p,s,mut v,"again","显示上次听写","Ctrl + Alt + V",s.writing.paste,2)
+                    }
+                }
+            } else {
+                group_label(p,mut v,"output_title","语言与输出")
+                v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
+                    output_settings(p,s,mut v,segment)
+                    divider(p,mut v,"replay_line")
+                    shortcut_switch(p,s,mut v,"again","重新粘贴上一句",if s.platform is .Windows { "Ctrl + Alt + V" } else { "⌃ ⌥ V" },s.writing.paste,2)
+                    if !s.tools.status.is_empty() { caption(p,mut v,"error",s.tools.status) }
+                }
             }
             if !is_cloud {
                 // Vocabulary & AI Proofread
@@ -242,10 +250,10 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     if !voco.linux_host() || s.has_ax { v.text("read_hint", read_shortcut_hint(s), sec_st) }
                 }
                 if !voco.linux_host() {
-                v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                    mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", if s.platform is .Windows { "使用系统音色，文字留在本机" } else { "支持中英文，文字留在本机" }, local, .SelectTtsEngine(local_idx))
-                    mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
-                }
+                    v.row("tts_modes", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                        mode_card(p, mut v, "tts_local", s.icons.hard_drive.pick(is_dark), "本机", "离线朗读", if s.platform is .Windows { "使用系统音色，文字留在本机" } else { "支持中英文，文字留在本机" }, local, .SelectTtsEngine(local_idx))
+                        mode_card(p, mut v, "tts_cloud", s.icons.cloud.pick(is_dark), "云端", "云端朗读", "文字会发送给所选服务", !local, .SelectTtsEngine(cloud_idx))
+                    }
                 }
                 v.col("tts_form", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
                     v.row("tf_top", ui.Box { align: .Center }) { mut v =>
