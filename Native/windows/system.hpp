@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
+// [OUTPUT]: 为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -69,16 +69,16 @@ void voco_set_launch_at_login(int enabled) {
     if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
         toast("无法更改登录启动");
 }
-static wstring choose(bool save = false, bool pdf = false) {
-    wchar_t file[MAX_PATH] = {};
+static wstring choose(bool save = false, bool pdf = false, const wchar_t* filter = nullptr) {
+    wchar_t file[32768] = {};
     if (save)
         wcscpy_s(file, pdf ? L"Voco.pdf" : L"Voco.md");
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = mainWindow;
     dialog.lpstrFile = file;
-    dialog.nMaxFile = MAX_PATH;
-    dialog.lpstrFilter = pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
-    dialog.lpstrDefExt = pdf ? L"pdf" : save ? L"md" : L"exe";
+    dialog.nMaxFile = 32768;
+    dialog.lpstrFilter = filter ? filter : pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
+    dialog.lpstrDefExt = filter ? nullptr : pdf ? L"pdf" : save ? L"md" : L"exe";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
         return file;

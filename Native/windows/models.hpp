@@ -1,5 +1,5 @@
 // [INPUT]: Blood 选定的 Whisper 档位和用户目录。
-// [OUTPUT]: 下载固定归档，校验完整 SHA-256 后仅解包推理所需的三个文件。
+// [OUTPUT]: 校验本机 EXE、GGUF 文件头和外部 Whisper 目录。下载固定归档，校验完整 SHA-256 后仅解包推理所需的三个文件。
 // [POS]: 临时目录与模型同卷。取消和失败不触碰在用文件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static bool matchesHash(const fs::path& file, const string& expected) {
@@ -45,8 +45,25 @@ static bool modelReady(fs::path dir, string size) {
     }
     return true;
 }
+static bool localAsrPath(const fs::path& path) {
+    return path.is_absolute() && path.root_name().wstring().size() == 2 &&
+           GetDriveTypeW(path.root_path().c_str()) != DRIVE_REMOTE;
+}
+static bool localFile(const fs::path& file, const wchar_t* ext) {
+    error_code ec;
+    return localAsrPath(file) &&
+           !_wcsicmp(file.extension().c_str(), ext) && fs::is_regular_file(file, ec);
+}
+static bool ggufFile(const fs::path& file) {
+    error_code ec;
+    char magic[4]{};
+    return localFile(file, L".gguf") && fs::file_size(file, ec) >= 20000000 && !ec &&
+           ifstream(file, ios::binary).read(magic, 4) && !memcmp(magic, "GGUF", 4);
+}
 int voco_file_magic_ok(const char* path, const char* engine) {
     string size = engine;
+    if (size == "qwen3") return ggufFile(wide(path));
+    if (size == "asr-exe") return localFile(wide(path), L".exe");
     if (size == "tinyasr") {
         error_code ec;
         auto n = fs::file_size(wide(path), ec);

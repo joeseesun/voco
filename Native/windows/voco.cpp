@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
+// [OUTPUT]: 接入外部识别，按会话撤销进程。本句保存滑块抓取位置。本句持有分段预览与滚动位置。按听写会话隔离字幕和终稿。按键变动时撤销待定手势。退出时安装已验证的更新。实现 Blood 事件队列与状态位。关闭学习时清除改词观察范围。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -156,6 +156,7 @@ struct Session {
     string raw, draft, selection, bundle;
     string recordingTitle, caption, captionPrefix;
     size_t nextCaption = 16000, lastVoice = 0, captionOffset = 0;
+    shared_ptr<atomic<bool>> externalCancel;
     bool draggingScroll = false, reviewing = false;
     LONG thumbOffset = 0;
     int firstLine = 0, wheel = 0;
@@ -168,6 +169,7 @@ static const int RECOGNIZED = 100, ANSWER = 101, CLOUD = 102;
 #include "system.hpp"
 #include "process.hpp"
 #include "models.hpp"
+#include "external_asr.hpp"
 #include "services.hpp"
 #include "reading.hpp"
 #include "microphone.hpp"

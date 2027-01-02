@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -35,7 +35,52 @@ static string probeVoice(fs::path file, const string& language) {
     check(text.size() > 8 && wide(text).size() > 3, "SenseVoice decoded sample");
     return text;
 }
+// ==== 用测试进程充当识别器。失败时也输出部分文本，验证父进程拒收。 ====
+static int asrFixture(int argc, wchar_t** argv) {
+    if (argc != 9 || wstring(argv[3]) != L"-f" || wstring(argv[5]) != L"--context" ||
+        wstring(argv[6]) != L"乔木, Voco & \"Game\"" || wstring(argv[7]) != L"--device" ||
+        !ggufFile(argv[2]) || readBytes(argv[4], 4000000).substr(0, 4) != "RIFF") return 2;
+    cout << utf(argv[4]) << endl;
+    return wstring(argv[8]) == L"Vulkan 0" ? 0 : 1;
+}
+static void checkExternalAsr(const fs::path& dir) {
+    auto work = dir / L"外部 识别";
+    error_code ec;
+    check(fs::create_directory(work, ec), "new isolated model folder");
+    auto model = work / L"Qwen3-ASR-1.7B-Q8_0.gguf";
+    auto invalid = work / L"qwen3-asr-broken.gguf";
+    check(saveFile(model, "GGUF") && saveFile(invalid, "BAD!"), "create model fixtures");
+    fs::resize_file(model, 21000000, ec);
+    fs::resize_file(invalid, 21000000, ec);
+    check(ggufFile(model) && !ggufFile(invalid), "GGUF signature");
+    check(saveFile(work / L"crispasr.exe", "candidate") &&
+          saveFile(work / L"tiny-encoder.int8.onnx", string(2048, 'x')), "isolated scan candidates");
+    auto recent = Json::array({utf(model),utf(invalid)}).dump();
+    char rows[65536]{};
+    voco_scan_asr_files(recent.c_str(), rows, sizeof rows);
+    string list = rows;
+    check(list.find(utf(model)) != string::npos && list.find(utf(model)) == list.rfind(utf(model)) &&
+          list.find(utf(invalid)) == string::npos && list.find(utf(work / L"crispasr.exe")) != string::npos &&
+          list.find("tiny\t" + utf(work)) == string::npos, "deduplicate models and ignore incomplete ONNX");
+    check(saveFile(work / L"tiny-decoder.int8.onnx", string(2048, 'y')) &&
+          saveFile(work / L"tiny-tokens.txt", string(2048, 'z')), "complete ONNX fixture");
+    voco_scan_asr_files(recent.c_str(), rows, sizeof rows);
+    check(string(rows).find("tiny\t" + utf(work)) != string::npos, "external Whisper folder");
+    Json profile{{"exe", utf(executable())}, {"extra", "--device \"Vulkan 0\""}};
+    auto sample = readBytes(dir / L"zh.wav", 4000000);
+    string terms = "乔木, Voco & \"Game\"";
+    auto result = externalAsr(model, profile, sample, terms);
+    check(!result.first.empty() && result.second.empty() && !fs::exists(wide(result.first), ec) &&
+          !fs::exists(fs::path(wide(result.first)).parent_path(), ec), "CLI terms, quotes and WAV cleanup");
+    profile["extra"] = "--device error";
+    auto failedRun = externalAsr(model, profile, sample, terms);
+    check(failedRun.first.empty() && !failedRun.second.empty(), "discard partial CLI output");
+    fs::remove_all(work, ec);
+    check(!ec, "remove ASR fixtures");
+}
 int wmain(int argc, wchar_t** argv) {
+    if (argc > 1 && wstring(argv[1]) == L"-m" && _wgetenv(L"GITHUB_ACTIONS"))
+        return asrFixture(argc, argv);
     if (argc == 3 && wstring(argv[1]) == L"--check-installed" && _wgetenv(L"GITHUB_ACTIONS")) {
         check(updates::installed(argv[2]) && !updates::installed(root() / L"Voco.exe"),
               "managed install and portable exclusion");
@@ -133,6 +178,7 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     OleInitialize(nullptr);
     fs::path dir = argv[1];
+    checkExternalAsr(dir);
     auto envelope = readBytes(dir / L"updates.json", 12000);
     auto fixture = parse(envelope);
     auto pub = field(fixture, "pub");

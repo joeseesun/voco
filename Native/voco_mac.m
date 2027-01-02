@@ -1,5 +1,5 @@
 // [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
-// [OUTPUT]: 普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
+// [OUTPUT]: Windows 文件选择与测试接口在 Mac 返回未启用。普通听写按开关启动 AI 预览。停录撤销请求。隔离录音菜单事件。分段累积本机预览。切麦沿用本句编号。按会话绑定麦克风，监听录音路由变化。Apple 结束后恢复本机预览。改写只使用本次听写的选文。校验短词。删除最新记录时保留重试队列。菜单展开或收纳篮交互时用 ⌘, 打开设置。本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。按自选修饰键区分单按、长按和双击。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
@@ -3775,6 +3775,10 @@ void voco_open_url(const char *url) {
 void voco_reveal_app(void) {
     [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSBundle mainBundle].bundleURL]];
 }
+
+int32_t voco_scan_asr_files(const char *recent, char *out, int32_t cap) { return 0; }
+int32_t voco_pick_asr_model(char *out, int32_t cap) { return 0; }
+int32_t voco_test_asr(int32_t ticket, const char *profile, const char *terms) { return 0; }
 
 int32_t voco_pick_executable(char *out_path, int32_t out_cap) {
     if (!out_path || out_cap <= 1) return 0;

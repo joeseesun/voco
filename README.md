@@ -33,6 +33,16 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 - **本机 AI 工具**　从「AI 模型」选择已安装并登录的 EXE。支持绝对路径与 PATH 中的可执行文件。不会通过命令解释器运行脚本。联网和数据发送取决于工具配置。翻译请选 API 服务。
 - **录音和朗读**　可开启录音时静音。系统音色取决于 Windows 语言包。云端试听会发送示例，启用后将朗读正文交给所选服务。云端播放需要 Windows 媒体组件。
 
+### Windows 复用本机模型（源码版）
+
+进入「语音识别 → 离线识别」。Voco 在 `%LOCALAPPDATA%\Voco\Models`、`%LOCALAPPDATA%\Voco\bin`、`%USERPROFILE%\Models`、`%USERPROFILE%\.cache\crispasr`、最近五个模型和所选程序的目录查找候选。只检查目录第一层，每个目录最多 512 项。扫描不启动程序，不复制或下载权重。点刷新按钮可重新查找。
+
+1. 选择已发现的 Qwen3-ASR 模型，或点「本机 Qwen3-ASR」指定现有的 1.7B、0.6B 等 GGUF 文件。自动发现按文件名和文件头筛选，实际兼容性取决于识别程序。
+2. 选择可信的 `crispasr.exe` 或兼容的本机 EXE。程序需要接受 `-m 模型路径 -f WAV路径`，有常用词时接受 `--context 词表`，在标准输出中只写 UTF-8 转写正文。日志请写入标准错误。支持 Vulkan 的 CrispASR 可在附加参数中填写 `--gpu-backend vulkan`。
+3. 点「选 WAV 测试」，选一段不超过 32 MB 的本机语音。核对转写结果，再点「保存并启用」。测试不改变当前模型。听写时每句启动一次程序，结束后清理临时 WAV。识别失败不会转用云端。程序能读取音频和常用词，请自行确认它的联网行为。
+
+已有的 Whisper tiny、small 可直接使用。请将同一档的 `tiny-encoder.int8.onnx`、`tiny-decoder.int8.onnx`、`tiny-tokens.txt` 放在上述目录之一。small 档把三个文件名中的 tiny 换成 small。
+
 Windows 不含 Apple 听写、Mac 触控板振动、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
 
 **在线更新**　1.1.1 请先退出托盘中的 Voco，下载 [1.1.4 增量包](https://github.com/joeseesun/voco/releases/download/v1.1.4/Voco-1.1.4-windows-x64-patch.exe) 安装到原目录。首次安装或模型有变请用完整包。1.1.2 起默认启动时和每 6 小时检查官网，验证 GitHub 上的签名清单后下载。优先复用完整的模型和词表，增量包下载或校验失败会改下完整包。托盘退出时安装。关闭设置窗口不会退出。在「关于」可关闭自动下载、主动检查、取消、跳过或重启更新。检查更新不提交听写内容。

@@ -1,0 +1,232 @@
+// [INPUT]: 读取 Windows 扫描结果、外部识别草稿和已保存的常用词。
+// [OUTPUT]: 合并本机候选。按编号接收 WAV 测试。显式启用后才保存程序和模型。
+// [POS]: 设置与听写共用程序参数。扫描和测试不改变生效配置。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+pub struct ExternalSettings {
+    pub open: bool = false
+    pub model: str = ""
+    pub exe: str = ""
+    pub extra: str = ""
+    pub programs: Vec<str> = []
+    pub ticket: i32 = 0
+    pub testing: bool = false
+    pub status: str = ""
+}
+
+pub enum ExternalAction {
+    Toggle
+    PickModel
+    PickExe
+    Model(str)
+    EditModel(str)
+    Exe(str)
+    Extra(str)
+    Test
+    Enable
+}
+
+@derive(std.Json)
+struct ExternalProfile {
+    model: str
+    exe: str
+    extra: str
+}
+
+fn external_profile(model: str, exe: str, extra: str) -> str {
+    std.json.encode(ExternalProfile { model: model.clone(), exe: exe.clone(), extra: extra.clone() })
+}
+
+fn external_terms(raw: str) -> str {
+    std.text.join(voco.core.parse_vocabulary(raw), ", ")
+}
+
+fn restore_external(mut s: AppState) {
+    if !(s.platform is .Windows) { return }
+    s.external.exe = s.cfg.asr_exe.clone()
+    s.external.extra = s.cfg.asr_extra.clone()
+    if !s.cfg.asr_recent.is_empty() { s.external.model = s.cfg.asr_recent[0].clone() }
+}
+
+fn asr_filename(path: str) -> str {
+    let parts = path.replace("\\", "/").split("/")
+    if parts.is_empty() { "" } else { parts[parts.len()-1].clone() }
+}
+
+fn external_id(path: str) -> str {
+    let key = std.text.ascii_lower_str(path.replace("\\", "/"))
+    "win:qwen3:${key}"
+}
+
+fn append_asr_file(mut s: AppState, kind: str, path: str, mb: u64, has_exe: bool) {
+    if path.is_empty() { return }
+    if kind == "exe" {
+        if !s.external.programs.contains(path) { s.external.programs.push(path.clone()) }
+        return
+    }
+    let qwen = kind == "qwen3"
+    if !qwen && kind != "tiny" && kind != "small" { return }
+    let id = if qwen { external_id(path) } else { "win:${kind}:${path}" }
+    for i in 0..s.local_asr_models.len() {
+        if s.local_asr_models[i].id == id { return }
+    }
+    let file = asr_filename(path)
+    let name = if qwen { file.clone() } else { "Whisper ${kind} · ${file}" }
+    s.local_asr_models.push(voco.local_asr.LocalAsrModel {
+        id, name, engine: if qwen { "qwen3" } else { "whisper-local" }
+        path: path.clone(), runner_path: if qwen { s.cfg.asr_exe.clone() } else { kind.clone() }
+        size_mb: mb, source: "本机", note: path.clone()
+        installed: true, downloadable: false, ready: !qwen || has_exe
+    })
+}
+
+fn refresh_local_models(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.local_asr_models = voco.local_asr.scan_local_asr_models(s.sv_ready)
+    if !(s.platform is .Windows) { return }
+    s.external.programs = []
+    let has_exe = !s.cfg.asr_exe.is_empty() && voco.bridge.file_magic_ok(s.cfg.asr_exe, "asr-exe")
+    let recent: Vec<str> = []
+    if !s.external.model.is_empty() { recent.push(s.external.model.clone()) }
+    for i in 0..s.cfg.asr_recent.len() { recent.push(s.cfg.asr_recent[i].clone()) }
+    if !s.cfg.asr_exe.is_empty() { recent.push(s.cfg.asr_exe.clone()) }
+    let listing = voco.bridge.scan_asr_files(recent)
+    let lines = listing.lines()
+    for i in 0..lines.len() {
+        let fields = lines[i].split("\t")
+        if fields.len() == 3 {
+            append_asr_file(mut s, fields[0], fields[1], voco.local_asr.parse_u64_digits(fields[2]), has_exe)
+        }
+    }
+    // 手选文件允许自定义名称。重新验证，不能只凭历史路径认定可用。
+    for i in 0..s.cfg.asr_recent.len() {
+        let path = s.cfg.asr_recent[i].clone()
+        if voco.bridge.file_magic_ok(path, "qwen3") { append_asr_file(mut s, "qwen3", path, 0, has_exe) }
+    }
+}
+
+fn invalidate_external(mut draft: ExternalSettings) {
+    draft.ticket += 1
+    draft.status = ""
+    draft.testing = false
+}
+
+fn finish_external_test(mut draft: ExternalSettings, ticket: i32, text: str, err: str) {
+    if ticket != draft.ticket || !draft.testing { return }
+    draft.testing = false
+    draft.status = if err.is_empty() { "✓ 测试结果 · ${text}" } else { err.clone() }
+}
+
+fn enable_external(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let recent: Vec<str> = [s.external.model.clone()]
+    for i in 0..s.cfg.asr_recent.len() {
+        let path = s.cfg.asr_recent[i]
+        if recent.len() < 5 && !recent.contains(path) { recent.push(path.clone()) }
+    }
+    let next = std.json.decode<voco.config.AppConfig>(voco.config.encode_json(s.cfg)) catch {
+        std.json.Bad { .. } => {
+            s.external.status = "无法读取当前设置，请重试"
+            return
+        }
+    }
+    next.asr_recent = move recent
+    next.asr_exe = s.external.exe.clone()
+    next.asr_extra = s.external.extra.clone()
+    next.asr_mode = "local"
+    next.local_asr_engine = "qwen3"
+    next.local_asr_id = external_id(s.external.model)
+    next.local_asr_path = s.external.model.clone()
+    if !voco.config.save(next) {
+        s.external.status = "设置保存失败，请重试"
+        return
+    }
+    s.cfg = move next
+    refresh_local_models(mut s)
+    s.browsing_cloud = false
+    sync_native(s)
+    invalidate_external(mut s.external)
+    s.external.open = false
+    s.local_asr_status = "✓ 已启用本机 Qwen3-ASR"
+}
+
+fn update_external(mut s: AppState, move action: ExternalAction) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if !(s.platform is .Windows) { return }
+    match move action {
+        .Toggle => { s.external.open = !s.external.open; return }
+        .Model(path) => { s.external.model = move path; s.external.open = true }
+        .EditModel(path) => s.external.model = move path
+        .Exe(path) => s.external.exe = move path
+        .Extra(text) => s.external.extra = move text
+        .PickModel => {
+            let path = voco.bridge.pick_asr_model()
+            if path.is_empty() { return }
+            s.external.model = move path
+            refresh_local_models(mut s)
+        }
+        .PickExe => {
+            let path = voco.bridge.pick_executable()
+            if path.is_empty() { return }
+            s.external.exe = move path
+        }
+        .Test => {
+            if s.external.testing { return }
+            let d = s.external
+            if d.exe.is_empty() || d.model.is_empty() {
+                s.external.status = "请先选择模型和可信的识别程序"
+                return
+            }
+            let profile = external_profile(d.model, d.exe, d.extra)
+            let ticket = s.external.ticket + 1
+            if voco.bridge.test_asr(ticket, profile, external_terms(s.cfg.asr_terms)) {
+                s.external.ticket = ticket
+                s.external.testing = true
+                s.external.status = "正在本机测试…"
+            }
+            return
+        }
+        .Enable => {
+            if !voco.bridge.file_magic_ok(s.external.model, "qwen3") {
+                s.external.status = "请选择有效的 Qwen3-ASR GGUF 模型"
+            } else if !voco.bridge.file_magic_ok(s.external.exe, "asr-exe") {
+                s.external.status = "请选择可信的本机 EXE 程序"
+            } else { enable_external(mut s) }
+            return
+        }
+    }
+    invalidate_external(mut s.external)
+    s.local_asr_status = ""
+}
+
+test "Windows 按完整路径区分同名模型，扫描程序不自动启用" {
+    let s = AppState { platform: .Windows }
+    append_asr_file(mut s, "exe", "C:\\本机 工具\\crispasr.exe", 0, false)
+    append_asr_file(mut s, "qwen3", "C:\\模型\\Qwen3-ASR-1.7B-Q8.gguf", 1790, false)
+    append_asr_file(mut s, "qwen3", "c:/模型/qwen3-asr-1.7b-q8.gguf", 1790, false)
+    append_asr_file(mut s, "qwen3", "D:\\模型\\Qwen3-ASR-1.7B-Q8.gguf", 1790, true)
+    append_asr_file(mut s, "tiny", "D:\\已有 Whisper", 111, false)
+    append_asr_file(mut s, "unknown", "D:\\无关文件", 0, false)
+    assert(s.local_asr_models.len() == 3)
+    assert(!s.local_asr_models[0].ready && s.local_asr_models[0].name == "Qwen3-ASR-1.7B-Q8.gguf")
+    assert(s.local_asr_models[1].ready && s.local_asr_models[1].id != s.local_asr_models[0].id)
+    assert(s.local_asr_models[2].engine == "whisper-local" && s.local_asr_models[2].runner_path == "tiny")
+    assert(s.external.programs.len() == 1 && s.external.exe.is_empty())
+    assert(s.cfg.asr_exe.is_empty() && s.cfg.local_asr_id == "sensevoice-builtin")
+}
+
+test "Windows 外部听写配置往返，词表只传正确写法，旧测试不能覆盖新草稿" {
+    let cfg = voco.config.AppConfig {
+        asr_recent: ["D:\\语音 模型\\1.7B.gguf"], asr_exe: "C:\\识别\\cli.exe", asr_extra: "--gpu-backend vulkan"
+    }
+    let s = AppState { platform: .Windows, cfg: voco.config.decode_json(voco.config.encode_json(cfg)) }
+    restore_external(mut s)
+    assert(s.external.model == cfg.asr_recent[0] && s.external.exe == cfg.asr_exe && s.external.extra == cfg.asr_extra)
+    assert(external_terms("维可=>Voco，乔木, Voco") == "Voco, 乔木")
+    s.external.ticket = 12
+    s.external.testing = true
+    invalidate_external(mut s.external)
+    finish_external_test(mut s.external, 12, "过期结果", "")
+    assert(s.external.status.is_empty() && !s.external.testing)
+    s.external.testing = true
+    finish_external_test(mut s.external, 13, "", "程序失败")
+    assert(s.external.status == "程序失败" && !s.external.testing)
+}

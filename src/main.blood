@@ -1,5 +1,5 @@
 // [INPUT]: 读取配置、窗口资源和平台服务。
-// [OUTPUT]: 启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: Windows 启动时恢复外部识别配置。启动时按平台迁移修饰键。支持 --tab=shelf 进入收纳篮设置。装载纠错词对图标与启动页。Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -368,7 +368,8 @@ pub fn main() -> u8 {
         state.has_ax = (bits & 2) != 0
         state.sv_ready = (bits & 4) != 0
 
-        state.local_asr_models = voco.local_asr.scan_local_asr_models(state.sv_ready)
+        restore_external(mut state)
+        refresh_local_models(mut state)
         let norm_id = voco.local_asr.normalize_local_asr_id(state.cfg.local_asr_id)
         state.cfg.local_asr_id = norm_id.clone()
         let matched_saved = for i in 0..state.local_asr_models.len() {
@@ -380,6 +381,9 @@ pub fn main() -> u8 {
             }
         } else { false }
         if !matched_saved && state.cfg.asr_mode != "cloud" {
+            if norm_id.starts_with("win:") {
+                state.local_asr_status = "原本机模型或程序不可用，已切回 SenseVoice。请重新选择。"
+            }
             state.cfg.local_asr_id = "sensevoice-builtin"
             state.cfg.local_asr_path = ""
             state.cfg.local_asr_engine = "sensevoice-onnx"

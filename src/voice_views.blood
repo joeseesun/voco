@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: Windows 展示本机模型与程序的选择、测试和启用入口。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -55,19 +55,26 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 // 首行保留 SenseVoice。第二行优先显示实际听写的模型。
                 let ready_count = 0u64
                 let alternate = 1u64
+                let discovered = 0u64
                 let active_id = if apple_fallback(s) { "apple" } else { s.cfg.local_asr_id.clone() }
                 for i in 0..s.local_asr_models.len() {
                     let model = s.local_asr_models[i]
                     if model.ready { ready_count += 1 }
+                    if discovered == 0 && model.id.starts_with("win:") { discovered = i }
                     if i > 0 && model.id == active_id { alternate = i }
                 }
+                if discovered > 0 && active_id == "sensevoice-builtin" { alternate = discovered }
                 v.col("loc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("loc_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
                         let gst = st_group(p, mut v)
                         v.text("loc_lbl", "离线模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
                         v.spacer("loc_sp", .Fill, .Fixed(1.0))
+                        if s.platform is .Windows {
+                            ghost_btn(p, mut v, "external", if s.external.open { "收起配置" } else { "本机 Qwen3-ASR" }, .ExternalAsr(.Toggle))
+                        }
                         icon_quiet_btn(p, mut v, "btn_scan_asr", s.icons.refresh.pick(is_dark), "查找已安装的模型", .ScanLocalAsr)
                     }
+                    if s.platform is .Windows && s.external.open { external_asr_panel(p, s.external, mut v) }
                     v.col("loc_card", ui.Box { w: .Fill, style: grp_st }) { mut v =>
                         // 保留扫描下标，避免折叠后选择或下载错行。
                         let hidden = 0u64
@@ -91,6 +98,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                                 }
                             } else if sv && !s.sv_error.is_empty() {
                                 s.sv_error.clone()
+                            } else if m.id.starts_with("win:") {
+                                m.path.clone()
                             } else if m.ready && m.engine == "apple" {
                                 m.note.clone()
                             } else if m.ready {
@@ -124,6 +133,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                                     quiet_btn(p, mut v, "lm_cancel_${i}", "取消", .CancelLocalAsrDownload)
                                 } else if m.ready && selected {
                                     v.text("lm_act_${i}", if temporary { "临时使用" } else { "使用中" }, ok_st)
+                                } else if m.engine == "qwen3" && s.platform is .Windows {
+                                    ghost_btn(p, mut v, "configure_${i}", if m.ready { "选择" } else { "配对程序" }, .SelectLocalAsr(i))
                                 } else if !m.ready && m.downloadable {
                                     ghost_btn(p, mut v, "lm_dl_${i}", if sv && !s.sv_error.is_empty() { "重试" } else if m.installed { "下载组件" } else { "下载" }, .DownloadLocalAsr(i))
                                 }
@@ -134,6 +145,8 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     if !s.local_asr_status.is_empty() {
                         let lst = st_status(p, mut v, s.local_asr_status)
                         v.text("loc_stat", s.local_asr_status, lst)
+                    } else if s.platform is .Windows && !s.external.open {
+                        caption(p, mut v, "loc_cap", "未找到模型时，点「本机 Qwen3-ASR」手动添加。")
                     } else if s.local_asr_expanded {
                         caption(p, mut v, "loc_cap", "已安装的模型可以直接选用，其他模型请先下载。")
                     }
