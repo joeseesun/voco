@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: 验证两端配置异常时的目录入口。验证共用录入器的朗读操作。核对应用场景与语言展开布局。核对各动作独立试听。核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、场景词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 支持翻译输入选择 Option 侧键。验证两端配置异常时的目录入口。验证共用录入器的朗读操作。核对应用场景与语言展开布局。核对各动作独立试听。核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、场景词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -568,6 +568,31 @@ test "朗读快捷键只在 Mac 显示，离线与云端凭据分开" {
         assert((scene.rect_of(key) is .Some(_)) == (s.platform is .Mac))
         assert((scene.rect_of(form.child("key_edit").child("tts_key")) is .Some(_)) == (i >= 2))
         assert(scene.rect_of(form.child("tts_act").child("save_tts")) is .Some(_))
+    }
+}
+
+test "翻译输入在小窗口直接选择左右 Option，教程同步当前按键" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab:.Translation,platform:.Mac,input_panel:.Translate,has_mic:true,has_ax:true }
+    let pane = ui.key("root").child("pane").child(tab_name(.Translation)).child("body_inner")
+    let keys = pane.child("translation_keys").child("translate_options").child("shortcut").child("options")
+    for side in ["left","both","right"] {
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let .Some(r) = scene.rect_of(keys.child(side)) else { assert(false); return }
+        assert(r.x>=0.0 && r.y>=0.0 && r.x+r.w<=704.0 && r.y+r.h<=520.0)
+        let x = r.x+r.w*0.5
+        let y = r.y+r.h*0.5
+        let click = ui.Tape { steps:[ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+        let _ = click.run_with(mut scene,mut s,mut shell,text,draw,|mut state,move msg,move cmds| {
+            if msg is .Write(.TranslationOption(value)) { state.writing.translation_option = value.clone() }
+            move cmds
+        })
+        assert(s.writing.translation_option==side)
+        let clips = guide_lessons(s,5)
+        assert(clips[0].a==voco.translation_key(s.writing))
     }
 }
 

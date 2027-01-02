@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前键位、写作开关、听写去向和平台。
-// [OUTPUT]: 截图步骤跟随当前范围。教程按设置分组标示入口。按生效键位演示清屏与截图。改写只演示选文。Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
+// [OUTPUT]: 翻译输入示例显示当前 Option 键。截图步骤跟随当前范围。教程按设置分组标示入口。按生效键位演示清屏与截图。改写只演示选文。Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含词对添加与历史选词、最近输入删除与多选导出、收纳篮移位与 Mac 右缘中段唤出。
 // [POS]: 示例只使用固定文案。真实录音、历史和密钥不进入教程。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -181,7 +181,7 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
             lesson("移除", "点 × 只删一条", .Menu, "收纳篮", "清空", "确认清空才会删除全部")
         ]
         5 => [
-            lesson("翻译输入", "按一下说话，再按一下翻译", .Change, writing_key(s, "⇧ + 右 Option", s.writing.voice), "明天见。", "See you tomorrow."),
+            lesson("翻译输入", "按一下说话，再按一下翻译", .Change, writing_key(s, voco.translation_key(s.writing), s.writing.voice), "明天见。", "See you tomorrow."),
             lesson("开启翻译", "主动翻译会发送文字给 AI 服务", .Switch, "写作与翻译 · 翻译改写", "翻译选中的文字，先预览译文", if mac && s.cfg.read_hotkey == "⌥ T" { "先在「朗读」更换冲突的快捷键" } else if mac { "选中后按 ⌥ T 预览译文" } else { "当前平台暂不支持" }),
             lesson("换语言", "录音时只换这一次", .Choices, "写作与翻译 · 翻译改写", "选择默认目标语言", "录音中点浮窗语言临时切换"),
             lesson("选中翻译", "选中文字，先看译文", .Change, writing_key(s, "⌥ T", s.writing.selection), "See you tomorrow.", "明天见。"),

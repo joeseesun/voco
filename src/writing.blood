@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机写作快照、应用标识和编辑草稿。
-// [OUTPUT]: 校验混合技术词。快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
+// [OUTPUT]: 支持翻译输入选择 Option 侧键。校验混合技术词。快速添加与文件选择器共用草稿入口。核对朗读和收纳篮对写作组合键的占用。录音条和编辑页共用应用规则。分别保存转写和翻译模型。保存应用场景。旧规则按应用自动判断。按已保存的默认和应用词典预览改词与英文拼写。Windows 写作快捷键需主动开启。仅 Windows 读取改写开关。保存翻译偏好、短语、应用规则与场景词典。
 // [POS]: 分栏编辑拼写和纠错。沿用原词典格式。验证后原子替换。只有保存成功才刷新运行时。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -23,6 +23,7 @@ pub struct WritingRule {
 pub struct Writing {
     pub target: str = "英语"
     pub voice: bool = true
+    pub translation_option: str = "right"
     pub selection: bool = false
     pub paste: bool = true
     pub edit: bool = false
@@ -50,6 +51,7 @@ pub enum WritingAction {
     Page(u64)
     Toggle(u64)
     Target(str)
+    TranslationOption(str)
     Project(str)
     Name(str)
     Value(str)
@@ -102,7 +104,7 @@ fn copy_rule(r: WritingRule) -> WritingRule {
 
 fn copy_writing(w: Writing) -> Writing {
     let next = Writing {
-        target: w.target.clone(), voice: w.voice, selection: w.selection
+        target: w.target.clone(), voice: w.voice, translation_option: w.translation_option.clone(), selection: w.selection
         paste: w.paste, edit: w.edit, project: w.project.clone()
     }
     for i in 0..w.rules.len() { next.rules.push(copy_rule(w.rules[i])) }
@@ -181,6 +183,14 @@ fn rule_error(r: WritingRule) -> str {
     ""
 }
 
+pub fn translation_key(w: Writing) -> str {
+    match w.translation_option {
+        "left" => "⇧ + 左 Option"
+        "both" => "⇧ + 任一 Option"
+        _ => "⇧ + 右 Option"
+    }
+}
+
 fn writing_chord(platform: DesktopPlatform, i: u64) -> str {
     if platform is .Windows {
         return match i { 0 => "Ctrl + Alt + T", 1 => "Ctrl + Alt + Y", 2 => "Ctrl + Alt + V", _ => "Ctrl + Alt + E" }
@@ -218,7 +228,7 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
     s.tools.status = ""
     if s.tools.unavailable { return }
     let next = Writing {}
-    if action is .Target(_) | .Project(_) | .Toggle(_) | .Remove(_) | .Save {
+    if action is .Target(_) | .TranslationOption(_) | .Project(_) | .Toggle(_) | .Remove(_) | .Save {
         next = copy_writing(s.writing)
     }
     let reset = false
@@ -280,6 +290,10 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             return
         }
         .Target(v) => next.target = move v
+        .TranslationOption(v) => {
+            if s.platform is .Windows || (v != "left" && v != "right" && v != "both") { return }
+            next.translation_option = move v
+        }
         .Project(v) => next.project = move v
         .Toggle(i) => {
             if i == 3 && !(s.platform is .Windows) { return }
@@ -381,7 +395,8 @@ pub fn scene_preview(w: Writing, bid: str, text: str) -> str {
 }
 
 test "写作默认与应用场景覆盖不改变全局词典" {
-    let w = Writing {}
+    let w = std.json.decode<Writing>("{}") catch { std.json.Bad { .. } => { assert(false); Writing {} } }
+    assert(w.translation_option == "right")
     assert(w.voice && !w.selection && !w.edit && w.paste && w.target == "英语")
     w.project = "日常"
     w.rules.push(WritingRule { kind: 2, name: "日常", value: "维可=>维克" })

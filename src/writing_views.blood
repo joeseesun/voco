@@ -1,5 +1,5 @@
 // [INPUT]: 读取写作工具偏好、应用规则和独立草稿。
-// [OUTPUT]: 复用最近一次听写原文进行词典试验。显示写作快捷键的占用来源。绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
+// [OUTPUT]: 支持翻译输入选择 Option 侧键。复用最近一次听写原文进行词典试验。显示写作快捷键的占用来源。绘制翻译改写、快捷短语和场景词典。应用规则由 rule_views 绘制。按应用预览同一句话。仅 Windows 显示选中改写组合键。
 // [POS]: 预览不写入配置。词典和应用规则共用 WritingAction。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -43,11 +43,23 @@ fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 
 fn writing_keys(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let w = s.writing
-    let label = if w.voice { "⇧ + 右 Option  ·  ${w.target}" } else { "已关闭" }
+    let label = if w.voice { "${voco.translation_key(w)}  ·  ${w.target}" } else { "已关闭" }
     picker(p, s, mut v, "translation", "翻译输入", label, .Translate)
     if s.input_panel is .Translate {
         v.col("translate_options", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
-            toggle_row(p, mut v, "voice", "⇧ + 右 Option", "按一下开始说话，再按一下输入译文", w.voice, .Write(.Toggle(0)))
+            toggle_row(p, mut v, "voice", "快捷键翻译", "按一次开始说话，再按一次输入译文", w.voice, .Write(.Toggle(0)))
+            v.row("shortcut",ui.Box { w:.Fill,align:.Center,gap:10.0,pad:ui.Insets.xy(6.0,0.0) }) { mut v =>
+                v.text("shift","⇧ Shift  +",st_label(p,mut v))
+                let strip = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(2.0) })
+                v.row("options",ui.Box { w:.Fixed(266.0),style:strip }) { mut v =>
+                    let side = w.translation_option
+                    seg_btn(p,mut v,"left","左 Option",side=="left",.Write(.TranslationOption("left")))
+                    seg_btn(p,mut v,"right","右 Option",side!="left" && side!="both",.Write(.TranslationOption("right")))
+                    seg_btn(p,mut v,"both","左右都可",side=="both",.Write(.TranslationOption("both")))
+                }
+            }
+            divider(p,mut v,"language_line")
+            caption(p,mut v,"target","翻译成")
             language_choices(p,s,mut v,false)
             divider(p, mut v, "selection_line")
             shortcut_switch(p,s,mut v,"selected","翻译选中的文字，先预览译文","⌥ T",w.selection,1)
@@ -205,7 +217,9 @@ fn draw_translation(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
         else {
             writing_keys(p,s,mut v)
             divider(p,mut v,"line")
-            caption(p,mut v,"rewrite","选中文字后，按听写键说出改写要求。选文和要求会发送给所选服务。")
+            v.col("rewrite_note",ui.Box { w:.Fill,pad:ui.Insets.xy(6.0,10.0) }) { mut v =>
+                caption(p,mut v,"rewrite","选中文字后，按听写键说出改写要求。选文和要求会发送给所选服务。")
+            }
         }
     }
     ghost_btn(p,mut v,"provider","配置 AI 服务",.SelectModelSub(.Api))
