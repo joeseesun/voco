@@ -26,4 +26,9 @@ tar -xf "$build/sdk.tbz" -C $build
 & $blood check
 Copy-Item "$build/$lib/lib/*.lib" $build -Force
 Get-VerifiedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp" "$build/json.hpp" "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+cl.exe /nologo /c /O2 /utf-8 /EHsc /std:c++17 /MD "/I$build" Native/windows/voco.cpp "/Fo$build/voco.obj"
+lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj"
+Copy-Item "$build/$lib/lib/*.dll" $build -Force
 & $blood build voco.main -o "$build/Voco.exe"
+dumpbin /dependents "$build/Voco.exe"
+& $blood test
