@@ -1,5 +1,5 @@
 // [INPUT]: 使用共享导航和两平台的合成设置。
-// [OUTPUT]: 验证标注不挤压历史页面。验证菜单顺序、二级入口、暂停恢复和最小窗口布局。
+// [OUTPUT]: 核对语音识别直达入口和模型切换。验证标注不挤压历史页面。验证菜单顺序、二级入口、暂停恢复和最小窗口布局。
 // [POS]: 不注册系统热键，不启动录音，不修改本机偏好。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -15,7 +15,7 @@ test "设置导航在两平台最小窗口内，暂停不遮挡恢复入口" {
         let sidebar = ui.key("root").child("sidebar")
         let _ = scene.step_with(s,mut shell,text,draw)
         let bottom = 0.0
-        for key in ["tab_dictate","tab_annotate","tab_write","tab_tts","tab_terms","tab_shelf","tab_models","tab_basic","tab_about","tab_apps"] {
+        for key in ["tab_dictate","tab_annotate","tab_asr","tab_write","tab_tts","tab_terms","tab_shelf","tab_models","tab_basic","tab_about","tab_apps"] {
             let .Some(r) = scene.rect_of(sidebar.child(key)) else { assert(false); return }
             assert(r.y >= bottom && r.h >= 28.0)
             bottom = r.y+r.h
@@ -56,5 +56,44 @@ test "设置导航在两平台最小窗口内，暂停不遮挡恢复入口" {
             move cmds
         })
         assert(s.cfg.enabled)
+    }
+}
+
+test "两端从侧栏、模型与连接或语音输入直达同一识别页" {
+    let pane = ui.key("root").child("pane")
+    let sidebar = ui.key("root").child("sidebar")
+    let voice = pane.child(tab_name(.Voice)).child("body_inner").child("voice")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        let s = voco.AppState { platform,has_mic:true,has_ax:true }
+        let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        s.downloading_asr_id = "sensevoice-builtin"
+        s.downloading_asr_pct = 53
+        for entry in [sidebar.child("tab_asr"),pane.child("topbar").child("asr"),pane.child("pages").child("tabs").child(tab_name(.Voice))] {
+            s.tab = if entry == pane.child("topbar").child("asr") { .Models } else { .Dictate }
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let .Some(r) = scene.rect_of(entry) else { assert(false); return }
+            assert(r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+            let tap = shelf_click(r)
+            let _ = tap.run_with(mut scene,mut s,mut shell,text,draw,shelf_event)
+            assert(s.tab is .Voice && s.local_asr_expanded)
+            assert(scene.rect_of(voice.child("loc_sec").child("loc_hdr").child("btn_scan_asr")) is .Some(_))
+        }
+        s.browsing_cloud = true
+        let services = voco.presets.asr_presets()
+        for j in 1..services.len() {
+            if services[j].id == "groq" { s.selected_asr_idx = j }
+        }
+        let big = ui.Scene.new<voco.Msg>(704.0,520.0)
+        let _ = big.step_with(s,mut shell,text,draw)
+        let .Some(row) = big.rect_of(voice.child("casr_form").child("models").child("model_1")) else { assert(false); return }
+        let tap = shelf_click(row)
+        let _ = tap.run_with(mut big,mut s,mut shell,text,draw, |mut state,move msg,move cmds| {
+            if msg is .SelectAsrModel(1) { state.asr_status = "picked" }
+            move cmds
+        })
+        assert(s.asr_status == "picked" && s.cfg.asr_mode == "local")
     }
 }

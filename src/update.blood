@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: 转发 Linux 听写与标注按键。隐藏窗口时清除审阅原文与未完成的分析票据。离开纠错页丢弃分析草稿。空闲时落盘词对计数。从选词页经侧栏返回时保留历史搜索。遵守仅本机处理偏好。保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
+// [OUTPUT]: 重放识别页滚动和切页。进入识别页展开本地模型。转发云端模型选择。转发 Linux 听写与标注按键。隐藏窗口时清除审阅原文与未完成的分析票据。离开纠错页丢弃分析草稿。空闲时落盘词对计数。从选词页经侧栏返回时保留历史搜索。遵守仅本机处理偏好。保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -11,9 +11,11 @@ fn select_settings_page(mut s: AppState, t: AppTab) needs { voco.bridge.VocoMac,
     s.input_panel = .Closed
     if s.tab is .ReadAloud && !(t is .ReadAloud) { reset_tts_key(mut s, .View) }
     if t is .ReadAloud && !(s.tab is .ReadAloud) { refresh_tts_key_source(mut s) }
-    if t is .Voice && !(s.tab is .Voice) {
-        s.local_asr_expanded = false
-        load_asr_draft(mut s, s.selected_asr_idx)
+    if t is .Voice {
+        // 只有导航才回到模型区。刷新进度和编辑草稿时保留位置。
+        s.voice_visit += 1
+        s.local_asr_expanded = true
+        if !(s.tab is .Voice) { load_asr_draft(mut s, s.selected_asr_idx) }
     }
     if !(s.tab is .Corrections && t is .History && s.terms.from_history()) {
         s.edit_history_search = ""
@@ -427,6 +429,7 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .SelectAsrProvider(i) => {
             if i != s.selected_asr_idx { load_asr_draft(mut s, i) }
         }
+        .SelectAsrModel(i) => select_asr_model(mut s, i)
         .ToggleAsrProofread => {
             s.cfg.asr_proofread = !s.cfg.asr_proofread
             save_preference(s)
@@ -480,4 +483,54 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
     }
     move cmds
+}
+
+test "滚动到语言与输出后重新进入识别页，模型区回到可视范围" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        for platform in [DesktopPlatform.Mac,.Windows] {
+            let s = AppState { tab:.Voice,platform,has_mic:true,has_ax:true,sv_ready:true }
+            let services = voco.presets.asr_presets()
+            for i in 1..services.len() {
+                if services[i].id == "local-server" { s.selected_asr_idx = i }
+            }
+            for i in 0..8u64 {
+                s.local_asr_models.push(voco.local_asr.LocalAsrModel {
+                    id:"test_${i}",name:"模型 ${i}",engine:"tinyasr",path:"",runner_path:"builtin",
+                    size_mb:36,source:"Voco",note:"本地识别",installed:true,downloadable:false,ready:true
+                })
+            }
+            let scene = ui.Scene.new<Msg>(760.0,660.0)
+            let shell = ui.FakeShell {}
+            let text = ui.OutlineText {}
+            let pane = ui.key("root").child("pane")
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            let path = pane.child(voco.ui_views.settings_scroll_key(s))
+            let modes = path.child("body_inner").child("voice").child("asr_modes")
+            let .Some(top) = scene.rect_of(modes) else { assert(false); return }
+            assert(scene.set_host_scroll(path,340.0,.Settled,0))
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            assert(scene.scroll_of(path) > top.y+top.h)
+            select_settings_page(mut s,.Dictate)
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            select_settings_page(mut s,.Voice)
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            let back = pane.child(voco.ui_views.settings_scroll_key(s))
+            assert(scene.scroll_of(back) == 0.0)
+            let .Some(after) = scene.rect_of(back.child("body_inner").child("voice").child("asr_modes")) else { assert(false); return }
+            assert(after.y == top.y && s.local_asr_expanded)
+            assert(scene.set_host_scroll(back,150.0,.Settled,0))
+            s.downloading_asr_pct = 50
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            assert(scene.scroll_of(back) == 150.0)
+            select_settings_page(mut s,.Voice)
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,voco.ui_views.draw)
+            let again = pane.child(voco.ui_views.settings_scroll_key(s))
+            assert(scene.scroll_of(again) == 0.0 && scene.rect_of(again) is .Some(_))
+        }
+    }
 }

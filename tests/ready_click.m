@@ -1,5 +1,5 @@
 // [INPUT]: 模拟面板、窗口、焦点、指针与前台进程。剪贴板使用私有名称。
-// [OUTPUT]: 模拟原输入框延迟显示粘贴，验证短词纠正只发一次。核对无焦点元素时的原生听写、单击粘贴、误点和剪贴板恢复。
+// [OUTPUT]: 核对独立终端、Herdr 和编辑器终端的窗口、焦点与单行限制。模拟原输入框延迟显示粘贴，验证短词纠正只发一次。核对无焦点元素时的原生听写、单击粘贴、误点和剪贴板恢复。
 // [POS]: shelf.sh 单独编译。拦截辅助功能查询和所有按键投递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
@@ -213,7 +213,47 @@ int main(void) {
         assert(!native.ready && [[board stringForType:NSPasteboardTypeString] isEqual:@"这句只粘贴一次"]);
         pump(0.5);
         assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        // ==== 终端只暴露窗口时也能自动投递。拦截所有按键，保证没有回车。 ====
+        native.sourcePID=4242;
+        native.sourceWindow=window;
+        focus=nil;
+        native.sourceField=nil;
+        for (NSString *bid in @[@"com.apple.Terminal",@"com.googlecode.iterm2",@"com.mitchellh.ghostty",
+                                 @"dev.warp.Warp-Stable",@"dev.herdr.app",@"com.cmuxterm.app",
+                                 @"com.microsoft.VSCode",@"com.todesktop.230313mzl4w4u92"]) {
+            app.bundleIdentifier=bid;
+            int before=requests;
+            assert([native matchesTerminal:(id)app]);
+            paletteSelected=NO;
+            assert([native tryAutoPaste:@"这句只粘贴一次" learn:YES token:4]);
+            paletteSelected=YES;
+            assert(requests==before+1);
+            assert(!voco_paste_at_target(@"第一行\n第二行",4242,NO,window,0,NULL,NO,5));
+            switchWindow=YES;
+            assert(![native matchesTerminal:(id)app]);
+            assert(![native tryAutoPaste:@"拒绝切窗" learn:NO token:6]);
+            switchWindow=NO;
+            secureInput=YES;
+            assert(![native matchesTerminal:(id)app]);
+            assert(!voco_paste_at_target(@"安全输入",4242,NO,window,0,NULL,NO,7));
+            secureInput=NO;
+            assert(requests==before+1);
+        }
+        focus=native.sourceField=@{@"AXRole":@"AXTextArea",@"AXDescription":@"Terminal input"};
+        assert([native matchesTerminal:(id)app]);
+        focus=@{@"AXRole":@"AXTextArea",@"AXDescription":@"编辑器"};
+        assert(![native matchesTerminal:(id)app]);
+        focus=native.sourceField=@{@"AXRole":@"AXSecureTextField"};
+        assert(![native matchesTerminal:(id)app]);
+        focus=native.sourceField=window;
+        assert([native matchesTerminal:(id)app]);
+        assert([native tryAutoPaste:@"这句只粘贴一次" learn:NO token:8]);
         app.bundleIdentifier = @"test.other";
+        assert(![native matchesTerminal:(id)app]);
+        focus=nil;
+        pump(0.5);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"原始内容"]);
+        puts("OK: Terminal, iTerm, Ghostty, Warp, Herdr, cmux, VS Code and Cursor, window and control guards");
         hit = node(@"AXTextArea",CGRectMake(-700,645,590,150));
         click(native,pt,YES,NO);
         pump(0.25);

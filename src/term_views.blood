@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: Linux 只说明已学词的应用。 呈现语境授权、词对策略、历史建议和撤销入口。按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
+// [OUTPUT]: 说明同一账户的访问范围。Linux 只说明已学词的应用。 呈现语境授权、词对策略、历史建议和撤销入口。按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
 // 常驻标签区分错词和正确写法。历史选词填入左栏。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -233,7 +233,7 @@ fn agent_permissions(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
         toggle_row(p,mut v,"agent","允许 CLI 和 MCP 访问","本机同一用户的程序可以读取最近输入和纠错词对。",s.cfg.agent_access,.ToggleAgentAccess)
         if s.cfg.agent_access {
             divider(p,mut v,"line")
-            toggle_row(p,mut v,"agent_write","允许添加和移除手动词对","下次听写生效。请只授权可信工具。",s.cfg.agent_write,.ToggleAgentWrite)
+            toggle_row(p,mut v,"agent_write","允许添加和移除手动词对","同一账户下的本机程序可修改手动词对。",s.cfg.agent_write,.ToggleAgentWrite)
             v.row("buttons",ui.Box { w:.Fill,gap:8.0 }) { mut v =>
                 ghost_btn(p,mut v,"cli","复制 CLI 路径",.CopyAgentPath)
                 ghost_btn(p,mut v,"mcp",if s.cfg.agent_write { "复制可写 MCP 配置" } else { "复制只读 MCP 配置" },.CopyMcpConfig)

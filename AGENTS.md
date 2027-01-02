@@ -53,7 +53,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - [Native/linux](Native/linux/AGENTS.md) 复用 Blood 设置和 Linux 桌面桥。DEB 和便携版按用户更新。X11 核对焦点，Wayland 手动复制。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
 - [Native/agent](Native/agent/AGENTS.md) 提供独立命令行、stdio MCP 和本机请求通道。
-- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。用户从菜单安装。它与原键盘共存。诊断版将投递阶段和结果写入 ~/Library/Logs/voco-palette.log，不保存正文。
+- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。默认安装并申请启用。用户停用后不再自动连接。它与原键盘共存。诊断版将投递阶段和结果写入 ~/Library/Logs/voco-palette.log，不保存正文。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
 - [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。
@@ -106,6 +106,8 @@ Mac 新用户默认单击右 Option 开始听写，再按一次结束。
 收纳入口和展开面板独立于应用的隐藏状态。
 仅在设置窗口打开时显示 Dock 和 ⌘ Tab 入口。
 侧栏前两项为语音输入和语音标注。按平台显示快捷键。
+第三项语音识别直达 ASR。模型与连接保留同一入口。
+每次进入识别页回到模型区。本地列表默认展开。云端模型按服务商选择，启用后生效。
 菜单栏和托盘可暂停输入与标注。暂停时设置页显示恢复。
 模型与连接提供 AI 服务、本机工具和 CLI 与 MCP 授权。
 关于 Voco 和更多应用排在通用下方。
@@ -161,12 +163,15 @@ Windows 默认右 Ctrl 听写，左 Ctrl 标注。
 同键允许单按与双击。相同手势不能重复绑定。
 Mac 通过 ScreenCaptureKit 取底图，单独合成文字和箭头。
 缺少录屏权限时请求授权。未获授权则打开录屏设置。
+Mac 自绘终端按起录窗口和焦点投递单行终稿。
+Linux X11 按窗口类识别终端并发送 Ctrl + Shift + V。
+Windows 终端按宿主选择粘贴键。拒绝多行自动投递。
 Windows 使用 WM_INPUT 区分左右键，用 PrintWindow 和 GDI 合成标注截图。
 标注仅驻留内存。识别回调携带会话编号。
 双击保存标注时对比文字。最近输入保留原转写。
 两端静态链接本机传输库。命令行程序单独打包。
-本机 CLI 与 MCP 访问默认关闭。修改手动词对另行授权。
-MCP 启动时加 --write 才暴露写工具。
+新配置默认允许本机 CLI 与 MCP 读写。保留既有选择。
+MCP 支持 --read-only。每次请求都要通过应用授权。
 Blood 只在运行期间响应本机请求。历史保留策略不变。
 Agent 只读提取候选。确认写入后复用手动词对校验。
 原输入框和标注共用短词纠错。词对单独保存在本机。

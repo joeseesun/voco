@@ -1,5 +1,5 @@
 // [INPUT]: Blood 事件循环、X11 桌面、会话总线、PulseAudio 和系统麦克风。
-// [OUTPUT]: 同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。待复制结果优先于提示。按会话把原文与终稿送到共享最近输入和收纳篮。
+// [OUTPUT]: 识别 X11 终端，按单行粘贴。同步语境词典、按应用规则和翻译快捷键。录入并绑定朗读与收纳键。浮窗绘制音量。最多显示八行并保留回看位置。待复制结果优先于提示。按会话把原文与终稿送到共享最近输入和收纳篮。
 // [POS]: Blood 拥有主窗口。GTK 仅在同一线程处理浮窗和平台交互。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "runtime.hpp"
@@ -204,6 +204,33 @@ static string application(Window id) {
     gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
     return desktopApp(name);
 }
+// ==== X11 终端的 Ctrl+V 是字面输入，Herdr 用它粘贴图片。 ====
+static bool terminalWindow(Window id) {
+    XClassHint hint{};
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    // GTK 等宿主让子窗口接收按键，WM_CLASS 在外层窗口。
+    bool found=false;
+    for (int level=0; id && level<12; level++) {
+        if (XGetClassHint(display,id,&hint)) { found=true; break; }
+        Window root=None,parent=None,*children=nullptr;
+        unsigned count=0;
+        if (!XQueryTree(display,id,&root,&parent,&children,&count)) break;
+        if (children) XFree(children);
+        if (parent==root || parent==id) break;
+        id=parent;
+    }
+    gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+    if (!found) return false;
+    bool terminal=false;
+    for (auto name : {"herdr","herdr-app","dev.herdr.app","gnome-terminal-server","gnome-terminal",
+                      "org.gnome.Console","org.gnome.Ptyxis","kitty","Alacritty","konsole","xfce4-terminal",
+                      "com.mitchellh.ghostty","ghostty","org.wezfurlong.wezterm","wezterm","Warp","Tilix"})
+        if ((hint.res_class && !g_ascii_strcasecmp(hint.res_class,name)) ||
+            (hint.res_name && !g_ascii_strcasecmp(hint.res_name,name))) terminal=true;
+    if (hint.res_class) XFree(hint.res_class);
+    if (hint.res_name) XFree(hint.res_name);
+    return terminal;
+}
 bool paste(const string &text) {
     if (!target || !pasteEnabled || focus()!=target) return false;
     Window root,child;
@@ -214,12 +241,22 @@ bool paste(const string &text) {
     int e,b,major,minor;
     if (!XTestQueryExtension(display,&e,&b,&major,&minor)) return false;
     auto ctrl=XKeysymToKeycode(display,XK_Control_L),v=XKeysymToKeycode(display,XK_v);
-    if (!ctrl || !v) return false;
+    bool terminal=terminalWindow(target);
+    auto shift=XKeysymToKeycode(display,XK_Shift_L);
+    if (!ctrl || !v || (terminal && !shift)) return false;
+    if (terminal) {
+        for (auto p=text.c_str(); *p; p=g_utf8_next_char(p)) {
+            auto c=g_utf8_get_char(p);
+            if (g_unichar_iscntrl(c) || c==0x2028 || c==0x2029) return false;
+        }
+    }
     copy(text);
     if (focus()!=target) return false;
     XTestFakeKeyEvent(display,ctrl,True,0);
+    if (terminal) XTestFakeKeyEvent(display,shift,True,0);
     XTestFakeKeyEvent(display,v,True,0);
     XTestFakeKeyEvent(display,v,False,0);
+    if (terminal) XTestFakeKeyEvent(display,shift,False,0);
     XTestFakeKeyEvent(display,ctrl,False,0);
     XFlush(display);
     return true;

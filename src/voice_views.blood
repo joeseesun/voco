@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: Linux 不展示 Windows 模型安装入口。共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 分列本地和云端 ASR 模型。小窗口压缩模型切换栏。Linux 不展示 Windows 模型安装入口。共用两页的组合键操作行。Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -71,12 +71,20 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let card_st = st_card(p, mut v)
     let grp_st = st_card_grouped(p, mut v)
     let is_dark = s.cfg.theme == "dark"
-    v.col("voice", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+    v.col("voice", ui.Box { w: .Fill, gap: if s.tab is .Voice && v.height() < 625.0 { 12.0 } else { 18.0 } }) { mut v =>
         if s.tab is .Voice {
             let is_cloud = s.browsing_cloud || s.cfg.asr_mode == "cloud"
-            v.row("asr_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
-                mode_card(p, mut v, "am_loc", s.icons.hard_drive.pick(is_dark), "离线", "离线识别", "在这台电脑上识别语音", !is_cloud, .SetAsrModeCloud(false))
-                mode_card(p, mut v, "am_cld", s.icons.cloud.pick(is_dark), "云端", "云端识别", "录音会发送给所选服务", is_cloud, .SetAsrModeCloud(true))
+            if v.height() < 625.0 {
+                let strip = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(3.0) })
+                v.row("asr_modes",ui.Box { w:.Fill,style:strip }) { mut v =>
+                    seg_btn(p,mut v,"am_loc","本地模型 · 离线识别",!is_cloud,.SetAsrModeCloud(false))
+                    seg_btn(p,mut v,"am_cld","云端模型 · 上传录音",is_cloud,.SetAsrModeCloud(true))
+                }
+            } else {
+                v.row("asr_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                    mode_card(p, mut v, "am_loc", s.icons.hard_drive.pick(is_dark), "离线", "本地模型", "在这台电脑上离线识别", !is_cloud, .SetAsrModeCloud(false))
+                    mode_card(p, mut v, "am_cld", s.icons.cloud.pick(is_dark), "云端", "云端模型", "启用后录音发给所选服务", is_cloud, .SetAsrModeCloud(true))
+                }
             }
 
             if !is_cloud {
@@ -96,7 +104,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.col("loc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.row("loc_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
                         let gst = st_group(p, mut v)
-                        v.text("loc_lbl", "离线模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
+                        v.text("loc_lbl", "本地 ASR 模型（${ready_count}/${s.local_asr_models.len()} 可用）", gst)
                         v.spacer("loc_sp", .Fill, .Fixed(1.0))
                         if s.platform is .Windows && !voco.linux_host() {
                             ghost_btn(p, mut v, "external", if s.external.open { "收起配置" } else { "本机 Qwen3-ASR" }, .ExternalAsr(.Toggle))
@@ -301,7 +309,9 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let services = voco.presets.asr_presets()
     let cur = services[s.selected_asr_idx]
-    let active = s.cfg.asr_mode == "cloud" && s.cfg.asr_provider == cur.id
+    let model = voco.presets.asr_model_for(cur, cur.id, s.edit_asr_model)
+    let live = s.cfg.asr_mode == "cloud" && s.cfg.asr_provider == cur.id
+    let active = live && voco.presets.asr_model_for(cur, s.cfg.asr_provider, s.cfg.asr_model) == model
     let saved = s.asr_has_key || s.asr_shared_key
     let editing = cur.needs_key && (!saved || s.asr_editing)
     let lbl = st_label(p, mut v)
@@ -315,7 +325,7 @@ fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     } else { "离线识别" }
     v.col("casr_sec", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
         v.row("casr_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            group_label(p, mut v, "casr_lbl", "识别服务")
+            group_label(p, mut v, "casr_lbl", "云端 ASR 模型")
             v.spacer("space", .Fill, .Fixed(1.0))
             v.text("current", "当前使用 · ${active_name}", detail)
         }
@@ -345,6 +355,17 @@ fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         }
     }
     v.col("casr_form", ui.Box { w: .Fill, gap: 11.0, style: card }) { mut v =>
+        if cur.models.len() > 1 {
+            let strip = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(3.0) })
+            v.row("models",ui.Box { w:.Fill,style:strip }) { mut v =>
+                for i in 0..cur.models.len() {
+                    let id = cur.models[i]
+                    let name = id.replace("FunAudioLLM/","").replace("Qwen/","")
+                    seg_btn(p,mut v,"model_${i}",name,model == id,.SelectAsrModel(i))
+                    v.describe_label(id)
+                }
+            }
+        } else { v.text("model","识别模型 · ${model}",detail) }
         v.row("caf_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
             let title = if cur.needs_key { "${cur.name} 的 API 密钥" } else { "本机识别服务" }
             v.text("caf_name", title, lbl)

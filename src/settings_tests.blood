@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: 核对标注时设置不重复提示。支持翻译输入选择 Option 侧键。验证两端配置异常时的目录入口。验证共用录入器的朗读操作。核对应用场景与语言展开布局。核对各动作独立试听。核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、场景词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 验证手动折叠后的模型操作。核对标注时设置不重复提示。支持翻译输入选择 Option 侧键。验证两端配置异常时的目录入口。验证共用录入器的朗读操作。核对应用场景与语言展开布局。核对各动作独立试听。核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、场景词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -213,6 +213,8 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
     }
 
     // 2. 折叠不改变行下标。展开后选择下载，收起后仍能取消。
+    assert(st.local_asr_expanded)
+    st.local_asr_expanded = false
     st.cfg.asr_mode = "local"
     st.cfg.local_asr_id = "m0"
     scene.invalidate()

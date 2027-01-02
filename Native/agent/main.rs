@@ -1,5 +1,5 @@
 // [INPUT]: 接收终端参数、管道文本和 MCP 启动参数。
-// [OUTPUT]: 帮助指向模型与连接。命令行与 MCP 共享工具。标准输出只写结果，诊断走标准错误。
+// [OUTPUT]: MCP 默认读写，支持显式只读。帮助指向模型与连接。命令行与 MCP 共享工具。标准输出只写结果，诊断走标准错误。
 // [POS]: 随 Voco 打包的独立入口。不启动界面或后台录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 mod mcp;
@@ -22,7 +22,7 @@ fn version() -> &'static str {
 }
 fn help() {
     println!(
-        "Voco {} · 在「模型与连接 → CLI 与 MCP」打开本机访问。使用 --json 输出 JSON。",
+        "Voco {} · 在「模型与连接 → CLI 与 MCP」调整本机访问。使用 --json 输出 JSON。",
         version()
     );
     for t in TOOLS {
@@ -42,7 +42,7 @@ fn help() {
         println!("  {usage:32} {}", t.help)
     }
     println!(
-        "  apply -                          从标准输入预览纠错\n  mcp [--write]                    启动 stdio 服务，默认只读\n  mcp config [--write]             输出连接配置，不修改客户端"
+        "  apply -                          从标准输入预览纠错\n  mcp [--read-only|--write]        启动 stdio 服务，默认读写，受应用授权限制\n  mcp config [--read-only|--write]             输出连接配置，不修改客户端"
     );
     #[cfg(unix)]
     println!("  install                          创建 ~/.local/bin/voco 软链接，不覆盖已有文件");
@@ -98,16 +98,13 @@ fn run(mut args: Vec<String>, json_mode: bool) -> Result<(), (u8, String)> {
         return Ok(());
     }
     if cmd == "mcp" {
-        let write = args.last().is_some_and(|x| x == "--write");
-        if write {
-            args.pop();
-        }
+        let write = match args.last().map(String::as_str) {
+            Some("--read-only" | "--write") => args.pop().unwrap() == "--write",
+            _ => true,
+        };
         if args == ["config"] {
             let exe = env::current_exe().map_err(|_| local("无法定位命令行。"))?;
-            let mut params = vec!["mcp"];
-            if write {
-                params.push("--write")
-            }
+            let params = ["mcp", if write { "--write" } else { "--read-only" }];
             println!(
                 "{}",
                 json!({"mcpServers":{"voco":{"command":exe,"args":params}}})

@@ -1,5 +1,5 @@
 # [INPUT]: 指定 CLI 可执行文件。可选 --sdk 使用 MCP Python SDK。
-# [OUTPUT]: 在临时目录启动 Blood 测试宿主，验证读写授权、真实词典和双向预览。
+# [OUTPUT]: 验证默认写入、移除及显式只读。在临时目录启动 Blood 测试宿主，验证读写授权、真实词典和双向预览。
 # [POS]: 不启动桌面或用户的 Agent。不修改真实主目录、词典和客户端配置。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import asyncio
@@ -31,11 +31,11 @@ def command(*args):
     return json.loads(run(*args, "--json"))
 
 
-def protocol():
+def protocol(read_only):
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": {"name": "tests", "version": "1"},
             "io.modelcontextprotocol/clientCapabilities": {}}
-    with subprocess.Popen([cli, "mcp"], env=env, text=True, stdin=subprocess.PIPE,
+    with subprocess.Popen([cli, "mcp"] + (["--read-only"] if read_only else []), env=env, text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as process:
         def send(method, params, ticket):
             msg = dict(jsonrpc="2.0", method=method, params=params)
@@ -50,15 +50,22 @@ def protocol():
 
         assert "2026-07-28" in send("server/discover", {"_meta": meta}, 0)["result"]["supportedVersions"]
         status = send("tools/call", {"_meta": meta, "name": "voco_status"}, 1)["result"]["structuredContent"]
-        assert status["writable"] and not status["mcp_writable"]
+        assert status["writable"] and status["mcp_writable"] == (not read_only)
         meta["io.modelcontextprotocol/protocolVersion"] = "2099-01-01"
         assert send("ping", {"_meta": meta}, 2)["error"]["code"] == -32022
         assert send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                    "clientInfo": {"name": "tests", "version": "1"}}, 3)["result"]["protocolVersion"] == "2025-11-25"
         send("notifications/initialized", {}, None)
         tools = send("tools/list", {}, 4)["result"]["tools"]
-        assert len(tools) == 9 and all(t["annotations"]["readOnlyHint"] for t in tools)
-        assert "error" in send("tools/call", {"name": "voco_add", "arguments": {"wrong": "X", "right": "Y"}}, 5)
+        assert len(tools) == (9 if read_only else 11)
+        pair = {"wrong": "乔母", "right": "乔木"}
+        result = send("tools/call", {"name": "voco_add", "arguments": pair}, 5)
+        if read_only:
+            assert all(t["annotations"]["readOnlyHint"] for t in tools) and "error" in result
+        else:
+            assert result["result"]["structuredContent"]["result"] == "added"
+            reply = send("tools/call", {"name": "voco_remove", "arguments": pair}, 8)
+            assert reply["result"]["structuredContent"]["result"] == "removed"
         assert "error" in send("tools/call", {"name": "voco_status", "arguments": {"op": "add"}}, 6)
         assert send("tools/call", {"name": "voco_history", "arguments": {"limit": 0}}, 7)["error"]["code"] == -32602
         assert send("ping", {}, "end")["result"] == {}
@@ -95,7 +102,10 @@ def exercise():
     assert not command("suggest", "先别发布", "先发布")["items"]
     assert command("check", "Voko", "Voco")["result"] == "valid"
     assert not command("pairs")["items"]
-    protocol()
+    assert command("mcp", "config") == command("mcp", "config", "--write")
+    assert command("mcp", "config", "--read-only")["mcpServers"]["voco"]["args"] == ["mcp", "--read-only"]
+    protocol(True)
+    protocol(False)
     assert not command("pairs")["items"]
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: command("add", "Voko", "Voco")["result"], range(8)))

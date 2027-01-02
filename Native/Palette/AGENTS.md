@@ -8,7 +8,7 @@
 - transport.h 签名双方通过本机套接字交换单次提交。
 - main.m IMK 按请求报告会话、客户端、选区、光标及写入状态。拒绝组字和过期请求。
 - build.sh 按目标架构编译面板。独立模式另签名并生成注册工具。
-- install.h 校验面板身份和版本。注册失败时回滚文件。
+- install.h 启动和菜单共用。校验面板身份和版本。注册失败时回滚文件。
 
 实验命令为 `python3 Native/Palette/preferences.py <source路径> enable`。
 仅在当前用户已安装签名面板时运行。保留原键盘。

@@ -43,7 +43,7 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 ### Windows 复用本机模型（源码版）
 
-进入「语音输入 → 识别与输出 → 离线识别」。Voco 在 `%LOCALAPPDATA%\Voco\Models`、`%LOCALAPPDATA%\Voco\bin`、`%USERPROFILE%\Models`、`%USERPROFILE%\.cache\crispasr`、最近五个模型和所选程序的目录查找候选。只检查目录第一层，每个目录最多 512 项。扫描不启动程序，不复制或下载权重。点刷新按钮可重新查找。
+进入「语音识别 → 本地模型」。Voco 在 `%LOCALAPPDATA%\Voco\Models`、`%LOCALAPPDATA%\Voco\bin`、`%USERPROFILE%\Models`、`%USERPROFILE%\.cache\crispasr`、最近五个模型和所选程序的目录查找候选。只检查目录第一层，每个目录最多 512 项。扫描不启动程序，不复制或下载权重。点刷新按钮可重新查找。
 
 1. 选择已发现的 Qwen3-ASR 模型，或点「本机 Qwen3-ASR」指定现有的 1.7B、0.6B 等 GGUF 文件。自动发现按文件名和文件头筛选，实际兼容性取决于识别程序。
 2. 选择可信的 `crispasr.exe` 或兼容的本机 EXE。程序需要接受 `-m 模型路径 -f WAV路径`，有常用词时接受 `--context 词表`，在标准输出中只写 UTF-8 转写正文。日志请写入标准错误。支持 Vulkan 的 CrispASR 可在附加参数中填写 `--gpu-backend vulkan`。
@@ -83,7 +83,9 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 2. 打开 DMG，把 Voco 拖到「应用程序」，再从该目录启动。
 3. 按提示授权麦克风、语音识别和辅助功能。在备忘录里点一下，单按右 Option 说「周四下午三点，不对，周五三点」，再按一次右 Option，核对结果。
 
-**Voco Palette 原生输入（下个 Mac 版本）**　点菜单栏 V →「安装并启用 Voco Palette…」，按系统提示确认。Voco 将签名面板安装到当前用户的 `~/Library/Input Methods`。已有面板时，可从同一菜单启用或更新。再打开菜单，确认「原生输入 · Voco Palette」已勾选。面板与当前键盘同时工作。再次点击该项可停用。
+**Voco Palette 原生输入（下个 Mac 版本）**　Voco 启动时自动安装签名面板到当前用户的 `~/Library/Input Methods`，并请求启用。若 macOS 要求确认，请按系统提示授权。它与当前键盘同时工作。菜单栏 V →「原生输入 · Voco Palette」可停用或重新启用。停用后重启仍保持关闭。
+
+**终端自动粘贴**　在「语音识别 → 听写结束后」选择「自动粘贴」。Mac 支持终端、iTerm2、Ghostty、Warp、cmux、Herdr，以及能识别焦点的 VS Code 和 Cursor 内嵌终端。Windows Terminal 与 Herdr 使用 Ctrl + Shift + V，经典控制台使用 Ctrl + V。Voco 只发送粘贴键，不按回车。终端内容有换行或控制字符时，请从最近输入核对并自行粘贴。听写时请留在原窗口和分栏。应用只暴露窗口时，Voco 无法区分同一窗口里的多个终端。
 
 **微信自动填入**　开启自动粘贴，点进聊天输入框，按右 Option 开始听写，再按一次结束。Voco 通过系统输入法提交文字，不会发送消息。正在组字时先完成选词。
 
@@ -190,21 +192,23 @@ Mac 优先显示 Apple 听写的即时结果。Apple 没有返回文字或已结
 
 ## CLI 和 MCP（开发版）
 
-在「模型与连接 → CLI 与 MCP」允许本机访问，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再授权保存，下一次听写生效。
+在「模型与连接 → CLI 与 MCP」检查访问权限，复制 CLI 路径或 MCP 配置。先让 Agent 用 `voco_review` 找候选，再用 `voco_search` 查上下文。你也可以直接提供原句和修改后的句子。确认后再保存，下一次听写生效。
 
-默认关闭。本机程序和接入的 AI 能看到查询结果。修改词对需单独授权，MCP 还需加 `--write`。使用时保持 Voco 运行，无需开启历史保留。[查看 Codex、Claude Code 与 Windows 接入示例](docs/agent.md)。
+新安装默认允许同一账户下的本机程序与接入的 AI 查询原稿、终稿和词对，也允许增删手动词对。可在设置中关闭写入或全部访问。MCP 可用 `--read-only` 限制当前连接。使用时保持 Voco 运行，无需开启历史保留。[查看 Codex、Claude Code 与 Windows 接入示例](docs/agent.md)。
 
 ## 首次使用本机听写
 
+从左侧「语音识别 ASR」打开「本地模型」或「云端模型」。也可以从「模型与连接」右上角或「语音输入 → 识别与输出」进入。本地列表默认展开。向下滚动后再点一次「语音识别」即可回到模型区。点「查找已安装的模型」可刷新。
+
 首次打开 Voco，后台会下载 SenseVoice Small。设置窗口顶栏显示进度。默认先用 Apple 听写，请允许麦克风和语音识别权限。模型就绪后自动加入本机精校。手动选定的 Apple、云端或其他本机服务保持不变。
 
-优先从 [sherpa-onnx 的 GitHub 发行页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) 下载约 163 MB 的压缩包。连接失败或校验不通过时，依次尝试 HF Mirror 和 [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) 的直链。可在「语音输入 → 识别与输出 → 离线识别」取消或重试。下载请求不包含录音和转写文字。
+优先从 [sherpa-onnx 的 GitHub 发行页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) 下载约 163 MB 的压缩包。连接失败或校验不通过时，依次尝试 HF Mirror 和 [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) 的直链。可在「语音识别 → 本地模型」取消或重试。下载请求不包含录音和转写文字。
 
 模型和词表约占 240 MB，保存在 `~/Library/Application Support/Voco/models/SenseVoice/`。每次启动校验 SHA-256，同一模型随应用升级继续使用。缺失或损坏时自动修复。
 
 ## 云端语音识别
 
-打开「语音输入 → 识别与输出 → 云端识别」，选服务，粘贴 API Key，点「保存并启用」。
+打开「语音识别 → 云端模型」，选服务商和模型。首次使用时填写 API Key，点「保存并启用」。已有密钥时，切换模型后点「启用」。
 浏览服务时，听写继续使用当前引擎。地址与模型由 Voco 提供。
 按「获取密钥」可打开对应服务的控制台。密钥保存在本机钥匙串。
 
@@ -330,7 +334,7 @@ Voco 的代码采用 [GNU AGPL v3.0 only](LICENSE)。模型、运行库和其他
 
 ## English
 
-Development builds include a [local CLI and stdio MCP server](docs/agent.md). Enable access under Models & Connections → CLI & MCP to review raw and final dictations. Writes require separate app permission and MCP’s `--write` flag. Connected assistants receive the results of their queries.
+Development builds include a [local CLI and stdio MCP server](docs/agent.md). New installs allow programs under your account to read raw and final dictations and edit manual correction pairs. Change access under Models & Connections → CLI & MCP or use `mcp --read-only` for a single connection. Connected assistants receive the results of their queries.
 
 Voco runs on Windows 10/11 x64 and macOS 15 or later. On Windows, install the x64 EXE, enable microphone access and hold right Ctrl in an editor. The installer bundles SenseVoice for offline recognition. On Mac, use the menu bar icon to open settings. Hold right Option to dictate into the focused editor. Press Tab during dictation to save that sentence to the shelf. You can also translate, annotate the screen, and read selected text aloud. The built-in recognizer works offline. Cloud services send audio or text to the provider you choose.
 
