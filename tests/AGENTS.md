@@ -29,6 +29,7 @@
 - annotation_shot.m 遍历九种修饰键。核对左右交叠与长按后组合。设置 VOCO_SHOT_OFFSCREEN=1。拦截录屏设置链接。验证授权分支、连按、长按、改键、跨屏合成和私有剪贴板冲突。
 - annotations.m 脱离真实窗口验证标注键。 验证旧组合键放行、移动指针、选区改写、单按 Tab 收纳和独立标注。验证置顶图片与箭头的前后顺序。验证菜单移除、左 Option 连按清屏、超时单按与组合键隔离。向测试窗口发送双击和键盘事件。验证光标、组字、撤销、换行、保存和取消。
 
+设置 VOCO_SHELF_OFFSCREEN=1，shelf.m 离屏核对设置窗口拖动范围。
 设置 VOCO_RUNTIME_OFFSCREEN=1 和 VOCO_CAPTION_SHOTS，导出明暗与紧凑录音浮窗。
 设置 VOCO_WRITE_SHOTS 后，导出翻译录音与明暗预览。
 设置 VOCO_READ_SNAPSHOTS 后，测试导出菜单图标与两种主题的浮窗。
