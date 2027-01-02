@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证八行上限和顶栏回看命中。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -64,19 +64,27 @@ int wmain(int argc, wchar_t** argv) {
     check(voco_poll_event(uid,32,name,32,&deviceValue) == VOCO_EV_INPUT && string(uid) == "mic-b" &&
           string(name) == "USB", "picker emits endpoint and label");
     followCaption(15);
-    check(current.firstLine==12 && !current.expanded, "compact shows tail");
-    current.expanded = true;
-    followCaption(15);
+    check(current.firstLine==7 && !current.collapsed, "automatic eight-line preview");
     recordingWheel(WHEEL_DELTA);
     followCaption(20);
     check(current.reviewing && current.firstLine==5, "reading position survives new audio");
     recordingWheel(-10*WHEEL_DELTA);
     check(!current.reviewing && current.firstLine==12, "resume on bottom");
-    current.expanded = false;
+    current.collapsed = true;
     followCaption(20);
+    check(current.firstLine==17, "folded preview shows three lines");
     RECT client{12,8,448,115};
     check(hudHit(client,{400,20}) && hudHit(client,{225,20}) && !hudHit(client,{40,65}),
           "only microphone and expand intercept clicks");
+    auto back = followRect(client);
+    POINT target{back.left+8,back.top+10};
+    check(!hudHit(client,target), "hidden resume action does not intercept clicks");
+    current.collapsed = false;
+    followCaption(20);
+    recordingWheel(WHEEL_DELTA);
+    check(hudHit(client,target) && back.right<=expandRect(client).left, "review action fits in header");
+    followCaption(4);
+    check(!current.reviewing && !hudHit(client,{40,65}), "short preview passes clicks through");
     current.id = 12;
     current.phase = Session::Recording;
     onResult({CAPTION,"旧的字幕","",11});

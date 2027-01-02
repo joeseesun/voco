@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 核对八行跟随、折叠和回看入口。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -60,14 +60,17 @@ static void testCaptionReview(VocoNative *s) {
     NSPoint body=NSMakePoint(50,47);
     assert(![view interactiveAt:body]);
     [view clickRecordingAt:body];
-    assert(!view.expanded && !picks);
+    assert(view.expanded && !picks);
     [view clickRecordingAt:captionCenter(view.microphoneRect)];
-    assert(picks==1 && !view.expanded);
+    assert(picks==1 && view.expanded);
     s.liveText=@"下周六我们早点出门，九点前到湖边。先沿着东岸慢慢走，路过木桥时停一停，看看水里的倒影。上次去的时候，岸边的樱花还没开，这次应该刚好。记得带上相机和那本新书。中午去南门外的面馆吃饭，下午如果下雨，就去街角的咖啡店坐一会儿。我已经订好了靠窗的位置，那里正对着一排梧桐树。傍晚如果天晴，再绕到西边的小山上看日落。回来时我们坐地铁，出站后走十分钟就能到家。周日早上我们可以把拍到的照片都整理一下，挑几张好看的洗出来，给朋友们寄明信片。要是天气好，下午再一起去打球。";
     [s showRecordingStatus];
-    [view clickRecordingAt:captionCenter(view.expandRect)];
     assert(view.expanded && [view interactiveAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
+    assert(NSHeight(view.bounds)==42+8*21 && NSIsEmptyRect(view.latestRect));
+    assert(!NSIntersectsRect(view.microphoneRect,view.expandRect));
     [view scrollLines:30];
+    assert(NSHeight(view.bounds)==42+8*21 && [view interactiveAt:captionCenter(view.latestRect)]);
+    assert(!NSIntersectsRect(view.latestRect,view.expandRect));
     assert(view.reviewing && view.firstLine==0);
     NSArray *frozen=view.captionLines;
     s.liveText=[s.liveText stringByAppendingString:@"还有一件事，别忘了给相机充电，顺手把备用电池也放进包里。"];
@@ -109,17 +112,33 @@ static void testCaptionLayout(VocoNative *s) {
           @"这是一句比三行更长的测试，用来验证开头会自动移出视野，最末一行始终可见。前面的内容已经说完了。我们可以先沿着湖边散步，再从南门出发，去街角的咖啡店坐一会儿。对了，记得带上昨天刚收到的那本书。";
         if (i==2) voco_sync_input("","",0);
         [s showRecordingStatus];
-        assert(view.captionLines.count == (i==0 ? 1 : i==1 ? 3 : 0));
-        assert(view.bounds.size.height == (i==0 ? 63 : i==1 ? 105 : 36));
+        assert(view.captionLines.count == (i==0 ? 1 : i==1 ? view.allLines.count : 0));
+        assert(view.bounds.size.height == (i==0 ? 63 : i==1 ? 42+21*view.allLines.count : 36));
         assert(NSEqualSizes(view.bounds.size,s.hud.panel.frame.size));
         if (i==1) {
             assert([view.captionLines.lastObject hasSuffix:@"书。"]);
-            assert(![view.captionLines.firstObject hasPrefix:@"这是一句"]);
+            assert(view.expanded && [view.captionLines.firstObject hasPrefix:@"这是一句"]);
         }
         if (i==2) assert(!view.bodyText.length && s.liveText.length);
         saveCaption(view,@[@"light.png",@"dark.png",@"compact.png"][i]);
-        if (i==1) testCaptionReview(s);
+        if (i==1) {
+            testCaptionReview(s);
+            g_dark_theme=NO;
+            view.microphone=@"MacBook Pro 麦克风";
+            s.liveText=@"这是一个什么样的天气情况下发生的事情啊？我不知道未来会发生什么，但是我现在觉得我有点想用 Claude 做一个新的好玩的工具。今天早晨我们去散步，然后去看书。";
+            [s showRecordingStatus];
+            assert(view.allLines.count==4 && view.captionLines.count==3 && view.collapsed);
+            assert(![view interactiveAt:NSMakePoint(20,30)]);
+            saveCaption(view,@"folded.png");
+            [view clickRecordingAt:captionCenter(view.expandRect)];
+            assert(view.captionLines.count==4 && NSHeight(view.bounds)==126 && NSIsEmptyRect(view.latestRect));
+            assert(![view interactiveAt:NSMakePoint(20,30)]);
+            saveCaption(view,@"unfolded.png");
+            [view clickRecordingAt:captionCenter(view.expandRect)];
+        }
     }
+    [s.hud resetRecording];
+    assert(!view.collapsed && !view.reviewing);
     voco_sync_input("","",1);
     g_dark_theme = dark;
 }
@@ -393,7 +412,7 @@ static void testLivePolish(void) {
         withString:@"这是用来检查回看位置的长句。" startingAtIndex:0];
     [s showRecordingStatus];
     VocoBubbleView *view = s.hud.bubble;
-    [view clickRecordingAt:captionCenter(view.expandRect)];
+    assert(view.captionLines.count==8);
     [view scrollLines:10];
     assert(view.reviewing);
     NSArray *frozen = view.captionLines;

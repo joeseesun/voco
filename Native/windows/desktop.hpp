@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 超过八行且未折叠时接收回看滚轮。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -102,7 +102,7 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return hudHit(box,p) ? HTCLIENT : HTTRANSPARENT;
         }
         if (msg == WM_LBUTTONUP) { recordingClick(w,box,p); return 0; }
-        if (msg == WM_MOUSEWHEEL && current.expanded) {
+        if (msg == WM_MOUSEWHEEL && !current.collapsed && captionLines>8) {
             recordingWheel(GET_WHEEL_DELTA_WPARAM(wp));
             return 0;
         }

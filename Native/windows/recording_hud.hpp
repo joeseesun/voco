@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前会话、WinMM 端点和窗口客户区。
-// [OUTPUT]: 录音时显示设备菜单与三行预览。主动展开时支持回看和继续跟随。
+// [OUTPUT]: 顶栏折叠。自动长至八行，主动收起后显示三行。回看时显示回到最新。
 // [POS]: 仅录音阶段由 desktop.hpp 转发窗口消息。正文不进入窗口标题。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static int captionLines;
@@ -11,19 +11,19 @@ static RECT expandRect(RECT box) {
     return {box.right-249,box.top,box.right-193,box.top+28};
 }
 static RECT followRect(RECT box) {
-    return {box.right-113,box.bottom-28,box.right,box.bottom};
+    auto fold = expandRect(box);
+    return {fold.left-92,box.top,fold.left,fold.bottom};
 }
 static void followCaption(int count) {
     captionLines = count;
-    if (count <= 3) current.expanded = false;
-    int bottom = max(0,count-(current.expanded ? 8 : 3));
-    if (!current.expanded || current.firstLine >= bottom) current.reviewing = false;
+    int bottom = max(0,count-(current.collapsed ? 3 : 8));
+    if (current.collapsed || current.firstLine >= bottom) current.reviewing = false;
     if (!current.reviewing) current.firstLine = bottom;
 }
 static bool hudHit(RECT box, POINT point) {
-    auto device = deviceRect(box), expand = expandRect(box);
-    return PtInRect(&device,point) || (captionLines>3 && PtInRect(&expand,point)) ||
-           (current.expanded && point.y >= device.bottom && PtInRect(&box,point));
+    auto device = deviceRect(box), expand = expandRect(box), follow = followRect(box);
+    return (current.reviewing && PtInRect(&follow,point)) || PtInRect(&device,point) || (captionLines>3 && PtInRect(&expand,point)) ||
+           (!current.collapsed && captionLines>8 && point.y >= device.bottom && PtInRect(&box,point));
 }
 // ==== HTTRANSPARENT 只保证同线程穿透。跨应用时按命中区域切换分层窗口样式 ====
 static void refreshRecordingHit() {
@@ -64,7 +64,7 @@ static void recordingClick(HWND window, RECT box, POINT point) {
     auto device = deviceRect(box), expand = expandRect(box), follow = followRect(box);
     if (PtInRect(&device,point)) { inputPopup(window,device); return; }
     if (captionLines>3 && PtInRect(&expand,point))
-        current.expanded = !current.expanded;
+        current.collapsed = !current.collapsed;
     else if (!current.reviewing || !PtInRect(&follow,point)) return;
     current.reviewing = false;
     current.wheel = 0;
@@ -90,32 +90,38 @@ static int recordingText(HDC dc, RECT box, bool paint) {
     int flags = DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL;
     int total = body.empty() ? 0 : DrawTextW(dc,body.c_str(),-1,&rect,flags|DT_CALCRECT);
     followCaption((total+line-1)/line);
-    int height = min(total,(current.expanded ? 8 : 3)*line);
+    int height = min(total,(current.collapsed ? 3 : 8)*line);
     if (paint) {
         UINT label = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
         RECT title{box.left,box.top,captionLines>3 ? expand.left : device.left,device.bottom};
+        if (current.reviewing) title.right = followRect(box).left;
         auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音"
                      : wide(current.recordingTitle.substr(0,captionLines>3 ? current.recordingTitle.find(" · ") : string::npos));
         DrawTextW(dc,message.c_str(),-1,&title,label);
         SetTextColor(dc,RGB(198,198,202));
-        if (captionLines>3)
-            DrawTextW(dc,current.expanded ? L"收起" : L"展开",-1,&expand,label|DT_CENTER);
+        if (captionLines>3) {
+            auto pen = CreatePen(PS_SOLID,2,GetTextColor(dc));
+            auto previous = SelectObject(dc,pen);
+            LONG x = (expand.left+expand.right)/2, sign = current.collapsed ? 1 : -1;
+            for (LONG y : {expand.top+11,expand.top+17}) {
+                POINT arrow[] = {{x-5,y-sign*2},{x,y+sign*2},{x+5,y-sign*2}};
+                Polyline(dc,arrow,3);
+            }
+            SelectObject(dc,previous);
+            DeleteObject(pen);
+            if (current.reviewing) {
+                auto follow = followRect(box);
+                DrawTextW(dc,L"回到最新 ↓",-1,&follow,label|DT_CENTER);
+            }
+        }
         DrawTextW(dc,L"⌄",-1,&device,label|DT_RIGHT);
         device.right -= 21;
         DrawTextW(dc,wide(activeMic).c_str(),-1,&device,label|DT_RIGHT);
-        if (current.expanded) {
-            auto footer = followRect(box);
-            DrawTextW(dc,current.reviewing ? L"回到最新 ↓" : L"自动跟随",-1,&footer,label|DT_RIGHT);
-            footer.left = box.left;
-            auto range = to_wstring(current.firstLine+1)+L"–"+
-                to_wstring(min(captionLines,current.firstLine+8))+L" / "+to_wstring(captionLines)+L" 行";
-            DrawTextW(dc,range.c_str(),-1,&footer,label);
-        }
         rect.right = box.right;
         IntersectClipRect(dc,rect.left,rect.top,rect.right,rect.top+height);
         OffsetRect(&rect,0,-current.firstLine*line);
         SetTextColor(dc,RGB(250,250,250));
         DrawTextW(dc,body.c_str(),-1,&rect,flags);
     }
-    return height ? height+6+(current.expanded ? 31 : 0) : 0;
+    return height ? height+6 : 0;
 }
