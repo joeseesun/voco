@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 # [INPUT]: 读取打包版本、发布者公钥、官网版本和 GitHub 签名清单。
 # [OUTPUT]: 重装不完整的更新。保留运行版本。两种安装方式均在用户目录准备新版。下次启动选择已验证的新版本。
-# [POS]: 启动不等待网络。仅 GTK 的独立检查进程联网。系统目录保持只读。
+# [POS]: 启动不等待网络。由 Blood 桌面启动独立更新进程。系统目录保持只读。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import os
 from pathlib import Path
@@ -21,8 +21,9 @@ def version(text):
 
 def complete(folder, release):
     return ((folder / 'version').read_text().strip() == release and
-            all((folder / name).is_file() for name in ('voco-bin', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco')) and
-            os.access(folder / 'voco-bin', os.X_OK) and os.access(folder / 'voco', os.X_OK))
+            all((folder / name).is_file() for name in ('voco-bin', 'voco-ui', 'voco-cli', 'libvoco-linux.so', 'libvoco-text.so',
+                'libwgpu_native.so', 'fonts.conf', 'assets/icons/ai-deepseek.png', 'model.int8.onnx', 'tokens.txt', 'update.pem', 'voco')) and
+            all(os.access(folder / name, os.X_OK) for name in ('voco-bin', 'voco', 'voco-ui', 'voco-cli')))
 
 
 def selected(base, data):

@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: 重放识别页滚动和切页。进入识别页展开本地模型。转发云端模型选择。隐藏窗口时清除审阅原文与未完成的分析票据。离开纠错页丢弃分析草稿。空闲时落盘词对计数。从选词页经侧栏返回时保留历史搜索。遵守仅本机处理偏好。保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
+// [OUTPUT]: 重放识别页滚动和切页。进入识别页展开本地模型。转发云端模型选择。转发 Linux 听写与标注按键。隐藏窗口时清除审阅原文与未完成的分析票据。离开纠错页丢弃分析草稿。空闲时落盘词对计数。从选词页经侧栏返回时保留历史搜索。遵守仅本机处理偏好。保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -460,6 +460,9 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .SaveTts => save_reading(mut s)
         .ClearTtsKey => clear_tts_key(mut s)
+        .LinuxCapture(action) => {
+            if linux_host() { voco.bridge.VocoMac.linux_capture(action) }
+        }
         .DesktopUpdate(action) => voco.bridge.VocoMac.update_action(action)
         .OpenUrl(url) => {
             voco.bridge.with_cstr(url) { cs => voco.bridge.VocoMac.open_url(cs) }

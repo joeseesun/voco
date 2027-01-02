@@ -1,5 +1,5 @@
 // [INPUT]: 读取应用图标、已保存的规则、编辑草稿和本机模型目录。
-// [OUTPUT]: 场景下方先选忠实原话，再设置写作风格。配置按应用暂停。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
+// [OUTPUT]: Linux 标明 X11 的应用匹配范围。 场景下方先选忠实原话，再设置写作风格。配置按应用暂停。点击本机图标进入应用草稿。显示规则列表、当前应用的场景与模型选择。操作栏固定在滚动区上方。
 // [POS]: 编辑只发 WritingAction。录音条与设置共用同一份应用绑定。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -186,7 +186,7 @@ fn suggested_apps(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if has_rules(s) {
         group_label(p,mut v,"mine","我的应用")
     } else {
-        caption(p,mut v,"tip","选一个应用，设置听写场景和模型。也可以在录音条直接切换场景。")
+        caption(p,mut v,"tip",if voco.linux_host() { "选择应用，设置听写场景和模型。应用规则需要 X11 桌面。" } else { "选一个应用，设置听写场景和模型。也可以在录音条直接切换场景。" })
     }
 }
 
@@ -208,7 +208,7 @@ fn rule_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 }
             }
             v.text("title","让每个应用记住你的写法",rule_font(mut v,p.text,17.0))
-            v.text("help","在录音条切换场景，Voco 会自动记住。也可以在这里指定模型。",note)
+            v.text("help",if voco.linux_host() { "X11 下可为每个应用指定听写场景和模型。" } else { "在录音条切换场景，Voco 会自动记住。也可以在这里指定模型。" },note)
             primary_btn(p,mut v,"add","＋ 添加应用",.Write(.PickApp))
         }
         return
@@ -240,7 +240,7 @@ fn rule_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.describe_label("编辑${name}的应用规则")
         }
     }
-    caption(p,mut v,"tip","录音条切换的场景会保存在这里，只影响当时使用的应用。")
+    caption(p,mut v,"tip",if voco.linux_host() { "应用规则仅在 X11 下匹配当前窗口。" } else { "录音条切换的场景会保存在这里，只影响当时使用的应用。" })
 }
 
 fn model_option(p: Palette, mut v: ui.View<voco.Msg>, key: str, title: str, source: str, on: bool, move msg: voco.Msg) {

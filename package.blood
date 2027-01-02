@@ -14,6 +14,10 @@ Package {
     ]
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
+        linux: Link {
+            libs: ["voco-linux", "voco_agent", "pthread", "dl", "m"]
+            lib_dirs: ["build/linux/bridge"]
+        }
         windows: Link {
             libs: ["voco-win", "voco_agent", "kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "tinyasr", "bcrypt", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
             lib_dirs: ["build/win"]

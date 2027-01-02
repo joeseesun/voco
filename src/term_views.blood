@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: 说明同一账户的访问范围。呈现语境授权、词对策略、历史建议和撤销入口。按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
+// [OUTPUT]: 说明同一账户的访问范围。Linux 只说明已学词的应用。 呈现语境授权、词对策略、历史建议和撤销入口。按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
 // 常驻标签区分错词和正确写法。历史选词填入左栏。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -17,7 +17,11 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             return
         }
         if !draft.adding && draft.original.is_empty() {
-            toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+            if voco.linux_host() {
+                toggle_row(p,mut v,"learn","使用已学词对","手动添加的词对始终生效。",s.cfg.auto_learn,.ToggleAutoLearn)
+            } else {
+                toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
+            }
         }
         if !s.dictionary_readable || s.dictionary_write_failed {
             let warn = st_warn(p, mut v)

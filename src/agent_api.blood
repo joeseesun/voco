@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机授权、最近输入、词典和原生短词匹配结果。
-// [OUTPUT]: 显式导出 MCP 只读或读写参数。对外只返回词对和来源，不发送使用统计或应用标识。遵守仅本机处理偏好。只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
+// [OUTPUT]: 显式导出 MCP 只读或读写参数。Linux CLI 与 UI 同目录。对外只返回词对和来源，不发送使用统计或应用标识。遵守仅本机处理偏好。只返回指定类别。词对检查和提交共用设置页校验。删除核对两列。
 // [POS]: 主线程是词典唯一写入者。请求不借用编辑草稿，不改变历史保留策略。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -46,7 +46,7 @@ struct McpServers { voco: McpCommand }
 struct McpConfig { mcpServers: McpServers }
 
 fn agent_connection(s: AppState, mcp: bool) -> str {
-    let command = if s.platform is .Windows { "${s.res_dir}\\voco-cli.exe" }
+    let command = if linux_host() { "${s.res_dir}/voco-cli" } else if s.platform is .Windows { "${s.res_dir}\\voco-cli.exe" }
         else if s.res_dir.ends_with("/Resources") { "${s.res_dir[0..s.res_dir.len()-10]}/MacOS/voco-cli" }
         else { "${s.res_dir}/../MacOS/voco-cli" }
     if !mcp { return move command }

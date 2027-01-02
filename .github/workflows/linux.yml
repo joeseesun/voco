@@ -1,4 +1,4 @@
-# [INPUT]: Ubuntu 编译 Linux 客户端与共享词典。
+# [INPUT]: Ubuntu 编译共享 Blood 桌面、命令行与 Linux 系统桥。
 # [OUTPUT]: 先验证隔离更新和错误回退。虚拟声卡与隔离桌面验收通过后保留完整包。
 # [POS]: 手动暂存仅接受同一主干提交的 Linux 草稿。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -17,7 +17,13 @@ on:
       - 'Native/linux/**'
       - 'Native/c-api.h'
       - 'Native/Notices/**'
-      - 'src/core.blood'
+      - 'src/**'
+      - 'package.blood'
+      - 'Native/agent/**'
+      - 'Native/voco_bridge.h'
+      - 'assets/icons/**'
+      - 'assets/sounds/**'
+      - 'assets/*-256.png'
       - 'packaging/linux.sh'
       - 'tests/linux.sh'
       - 'tests/linux_update.py'
@@ -40,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-18 libgtk-3-dev libxtst-dev pulseaudio pulseaudio-utils dbus-x11 xvfb xauth xdotool openbox fonts-noto-cjk python3-gi gir1.2-gtk-3.0 imagemagick weston librsvg2-common at-spi2-core adwaita-icon-theme
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb-randr0-dev libxcb1-dev fontconfig libfontconfig1-dev libharfbuzz-dev libfreetype-dev libdbus-1-dev libsecret-1-dev libcurl4-openssl-dev nlohmann-json3-dev mesa-vulkan-drivers libvulkan1 patchelf espeak-ng libgtk-3-dev libxtst-dev pulseaudio pulseaudio-utils dbus-x11 xvfb xauth xdotool openbox fonts-noto-cjk python3-gi gir1.2-gtk-3.0 imagemagick weston librsvg2-common at-spi2-core adwaita-icon-theme
       - name: Verify signed local updates
         run: python3 tests/linux_update.py
       - name: Build Linux packages
