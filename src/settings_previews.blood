@@ -1,5 +1,5 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。本机预览单独读取可选应用。
-// [OUTPUT]: 导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 验证标注期间的历史页面、纠错返回和词对来源。导出忠实原话开关两种状态。可单独离屏检查本机应用建议。检查应用列表、场景和模型分层。检查规则草稿和已保存应用的图标。验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // 离屏拖选合成错词，核对左栏及两端画面。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -67,7 +67,14 @@ test "设置导航离屏画面仅使用合成数据" {
                         source:"Voco",note:"本地识别",installed:j < 2,downloadable:j == 2,ready:j < 2
                     })
                 }
+                if tab is .History {
+                    s.phase = .Listening
+                    s.annotating = true
+                    s.history.save("帮我打开 codeex，再检查一下设置。")
+                    s.last_text = s.history.entries[0].clone()
+                }
                 if tab is .Corrections {
+                    s.dictionary.entries.push(LearnedTerm { wrong:"乔母",right:"乔木" })
                     let scene = ui.Scene.new<Msg>(w,h)
                     s.history.save("帮我打开 codeex，再检查一下设置。")
                     update_term_draft(mut s, .FromHistory(0))
@@ -91,6 +98,8 @@ test "设置导航离屏画面仅使用合成数据" {
                     assert(sh.screenshot("${dir}/${os}-selected.png"))
                     assert(s.terms.wrong == "codeex" && s.terms.right.is_empty())
                     update_term_draft(mut s, .Cancel)
+                    assert(s.tab is .History)
+                    s.tab = .Corrections
                 }
                 let scene = ui.Scene.new<Msg>(w,h)
                 let k = scene.step_host_with(s,mut sh,voco.ui_views.draw)

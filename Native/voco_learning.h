@@ -1,5 +1,5 @@
 // [INPUT]: 接收已交付的听写、同一输入框的局部文本或标注保存前后的文字。
-// [OUTPUT]: 只把可靠的错词与正词发送给 Blood。忽略中英文间空格和句末标点。暂停学习时仍应用手动词。
+// [OUTPUT]: 同一输入框内短暂等待粘贴完成。组字后只复核新变化。只把可靠的错词与正词发送给 Blood。忽略中英文间空格和句末标点。暂停学习时仍应用手动词。
 // [POS]: 原生层判断改词范围。Blood 保存词对并控制启用和忘记。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -226,6 +226,8 @@ static NSString *voco_read_span(AXUIElementRef field, CFIndex start, CFIndex len
 @property(nonatomic) BOOL confirmed;
 @property(nonatomic) NSUInteger token;
 @property(nonatomic) double deadline;
+@property(nonatomic) double confirmUntil;
+@property(nonatomic) BOOL evaluated;
 @property(nonatomic) double changedAt;
 @end
 
@@ -245,7 +247,9 @@ static NSString *voco_read_span(AXUIElementRef field, CFIndex start, CFIndex len
     probe.field=(__bridge id)field;
     probe.start=selected.location;
     probe.surroundingLength=count;
-    probe.deadline=CACurrentMediaTime()+20;
+    double now=CACurrentMediaTime();
+    probe.confirmUntil=now+1.2;
+    probe.deadline=now+20;
     return probe;
 }
 - (NSString *)sample {
@@ -254,17 +258,22 @@ static NSString *voco_read_span(AXUIElementRef field, CFIndex start, CFIndex len
     if (!focused || !CFEqual(field,(__bridge CFTypeRef)focused) || voco_ax_is_blocked(field)) return nil;
     CFRange caret;
     CFIndex count;
-    if (!voco_read_caret(field,&caret,&count)) return nil;
+    if (!voco_read_caret(field,&caret,&count)) return self.confirmed ? nil : @"";
     CFIndex n = count-self.surroundingLength;
+    // 粘贴和光标异步更新。原文完全一致后才接受修改。
+    if (!self.confirmed && n>=0 && n<(CFIndex)self.spoken.length) return @"";
     if (n<0 || n>2048 || labs(n-(CFIndex)self.spoken.length)>20 ||
         caret.location<self.start || caret.location+caret.length>self.start+n) return nil;
-    if (!self.confirmed && (caret.length || caret.location!=self.start+n || n!=self.spoken.length)) return nil;
-    if (caret.length || !n) return @""; // 选区、删除或组字期间暂缓判断。
-    return voco_read_span(field,self.start,n);
+    if (!self.confirmed && n!=(CFIndex)self.spoken.length) return nil;
+    if (self.confirmed && (caret.length || !n)) return @""; // 选区、删除或组字期间暂缓判断。
+    NSString *span=voco_read_span(field,self.start,n);
+    return self.confirmed ? span : (span ?: @"");
 }
 - (BOOL)observe:(NSString *)value at:(double)now {
     if (!value || now>self.deadline || self.token!=g_probe_id || !g_auto_learn) return NO;
     if (!self.confirmed) {
+        if (now>self.confirmUntil) return NO;
+        if (!value.length) return YES;
         self.confirmed=[value isEqual:self.spoken];
         return self.confirmed;
     }
@@ -273,13 +282,15 @@ static NSString *voco_read_span(AXUIElementRef field, CFIndex start, CFIndex len
         return YES;
     }
     if (![value isEqual:self.pending]) {
+        self.evaluated=NO;
         self.pending=value;
         self.changedAt=now;
         return YES;
     }
-    if (now-self.changedAt<1.0) return YES;
+    if (self.evaluated || now-self.changedAt<1.0) return YES;
+    self.evaluated=YES;
     NSArray *pair = voco_correction(self.spoken,value);
-    if (!pair) return NO;
+    if (!pair) return YES;
     voco_push_event(VOCO_EV_LEARN,[pair[0] UTF8String],[pair[1] UTF8String],0);
     return NO;
 }

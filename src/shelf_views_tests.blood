@@ -1,5 +1,5 @@
 // [INPUT]: 最小设置窗口、合成收纳内容、FakeShell 和 Tape。
-// [OUTPUT]: 在小窗口录入与取消收纳篮按键。验证导航、打开浮窗、开关、倒序下标、复制和移除确认。
+// [OUTPUT]: 侧栏先进入历史，再切换到收纳篮。在小窗口录入与取消收纳篮按键。验证导航、打开浮窗、开关、倒序下标、复制和移除确认。
 // [POS]: 仅截获页面消息，不写磁盘、系统剪贴板或真实浮窗。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -30,7 +30,7 @@ fn shelf_click(r: ui.Rect) -> ui.Tape {
     ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
 }
 
-test "侧栏只切换到收纳篮，页内按钮才打开浮窗，两端均可配置和复制" {
+test "侧栏默认进最近输入，选择收纳篮后页内按钮才打开浮窗，两端均可配置和复制" {
     let sidebar = ui.key("root").child("sidebar").child("tab_shelf")
     let pane = ui.key("root").child("pane")
     let page = pane.child("收纳篮").child("body_inner")
@@ -44,6 +44,11 @@ test "侧栏只切换到收纳篮，页内按钮才打开浮窗，两端均可�
         let .Some(nav) = scene.rect_of(sidebar) else { assert(false); return }
         let enter = shelf_click(nav)
         let _ = enter.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+        assert(s.tab is .History && s.basic_status.is_empty())
+        assert(scene.rect_of(pane.child("topbar").child("open_shelf")) is .None)
+        let .Some(tab) = scene.rect_of(pane.child("pages").child("tabs").child("收纳篮")) else { assert(false); return }
+        let select = shelf_click(tab)
+        let _ = select.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
         assert(s.tab is .Shelf && s.basic_status.is_empty())
         assert(scene.rect_of(page.child("empty_shelf")) is .Some(_))
         let .Some(button) = scene.rect_of(pane.child("topbar").child("open_shelf")) else { assert(false); return }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 AppState、字标、调色板和原生输入状态。
-// [OUTPUT]: 固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
+// [OUTPUT]: 侧栏默认进最近输入。历史选词提供返回入口。标注状态只显示在浮窗。固定应用规则操作栏，分离列表与编辑滚动。按任务组织侧栏和页签。置顶输入与标注。显示状态、恢复按钮和模型进度。固定历史和词对工具栏。收纳篮页可打开浮窗。教程覆盖设置。
 // [POS]: 共用窗口只负责导航，具体配置由各页绘制。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -34,7 +34,7 @@ fn section(tab: voco.AppTab) -> voco.AppTab {
         .Voice | .Recording | .Sounds => .Dictate
         .Format | .Translation | .Rules => .Writing
         .Dictionary => .Corrections
-        .History => .Shelf
+        .Shelf => .History
         .Privacy => .Basic
         _ => tab
     }
@@ -45,7 +45,7 @@ fn section_name(tab: voco.AppTab) -> str {
         .Dictate => "语音输入"
         .Writing => "写作与翻译"
         .Corrections => "词典与纠错"
-        .Shelf => "记录与收纳"
+        .History => "记录与收纳"
         .Basic => "通用"
         _ => tab_name(tab)
     }
@@ -56,7 +56,7 @@ fn pages(tab: voco.AppTab) -> Vec<voco.AppTab> {
         .Dictate => [.Dictate,.Recording,.Voice,.Sounds]
         .Writing => [.Format,.Translation,.Writing,.Rules]
         .Corrections => [.Corrections,.Dictionary]
-        .Shelf => [.History,.Shelf]
+        .History => [.History,.Shelf]
         .Basic => [.Basic,.Privacy]
         _ => []
     }
@@ -119,11 +119,11 @@ fn nav_item(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: str, ta
     v.row(key, ui.Box { w: .Fill, h: .Fixed(if major { h+4.0 } else { h }), gap: 7.0, align: .Center, style: bg }) { mut v =>
         draw_icon(mut v,"icon",if strong { icon.ink(!dark) } else { icon.muted(dark) },16.0)
         v.text("label", section_name(tab), label)
-        if major || (tab is .Shelf && !s.shelf.entries.is_empty()) {
+        if major || (tab is .History && !s.shelf.entries.is_empty()) {
             let hint = v.style(ui.Style { font: ui.Font.sized(11.0,ui.FACE_MEDIUM),color: .Some(if strong { fg } else { p.muted }) })
             v.spacer("fill", .Fill, .Fixed(1.0))
             let n = s.shelf.entries.len()
-            if tab is .Shelf { v.text("count","${n}",hint) }
+            if tab is .History { v.text("count","${n}",hint) }
             else {
                 let trigger = if tab is .Dictate { voco.current_trigger(s.cfg.hotkey_trigger,s.platform) } else { voco.annotation_trigger(s.cfg,s.platform) }
                 v.text("key",key_hint(trigger,s.platform),hint)
@@ -141,7 +141,7 @@ fn access_ready(s: voco.AppState) -> bool {
 
 fn service_status(s: voco.AppState) -> str {
     if !s.cfg.enabled { "已暂停" }
-    else if s.phase is .Listening && s.annotating { "语音标注中" }
+    else if s.annotating { "" }
     else if s.phase is .Listening { if s.locked { "持续输入中" } else { "听写中" } }
     else if s.phase is .Finishing { "处理中" }
     else if s.phase is .Ready { "待粘贴" }
@@ -172,7 +172,7 @@ fn draw_sidebar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         nav_item(p,s,mut v,"tab_tts",.ReadAloud,s.icons.audio_lines)
         group_heading(p,mut v,"content","我的内容")
         nav_item(p,s,mut v,"tab_terms",.Corrections,s.icons.globe)
-        nav_item(p,s,mut v,"tab_shelf",.Shelf,s.icons.inbox)
+        nav_item(p,s,mut v,"tab_shelf",.History,s.icons.inbox)
         group_heading(p,mut v,"settings","设置")
         nav_item(p,s,mut v,"tab_models",.Models,s.icons.cpu)
         nav_item(p,s,mut v,"tab_basic",.Basic,s.icons.settings)
@@ -224,6 +224,9 @@ pub fn draw(s: voco.AppState, mut v: ui.View<voco.Msg>) {
         draw_sidebar(p, s, mut v)
         v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("topbar", ui.Box { w: .Fill, h: .Fixed(64.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 26.0, top: 0.0, right: 18.0, bottom: 0.0 } }) { mut v =>
+                if s.tab is .Corrections && s.terms.from_history() {
+                    ghost_btn(p,mut v,"back_history","‹ 返回最近输入",.Terms(.Cancel))
+                }
                 v.text("title", section_name(s.tab), title)
                 v.describe_heading()
                 v.spacer("space", .Fill, .Fixed(1.0))

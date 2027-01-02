@@ -1,5 +1,5 @@
 // [INPUT]: 接收原生层筛过的短词对、手动词表和设置消息。
-// [OUTPUT]: 独立导入或导出纠错词对。界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。忽略空白选区，保留已填词。
+// [OUTPUT]: 历史选词保存成功或取消后回到最近输入。独立导入或导出纠错词对。界面和 Agent 共用词对冲突校验。按来源筛选生效词对。批量校验后一次写入。最近输入仅提供选词副本。忽略空白选区，保留已填词。
 // [POS]: 在本机合并普通听写与标注的纠错。词对不进入识别请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -134,7 +134,11 @@ pub struct TermPad {
     pub owner: ui.authority.Owner
 }
 
+@derive(Copy, Eq)
+pub enum TermSource { All, Learned, Manual }
+
 pub struct TermEditor {
+    pub source: TermSource = .All
     pub adding: bool = false
     pub batch: bool = false
     pub pad: Option<TermPad> = .None
@@ -148,6 +152,22 @@ pub struct TermEditor {
     pub error: str = ""
 }
 
+pub fn TermEditor.from_history(draft: TermEditor) -> bool {
+    !draft.batch && draft.pad is .Some(_)
+}
+
+// 从历史打开的纠错只编辑副本。退出时保留搜索条件。
+fn close_term_editor(mut s: AppState, saved: bool) {
+    if s.terms.from_history() {
+        s.tab = .History
+        s.terms = TermEditor {}
+    } else if saved && !s.terms.removing {
+        s.terms = TermEditor { notice: "已保存，下次听写生效。" }
+    } else {
+        s.terms = TermEditor { source: s.terms.source, search: s.terms.search.clone() }
+    }
+}
+
 pub enum TermAction {
     Transfer(bool)
     Add
@@ -155,6 +175,7 @@ pub enum TermAction {
     FromHistory(u64)
     Pad(ui.EditorChange)
     Search(str)
+    Filter(TermSource)
     Open(u64, bool)
     Wrong(str)
     Right(str)
@@ -162,11 +183,12 @@ pub enum TermAction {
     Commit
 }
 
-pub fn term_hits(book: Dictionary, search: str) -> Vec<u64> {
+pub fn term_hits(book: Dictionary, search: str, source: TermSource = .All) -> Vec<u64> {
     let q = std.text.ascii_lower_str(search.trim())
     let hits: Vec<u64> = []
     for i in 0..book.entries.len() {
         let pair = book.entries[i]
+        if (source is .Learned && pair.manual) || (source is .Manual && !pair.manual) { continue }
         if q.is_empty() || std.text.ascii_lower_str(pair.wrong).contains(q) || std.text.ascii_lower_str(pair.right).contains(q) {
             hits.push(i)
         }
@@ -274,20 +296,21 @@ fn plan_terms(s: AppState, draft: TermEditor, mut next: Dictionary) -> str {
 fn start_pad(mut s: AppState, move text: str, batch: bool) {
     let .Some(doc) = ui.SharedDocument.new(ui.key("terms_doc"), move text, ui.doc.HistoryLimit {}, 1) else { return }
     let .Some(owner) = doc.mount(ui.key("terms_pane"), 1) else { return }
-    s.terms = TermEditor { adding: true, batch, search: s.terms.search.clone(), pad: .Some(TermPad { doc: move doc, owner }) }
+    s.terms = TermEditor { adding: true, batch, source: s.terms.source, search: s.terms.search.clone(), pad: .Some(TermPad { doc: move doc, owner }) }
 }
 
 pub fn update_term_draft(mut s: AppState, move action: TermAction) {
     s.terms.error = ""
     s.terms.notice = ""
     match move action {
-        .Add => s.terms = TermEditor { adding: true, search: s.terms.search.clone() }
+        .Add => s.terms = TermEditor { adding: true, source: s.terms.source, search: s.terms.search.clone() }
         .Transfer(_) => ()
         .Batch => start_pad(mut s, "", true)
         .FromHistory(i) => {
             if i >= s.history.entries.len() { return }
             let text = s.history.entries[i].clone()
             start_pad(mut s, move text, false)
+            if !s.terms.from_history() { return }
             s.tab = .Corrections
             s.selection = HistorySelection {}
             s.confirming_clear = false
@@ -306,19 +329,20 @@ pub fn update_term_draft(mut s: AppState, move action: TermAction) {
             }
             s.terms.pad = .Some(move pad)
         }
-        .Search(q) => s.terms = TermEditor { search: move q }
+        .Search(q) => s.terms = TermEditor { source: s.terms.source, search: move q }
+        .Filter(source) => s.terms.source = source
         .Open(i, removing) => {
             if i >= s.dictionary.entries.len() { return }
             let pair = s.dictionary.entries[i]
             s.terms = TermEditor {
-                search: s.terms.search.clone(), removing,
+                source: s.terms.source, search: s.terms.search.clone(), removing,
                 original: pair.wrong.clone(), previous: pair.right.clone(),
                 wrong: pair.wrong.clone(), right: pair.right.clone()
             }
         }
         .Wrong(value) => s.terms.wrong = move value
         .Right(value) => s.terms.right = move value
-        .Cancel => s.terms = TermEditor { search: s.terms.search.clone() }
+        .Cancel => close_term_editor(mut s,false)
         .Commit => ()
     }
 }
@@ -340,8 +364,9 @@ fn update_terms(mut s: AppState, move action: TermAction) needs { voco.bridge.Vo
     if !s.terms.error.is_empty() { return }
     save_terms(mut s, move next)
     if !s.dictionary_write_failed {
-        if s.terms.removing { update_term_draft(mut s, .Cancel) }
-        else { s.terms = TermEditor { notice: "已保存，下次听写生效。" } }
+        let from_history = s.terms.from_history()
+        close_term_editor(mut s,true)
+        if from_history { voco.bridge.VocoMac.hud_toast(c"已保存纠错，下次听写生效") }
     }
 }
 
@@ -406,5 +431,40 @@ test "批量校验箭头、表格、空行和冲突，错误行不改原词典" 
         let invalid = Dictionary {}
         assert(edit_dictionary(s, mut invalid).contains("第 2 行"))
         assert(s.dictionary.entries.is_empty())
+    }
+}
+
+test "词对跨进程保存自动学习、历史纠错和暂停替换" {
+    provide { voco.bridge.VocoMac, std.sys.Host } {
+        let tmp = std.sys.Env.var_non_empty("VOCO_RULE_TEST_HOME") ?? ""
+        if tmp.is_empty() { return }
+        assert(tmp.starts_with("/tmp/voco-scene-") && tmp == (std.sys.Env.var_non_empty("HOME") ?? ""))
+        assert(voco.config.config_dir().starts_with("${tmp}/"))
+        let s = AppState {}
+        if (std.sys.Env.var_non_empty("VOCO_RULE_TEST_PHASE") ?? "") == "save" {
+            let pair = agent_text("请打开维可设置。","请打开Voco设置。").split("\t")
+            assert(pair.len()==2)
+            change_dictionary(mut s,pair[0],pair[1])
+            assert(!s.dictionary_write_failed && s.dictionary.entries.len()==1 && !s.dictionary.entries[0].manual)
+            s.tab = .History
+            s.history.save("请联系乔母")
+            s.edit_history_search = "联系"
+            update_terms(mut s,.FromHistory(0))
+            update_terms(mut s,.Wrong("乔母"))
+            update_terms(mut s,.Commit)
+            assert(s.tab is .Corrections && !s.terms.error.is_empty())
+            update_terms(mut s,.Right("乔木"))
+            update_terms(mut s,.Commit)
+            assert(s.tab is .History && s.edit_history_search=="联系" && s.history.entries[0]=="请联系乔母")
+        } else {
+            let .Some(saved) = read_dictionary() else { assert(false); return }
+            s.dictionary = move saved
+            sync_native(s)
+        }
+        assert(term_hits(s.dictionary,"",.Learned).len()==1 && term_hits(s.dictionary,"",.Manual).len()==1)
+        assert(agent_text("乔母打开维可","")=="乔木打开Voco")
+        s.cfg.auto_learn = false
+        sync_native(s)
+        assert(agent_text("乔母打开维可","")=="乔木打开维可")
     }
 }

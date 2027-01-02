@@ -1,5 +1,5 @@
 // [INPUT]: 读取本机词对、搜索词和编辑草稿。
-// [OUTPUT]: 本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
+// [OUTPUT]: 按来源计数并与搜索交叉筛选。本机模式显示访问暂停。提供词对文件入口。固定纠错工具栏。提供手动编辑、搜索、批量导入和历史选词。连接与隐私页共用本机访问开关和配置复制入口。
 // [POS]: 词对交由 learning.blood 校验。授权面板由连接页和隐私页复用。
 // 常驻标签区分错词和正确写法。历史选词填入左栏。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,7 +10,8 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let muted = st_muted(p, mut v)
     let inset = ui.Insets { left: 26.0, right: 26.0, top: 0.0, bottom: 10.0 }
     v.col("term_tools", ui.Box { w: .Fill, gap: 10.0, pad: inset }) { mut v =>
-        let hint = if s.cfg.auto_learn { "在输入框或标注里改词后自动学习。词对适用于所有应用。" } else { "已暂停自动学习和已学词替换。手动词对仍生效。" }
+        let seconds: u64 = if s.platform is .Windows { 30 } else { 20 }
+        let hint = if s.cfg.auto_learn { "听写后 ${seconds} 秒内在原输入框改一个短词，或修改标注并保存。" } else { "已暂停自动学习和已学词替换。手动词对仍生效。" }
         toggle_row(p, mut v, "learn", "记住我改过的词", hint, s.cfg.auto_learn, .ToggleAutoLearn)
         if !s.dictionary_readable || s.dictionary_write_failed {
             let warn = st_warn(p, mut v)
@@ -64,13 +65,21 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             primary_btn(p, mut v, "add", "添加词对", .Terms(.Add))
         }
         if !draft.notice.is_empty() { caption(p,mut v,"notice",draft.notice) }
-        if s.dictionary.entries.is_empty() { return }
+        let total = s.dictionary.entries.len()
+        let learned = voco.term_hits(s.dictionary,"",.Learned).len()
+        let manual = total - learned
+        v.row("sources",ui.Box { w:.Fill, gap:8.0, align:.Center }) { mut v =>
+            pill_btn(p,mut v,"all","全部 ${total}",draft.source is .All,.Terms(.Filter(.All)))
+            pill_btn(p,mut v,"learned","自动学习 ${learned}",draft.source is .Learned,.Terms(.Filter(.Learned)))
+            pill_btn(p,mut v,"manual","手动添加 ${manual}",draft.source is .Manual,.Terms(.Filter(.Manual)))
+        }
+        if total == 0 { return }
         v.row("search", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
             v.field("query", "搜索错词或正确写法…", draft.search, field_spec(p, mut v, draft.search, 32.0)) { move val =>
                 .Terms(.Search(move val))
             }
-            let n = s.dictionary.entries.len()
-            let count = if draft.search.trim().is_empty() { "${n} 组" } else { "${voco.term_hits(s.dictionary, draft.search).len()} / ${n} 组" }
+            let n = if draft.source is .Manual { manual } else if draft.source is .Learned { learned } else { total }
+            let count = if draft.search.trim().is_empty() { "${n} 组" } else { "${voco.term_hits(s.dictionary, draft.search, draft.source).len()} / ${n} 组" }
             v.text("count", count, muted)
         }
     }
@@ -78,9 +87,12 @@ fn term_toolbar(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 
 fn draw_terms(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if !s.dictionary_readable || s.terms.adding { return }
-    let hits = voco.term_hits(s.dictionary, s.terms.search)
+    let hits = voco.term_hits(s.dictionary, s.terms.search, s.terms.source)
     if hits.is_empty() {
-        let hint = if s.dictionary.entries.is_empty() { "还没有词对。可以手动添加「维可 → Voco」，也可以从最近输入里选词纠错。" } else { "没有匹配的词对，换个词试试。" }
+        let hint = if s.terms.source is .Learned && s.terms.search.trim().is_empty() {
+            "还没有自动学习的词对。Voco 只记录能核实的单处改词。无法读取原输入框时，可在最近输入里手动纠错。"
+        } else if s.terms.source is .Manual && s.terms.search.trim().is_empty() { "还没有手动添加的词对。" }
+        else if s.dictionary.entries.is_empty() { "还没有词对。可以手动添加「维可 → Voco」，也可以从最近输入里选词纠错。" } else { "没有匹配的词对，换个词试试。" }
         caption(p, mut v, "empty", hint)
         return
     }
