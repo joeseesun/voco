@@ -1,5 +1,5 @@
 // [INPUT]: 读取词对、当前应用、已授权的命中句子与用户预览的历史原文。
-// [OUTPUT]: 模型只选择编号。历史建议逐条验证，确认后整批落盘，支持一次撤销。
+// [OUTPUT]: 历史学词单独等待 60 秒。失败保留预览与具体原因。模型只选择编号。历史建议逐条验证，确认后整批落盘，支持一次撤销。
 // [POS]: 沿用 UI HTTP 票据。听写不等待网络。命中统计在空闲时写入本机。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -244,8 +244,8 @@ fn start_review(mut s:AppState) needs { voco.bridge.VocoMac } {
     let job=new_request(mut s)
     job.anthropic=req.proto=="anthropic"
     s.smart.review.job=job
-    s.smart.review.message="正在分析，取消后丢弃结果。"
-    voco.bridge.ui_http(job.ticket,req.url,req.headers,req.body)
+    s.smart.review.message="正在分析，请稍候。返回可停止等待。"
+    voco.bridge.ui_http(job.ticket,req.url,req.headers,req.body,60)
 }
 
 fn finish_smart(mut s:AppState, ticket:i32, body:str, info:str) -> bool needs { voco.bridge.VocoMac } {
@@ -267,7 +267,7 @@ fn finish_smart(mut s:AppState, ticket:i32, body:str, info:str) -> bool needs { 
     if s.cfg.local_only { s.smart.review=TermReview {}; return true }
     match parse_ui_reply(job,body,info,false) {
         .Ok(reply) => review_candidates(mut s,reply)
-        .Err(_) => s.smart.review.message="分析失败，请检查文本服务并重试。"
+        .Err(reason) => s.smart.review.message=if info=="-1" { "分析超时，请稍后重试。词典未改动。" } else { move reason }
     }
     true
 }
@@ -367,4 +367,22 @@ test "学词建议必须来自已展示的原句，重复项和地址不能写�
     s.smart.review.lines=["打开 codeex", "codeex 示例", "demo.com"]
     review_candidates(mut s,"{\"entries\":[{\"wrong\":\"codeex\",\"right\":\"Codex\"},{\"wrong\":\"codeex\",\"right\":\"Codex\"},{\"wrong\":\"虚构\",\"right\":\"Claude\"},{\"wrong\":\"demo.com\",\"right\":\"Claude\"}]}")
     assert(s.smart.review.items.len()==1 && s.smart.review.items[0].count==2)
+}
+
+test "学词超时保留样本，忽略旧回执，重试可确认候选" {
+    provide { voco.bridge.VocoMac } {
+        let s=AppState {}
+        s.smart.review=TermReview { open:true,lines:["打开 codeex"] }
+        for (status,hint) in [("-1","超时"),("401","密钥"),("402","余额"),("429","频繁"),("502","502")] {
+            s.smart.review.job=UiRequest { ticket:10 }
+            assert(finish_smart(mut s,10,"private",status))
+            assert(s.smart.review.message.contains(hint) && !s.smart.review.message.contains("private"))
+            assert(s.smart.review.job.ticket==0 && s.smart.review.lines.len()==1 && s.smart.review.open)
+        }
+        s.smart.review.job=UiRequest { ticket:11 }
+        assert(!finish_smart(mut s,10,"","-1"))
+        let reply="{\"choices\": [{\"message\": {\"content\": \"{\\\"entries\\\": [{\\\"wrong\\\": \\\"codeex\\\", \\\"right\\\": \\\"Codex\\\"}]}\"}}]}"
+        assert(finish_smart(mut s,11,reply,"200"))
+        assert(s.smart.review.items.len()==1 && s.dictionary.entries.is_empty())
+    }
 }
