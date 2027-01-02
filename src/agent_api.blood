@@ -79,7 +79,7 @@ fn set_agent_access(mut s: AppState, permission: AgentPermission) needs { voco.b
     }
     s.cfg.agent_access = read
     s.cfg.agent_write = permission is .Write
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         s.cfg.agent_access = was
         s.cfg.agent_write = wrote
         s.agent_error = "保存失败，已恢复原授权。"

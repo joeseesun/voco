@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务商地址、协议参数与响应正文。
-// [OUTPUT]: 明文 HTTP 仅允许本机地址。指定翻译目标和文体。模型按语义分段列点。口述中的排版词保留为正文。构造服务请求并解析错误与文本。校验模型列表的完整性。
+// [OUTPUT]: 拒绝长度超限的残缺回复。明文 HTTP 仅允许本机地址。指定翻译目标和文体。模型按语义分段列点。口述中的排版词保留为正文。构造服务请求并解析错误与文本。校验模型列表的完整性。
 // [POS]: 服务协议与实际网络传输分离。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.services
@@ -278,6 +278,9 @@ pub fn parse_openai_reply(status: i32, body: str) -> Result<str, str> {
     try {
         let choices = c.field("choices")?
         let first = choices.index(0)?
+        if first.opt_field("finish_reason")? is .Some(reason) {
+            if reason.as_str()? == "length" { return .Err("模型输出达到长度限制，请分段重试") }
+        }
         let msg = first.field("message")?
         let text = msg.field("content")?.as_str()?
         let trimmed = text.trim().clone()
@@ -292,6 +295,9 @@ pub fn parse_anthropic_reply(status: i32, body: str) -> Result<str, str> {
     let raw = std.bytes.of_str(body)
     let c = std.json.Cursor.new(raw.view_of())
     try {
+        if c.opt_field("stop_reason")? is .Some(reason) {
+            if reason.as_str()? == "max_tokens" { return .Err("模型输出达到长度限制，请分段重试") }
+        }
         let content = c.field("content")?
         let first = content.index(0)?
         let text = first.field("text")?.as_str()?
@@ -313,6 +319,16 @@ test "endpoint normalization and security checks" {
     assert(asr_endpoint("https://api.deepseek.com", "deepseek") is .Ok("https://api.deepseek.com/v1/tools/asr"))
     assert(asr_endpoint("https://api.groq.com/openai/v1", "openai") is .Ok("https://api.groq.com/openai/v1/audio/transcriptions"))
     assert(tts_endpoint("https://api.openai.com/v1", "openai") is .Ok("https://api.openai.com/v1/audio/speech"))
+}
+
+test "服务明确报告输出截断时不交付残句" {
+    let partial = "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"半句\"}}]}"
+    assert(parse_openai_reply(200, partial) is .Err(_))
+    assert(parse_openai_reply(200, partial.replace("length","stop")) is .Ok("半句"))
+    assert(parse_openai_reply(200, partial.replace("\"length\"","null")) is .Ok("半句"))
+    let limited = "{\"stop_reason\":\"max_tokens\",\"content\":[{\"text\":\"前半\"}]}"
+    assert(parse_anthropic_reply(200, limited) is .Err(_))
+    assert(parse_anthropic_reply(200, limited.replace("max_tokens","end_turn")) is .Ok("前半"))
 }
 
 test "parse llm replies" {

@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务预设、识别草稿、配置与凭据库。
-// [OUTPUT]: 同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
+// [OUTPUT]: 保存常用词失败时保留原词表。同步 SenseVoice 下载，保留用户选择。切换识别服务。向原生层提交带会话编号的请求。
 // [POS]: 浏览和编辑只改变草稿。保存后才切换听写引擎。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -35,7 +35,7 @@ fn select_asr_mode(mut s: AppState, cloud: bool) needs { voco.bridge.VocoMac, st
     }
     if s.cfg.asr_mode == "cloud" {
         s.cfg.asr_mode = "local"
-        if !voco.config.save(s.cfg) {
+        if !voco.config.save(s.cfg, s.config_source) {
             s.cfg.asr_mode = "cloud"
             s.asr_status = "切换失败，请重试"
             return
@@ -93,9 +93,14 @@ fn open_asr_key_page(s: AppState) needs { voco.bridge.VocoMac } {
 }
 
 fn save_asr(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.config_source is .Unreadable {
+        s.asr_status = "配置无法读取，请先在通用设置中修复"
+        return
+    }
     if !s.browsing_cloud && s.cfg.asr_mode != "cloud" {
-        s.cfg.asr_terms = s.edit_asr_terms.clone()
-        if voco.config.save(s.cfg) {
+        let next = s.cfg.clone()
+        next.asr_terms = s.edit_asr_terms.clone()
+        if commit_config(mut s, move next) {
             sync_native(s)
             s.asr_status = "✓ 已保存"
         } else { s.asr_status = "保存失败，请重试" }
@@ -124,7 +129,7 @@ fn save_asr(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.F
     s.cfg.asr_mode = "cloud"
     s.cfg.asr_provider = p.id.clone()
     s.cfg.asr_model = voco.presets.asr_model_for(p, id, model)
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         s.cfg.asr_mode = move mode
         s.cfg.asr_provider = move id
         s.cfg.asr_model = move model
@@ -149,7 +154,7 @@ fn clear_asr_key(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.
     if s.cfg.asr_mode == "cloud" && s.cfg.asr_provider == p.id && !s.asr_shared_key {
         s.cfg.asr_mode = "local"
         s.browsing_cloud = true
-        s.asr_status = if voco.config.save(s.cfg) { "✓ 已切回离线识别" } else { "本次使用离线识别" }
+        s.asr_status = if voco.config.save(s.cfg, s.config_source) { "✓ 已切回离线识别" } else { "本次使用离线识别" }
     }
     sync_native(s)
 }

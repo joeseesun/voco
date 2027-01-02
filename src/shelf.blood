@@ -74,7 +74,7 @@ fn change_shelf(mut s: AppState, move edit: ShelfEdit) needs { voco.bridge.VocoM
 
 fn toggle_collection(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     s.cfg.collect_to_shelf = !s.cfg.collect_to_shelf
-    if !voco.config.save(s.cfg) { voco.bridge.VocoMac.hud_toast(c"连续收纳设置仅本次生效") }
+    if !voco.config.save(s.cfg, s.config_source) { voco.bridge.VocoMac.hud_toast(c"连续收纳设置仅本次生效") }
     sync_native(s)
 }
 
@@ -128,7 +128,7 @@ pub struct ShelfPage {
 
 fn set_shelf_hidden(mut s: AppState, hidden: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     s.cfg.shelf_auto_hide = hidden
-    if !voco.config.save(s.cfg) { voco.bridge.VocoMac.hud_toast(c"收纳篮显示偏好仅本次生效") }
+    if !voco.config.save(s.cfg, s.config_source) { voco.bridge.VocoMac.hud_toast(c"收纳篮显示偏好仅本次生效") }
     sync_native(s)
 }
 

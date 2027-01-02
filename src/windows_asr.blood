@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Windows 扫描结果、外部识别草稿和已保存的常用词。
-// [OUTPUT]: 合并本机候选。按编号接收 WAV 测试。显式启用后才保存程序和模型。
+// [OUTPUT]: 从生效配置复制草稿，提交后才切换。合并本机候选。按编号接收 WAV 测试。显式启用后才保存程序和模型。
 // [POS]: 设置与听写共用程序参数。扫描和测试不改变生效配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -123,12 +123,7 @@ fn enable_external(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, st
         let path = s.cfg.asr_recent[i]
         if recent.len() < 5 && !recent.contains(path) { recent.push(path.clone()) }
     }
-    let next = std.json.decode<voco.config.AppConfig>(voco.config.encode_json(s.cfg)) catch {
-        std.json.Bad { .. } => {
-            s.external.status = "无法读取当前设置，请重试"
-            return
-        }
-    }
+    let next = s.cfg.clone()
     next.asr_recent = move recent
     next.asr_exe = s.external.exe.clone()
     next.asr_extra = s.external.extra.clone()
@@ -136,11 +131,10 @@ fn enable_external(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, st
     next.local_asr_engine = "qwen3"
     next.local_asr_id = external_id(s.external.model)
     next.local_asr_path = s.external.model.clone()
-    if !voco.config.save(next) {
+    if !commit_config(mut s, move next) {
         s.external.status = "设置保存失败，请重试"
         return
     }
-    s.cfg = move next
     refresh_local_models(mut s)
     s.browsing_cloud = false
     sync_native(s)

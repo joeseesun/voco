@@ -156,7 +156,7 @@ fn set_input_key(mut s: AppState, panel: InputPanel, key: Trigger, twice: bool) 
         .More => reset_input_keys(mut s.cfg,s.platform)
         _ => return
     }
-    if !voco.config.save(s.cfg) {
+    if !voco.config.save(s.cfg, s.config_source) {
         s.cfg.hotkey_trigger = trigger
         s.cfg.hotkey_lock_mode = mode
         s.cfg.annotation_hotkey = annotation

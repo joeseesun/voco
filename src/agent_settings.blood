@@ -105,7 +105,7 @@ fn save_agent_choice(mut s: AppState, i: u64, value: str, effort: bool) needs { 
     }
     voco.config.upsert_provider(mut s.cfg, move entry)
     s.agents[i].test_ticket = 0
-    s.agents[i].status = if voco.config.save(s.cfg) { "" } else { "保存失败，仅本次有效" }
+    s.agents[i].status = if voco.config.save(s.cfg, s.config_source) { "" } else { "保存失败，仅本次有效" }
 }
 
 test "两个工具交错返回时保留各自的状态，旧回执不能覆盖新测试" {

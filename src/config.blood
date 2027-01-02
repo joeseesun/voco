@@ -1,5 +1,5 @@
 // [INPUT]: 读取用户配置文件与模型预设。
-// [OUTPUT]: 保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
+// [OUTPUT]: 配置不可读时拒绝回写。解锁后退出时合并计数。保留 Windows 授权的程序、参数和最近模型。本机 Agent 读取和写入默认关闭。AI 实时润色默认关闭。保存麦克风标识与名称。默认跟随系统并显示预览。保存清屏与截图的独立按键。Windows 配置保存在本地应用数据目录。建目录或写入失败时返回 false。保存听写音色和音量。鼠标录音默认关闭。提供自动学习、本地恢复开关、朗读组合键迁移、云端确认状态、收纳入口显隐和听写去向迁移规则。
 // [POS]: 保留本机和云端识别选项。忽略已移除的工具、快捷键和手势。密钥留在系统凭据库。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.config
@@ -109,7 +109,10 @@ pub fn encode_json(cfg: AppConfig) -> str {
 }
 
 pub fn decode_json(text: str) -> AppConfig {
-    let cfg = std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => default_config() }
+    normalize(std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => default_config() })
+}
+
+fn normalize(move cfg: AppConfig) -> AppConfig {
     if cfg.sound_style > 4 { cfg.sound_style = 0 }
     if cfg.sound_level > 2 { cfg.sound_level = 1 }
     // 旧配置停用已移除的工具。由用户重新选择服务，避免自动转发文字。
@@ -141,16 +144,29 @@ pub fn decode_json(text: str) -> AppConfig {
     move cfg
 }
 
-pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
-    let path = config_path()
-    let raw = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => return default_config()
-        std.Malformed { .. } => return default_config()
+@derive(Copy)
+pub enum Source { Missing, Ready, Unreadable }
+
+// 只有文件不存在才走首次启动。读取失败时保留原文件，等待用户修复。
+pub fn load_checked() -> (AppConfig, Source) needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(config_path()) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return (default_config(), .Missing)
+        std.sys.IoError { .. } => return (default_config(), .Unreadable)
+        std.Malformed { .. } => return (default_config(), .Unreadable)
     }
-    decode_json(raw)
+    let cfg = std.json.decode<AppConfig>(raw) catch {
+        std.json.Bad { .. } => return (default_config(), .Unreadable)
+    }
+    (normalize(move cfg), .Ready)
 }
 
-pub fn save(cfg: AppConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
+pub fn load() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
+    let (cfg, _) = load_checked()
+    move cfg
+}
+
+pub fn save(cfg: AppConfig, source: Source) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if source is .Unreadable { return false }
     let dir = config_dir()
     let ready = try {
         std.sys.Fs.create_dir(dir)?
@@ -257,6 +273,28 @@ pub fn record_dictation_complete(mut cfg: AppConfig) -> bool {
         return true
     }
     false
+}
+
+// 解锁后只在正常退出时合并计数。不要把临时选项写回磁盘。
+pub fn flush_count(count: u64) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let (saved, source) = load_checked()
+    if !(source is .Ready) { return false }
+    if saved.dictation_count >= count { return true }
+    saved.dictation_count = count
+    save(saved, source)
+}
+
+test "退出仅合并新增计数，保留其他设置，拒绝覆盖损坏文件" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let cfg = AppConfig { comic_unlocked: true, dictation_count: 3, proxy: "localhost" }
+        assert(save(cfg,.Missing))
+        assert(flush_count(9))
+        assert(load().dictation_count == 9 && load().proxy == "localhost")
+        assert(flush_count(5) && load().dictation_count == 9)
+        let bad = std.bytes.of_str("{")
+        std.sys.Fs.write_atomic(config_path(), bad.view_of())?
+        assert(!flush_count(10) && std.sys.Fs.read_text(config_path())? == "{")
+    }
 }
 
 pub fn unlock_comic_icon(mut cfg: AppConfig) {
@@ -394,13 +432,23 @@ test "旧配置保留静音与鼠标选择，音色和音量可独立往返" {
 
 test "配置首次保存和覆盖写入，损坏后使用默认值" {
     provide { std.sys.MemFs, std.sys.Env.Test } {
-        let cfg = default_config()
-        assert(save(cfg))
+        let (cfg, initial) = load_checked()
+        assert(initial is .Missing && save(cfg, initial))
         cfg.sound_enabled = false
-        assert(save(cfg))
+        assert(save(cfg, .Ready))
         assert(!load().sound_enabled)
         let bad = std.bytes.of_str("{")
         std.sys.Fs.write_atomic(config_path(), bad.view_of())?
         assert(load().sound_enabled)
+        let (fallback, source) = load_checked()
+        assert(source is .Unreadable)
+        let _ = record_dictation_complete(mut fallback)
+        assert(!save(fallback, source))
+        assert(std.sys.Fs.read_text(config_path())? == "{")
+        let invalid: Vec<u8> = [255]
+        std.sys.Fs.write_atomic(config_path(), invalid.view_of())?
+        let (other, invalid_source) = load_checked()
+        assert(invalid_source is .Unreadable && !save(other, invalid_source))
+        assert(std.sys.Fs.read(config_path())?[0] == 255)
     }
 }
