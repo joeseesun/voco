@@ -1,4 +1,4 @@
-# [INPUT]: Ubuntu 编译共享 Blood 桌面、命令行与 Linux 系统桥。
+# [INPUT]: 主包的 Linux 唤醒桥变更也触发构建。Ubuntu 编译共享 Blood 桌面、命令行与 Linux 系统桥。
 # [OUTPUT]: 先验证隔离更新和错误回退。虚拟声卡与隔离桌面验收通过后保留完整包。
 # [POS]: 手动暂存仅接受同一主干提交的 Linux 草稿。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,6 +15,7 @@ on:
     paths:
       - '.github/workflows/linux.yml'
       - 'Native/linux/**'
+      - 'Native/voco_linux.c'
       - 'Native/c-api.h'
       - 'Native/Notices/**'
       - 'src/**'
