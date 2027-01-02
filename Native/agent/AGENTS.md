@@ -7,6 +7,6 @@
 - mcp.rs 处理 stdio JSON-RPC。发现和调用执行相同的写入限制。
 - tools.rs 定义工具参数。筛选最近输入。汇总候选数量。
 - wire.rs 定义用户目录内的套接字和单次连接的消息长度上限。
-- server.rs 独占监听路径。后台线程串行转交请求。Blood 主线程核验授权。
+- server.rs 用 Mac 文件锁或 Windows 独占句柄保护监听路径。后台线程串行转交请求。Blood 主线程核验授权。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

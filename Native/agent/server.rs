@@ -1,4 +1,4 @@
-// [INPUT]: 用户授权后监听用户目录内的本机套接字。接收有长度上限的请求。
+// [INPUT]: Windows 用独占句柄。Mac 用文件锁。用户授权后监听用户目录内的本机套接字。接收有长度上限的请求。
 // [OUTPUT]: Blood 领取请求并回传结果。取消授权或等待超时后丢弃未领取的请求。
 // [POS]: 单个后台线程串行等待。不从后台读写应用状态或词典。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -71,12 +71,19 @@ fn start() -> io::Result<()> {
     }
     #[cfg(unix)]
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    let lock = fs::File::options()
+    let mut options = fs::File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let lock = options
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(dir.join("owner.lock"))?;
+    #[cfg(unix)]
     lock.try_lock()?;
     if let Ok(meta) = fs::symlink_metadata(&path) {
         #[cfg(unix)]
