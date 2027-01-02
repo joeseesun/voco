@@ -4,7 +4,7 @@
 ## 状态与消息
 
 - agent_api.blood 核验本机授权。提供历史、候选、预览与词典修改。生成连接配置。
-- agent_tests.blood 仅原生用例标注 native-bridge。授权页使用模型与连接入口。以临时目录和合成输入驱动进程联调。按需离屏绘制授权页。
+- agent_tests.blood 授权页使用模型与连接入口。以临时目录和合成输入驱动进程联调。按需离屏绘制授权页。
 - tutorial.blood 处理首次启动与教程消息。快速上手与选中改写各连播三段。其余分镜点播。
 - main.blood 恢复 Windows 本机模型，失效时提示回退。保留旧参数。支持分组内页和连接授权直达。恢复本机 Agent 授权。支持 --tab=shelf。支持 --tab=corrections。已有配置支持 --background。Windows 首次用右 Ctrl 听写，左 Ctrl 标注。探测包内朗读库。装载四款应用图标。支持 --tab=apps。仅在首次开窗后创建默认配置。装载双色字标、图标和配置，启动窗口与消息循环。清除旧包内识别路径。
 - asr.blood 同步 SenseVoice 下载结果，保留当前服务。隔离识别草稿与生效设置。保存凭据，按预设发起请求。
@@ -47,7 +47,7 @@
 - reading_views_tests.blood 用 Tape 核对密钥状态与取消、菜单键鼠操作、音色布局和语速消息。
 - recording_tests.blood 用同名设备核对选择下标。验证麦克风、字幕、实时润色和终稿排版的独立入口。
 - navigation_tests.blood 在两端最小窗口验证导航顺序、页签范围和恢复操作。
-- settings_previews.blood 使用 native-bridge 标签。核对原生设备数据格式。用合成数据离屏绘制两端设置页。
+- settings_previews.blood 核对原生设备数据格式。用合成数据离屏绘制两端设置页。
 - settings_tests.blood 核对各动作独立试听。核对两端改写和重贴入口。验证两种识别模式的词对入口。验证模型折叠、展开与下载下标。检查提示音布局和试听消息。用 FakeShell 和 Tape 核对模型进度和临时听写、模型深度按钮、侧栏字标、场景词典布局、安装提示、历史按钮、恢复目录按钮、朗读键、凭据、识别表单和 Tab 提示。
 
 ## 数据与服务

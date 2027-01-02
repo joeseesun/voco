@@ -1,5 +1,5 @@
 # [INPUT]: 校验 Blood、Sherpa ONNX 和 zlib。通过 Rust 构建 TinyASR。将更新公钥嵌入程序。
-# [OUTPUT]: 分组执行常规测试和原生桥测试。静态链接本机 Agent。随包提供独立命令行。生成 Windows x64 安装包和摘要。用上版公开包验证升级。测试程序只进模型样本目录。
+# [OUTPUT]: 纯测试使用 Blood VM。原生测试使用构建目录中的 DLL。静态链接本机 Agent。随包提供独立命令行。生成 Windows x64 安装包和摘要。用上版公开包验证升级。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 $ErrorActionPreference = 'Stop'
@@ -52,13 +52,15 @@ lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj" "$z/adler32.obj" "$
 Copy-Item "$build/$lib/lib/*.dll" $build -Force
 & $blood build voco.main -o "$build/Voco.exe"
 dumpbin /dependents "$build/Voco.exe"
-# ==== 纯测试不继承 DLL 路径。单独链接需要识别库的原生桥测试。 ====
-& $blood test --skip-tag native-bridge
+# ==== 纯测试进程不继承 PATH。让 Blood 自动隔离纯计算和原生调用。 ====
 $runtimePath = $env:PATH
+$testVm = $env:BLOOD_TEST_VM
 try {
     $env:PATH = "$build;$runtimePath"
-    & $blood test --tag native-bridge
+    $env:BLOOD_TEST_VM = '1'
+    & $blood test
 } finally {
+    $env:BLOOD_TEST_VM = $testVm
     $env:PATH = $runtimePath
 }
 & $blood lint

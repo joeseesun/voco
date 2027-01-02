@@ -1,10 +1,9 @@
 // [INPUT]: 使用原生设备列表和两端合成配置。
-// [OUTPUT]: 原生桥用例标记为 native-bridge。验证设备数据格式。按需生成两端的设置页离屏画面。
+// [OUTPUT]: 验证设备数据格式。按需生成两端的设置页离屏画面。
 // [POS]: 测试不使用真实听写内容，不启动录音。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
-@tag("native-bridge")
 test "原生麦克风列表可解码且不需要开启录音" {
     provide { voco.bridge.VocoMac, std.sys.Host } {
         let buf: Vec<u8> = Vec.filled(65536,0)
@@ -16,7 +15,6 @@ test "原生麦克风列表可解码且不需要开启录音" {
     }
 }
 
-@tag("native-bridge")
 test "设置导航离屏画面仅使用合成数据" {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
         let dir = std.sys.Env.var_non_empty("VOCO_SETTINGS_SHOTS") ?? ""
