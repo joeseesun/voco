@@ -30,9 +30,10 @@ fn windows_writing(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     if s.input_panel is .Translate {
         v.col("win_options", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
             caption(p,mut v,"privacy","改写和翻译会把选文或转写结果发给所选 AI 服务。")
-            shortcut_switch(p,s,mut v,"rewrite","选中文字后说出改写要求","Ctrl + Alt + E",w.edit,3)
+            shortcut_switch(p,s,mut v,"rewrite","改写选文或续改刚输入的一句","Ctrl + Alt + E",w.edit,3)
             shortcut_switch(p,s,mut v,"translate","翻译输入","Ctrl + Alt + T",w.voice,0)
-            if w.voice { language_choices(p,s,mut v,false) }
+            shortcut_switch(p,s,mut v,"selection","预览选文翻译","Ctrl + Alt + Y",w.selection,1)
+            if w.voice || w.selection { language_choices(p,s,mut v,false) }
             shortcut_switch(p,s,mut v,"again","重贴上一句","Ctrl + Alt + V",w.paste,2)
             caption(p,mut v,"steps","改写和翻译按一次开始，再按一次结束。重贴时点击输入框。")
             if !s.tools.status.is_empty() { caption(p,mut v,"status",s.tools.status) }

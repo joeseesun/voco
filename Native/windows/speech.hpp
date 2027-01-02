@@ -1,5 +1,5 @@
 // [INPUT]: 读取 16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
-// [OUTPUT]: 管理录音、离线识别、重试与终稿交付。
+// [OUTPUT]: 录音时按偏好静音。支持 SenseVoice、Whisper、重试与终稿交付。
 // [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static HWAVEIN mic;
@@ -10,7 +10,26 @@ struct Block {
 static Block blocks[16];
 static size_t nextBlock;
 
+static ComPtr<IAudioEndpointVolume> mutedOutput;
+static void muteOutput() {
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioEndpointVolume> output;
+    BOOL wasMuted = TRUE;
+    if (cfg.mute &&
+        SUCCEEDED(
+            CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) &&
+        SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)) &&
+        SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                   (void**)output.GetAddressOf())) &&
+        SUCCEEDED(output->GetMute(&wasMuted)) && !wasMuted && SUCCEEDED(output->SetMute(TRUE, nullptr)))
+        mutedOutput = output;
+}
 static void endMic() {
+    if (mutedOutput) {
+        mutedOutput->SetMute(FALSE, nullptr);
+        mutedOutput.Reset();
+    }
     if (!mic)
         return;
     waveInReset(mic);
@@ -47,6 +66,7 @@ static bool startMic() {
         endMic();
         return false;
     }
+    muteOutput();
     return true;
 }
 static void audioTick() {
@@ -178,17 +198,7 @@ int voco_sensevoice_ready() {
     return fs::is_regular_file(root() / L"model.int8.onnx", ec) &&
            fs::is_regular_file(root() / L"tokens.txt", ec);
 }
-int voco_file_magic_ok(const char* path, const char*) {
-    error_code ec;
-    return fs::is_regular_file(wide(path), ec);
-}
-int voco_asr_download_start(const char*) {
-    emit(VOCO_EV_DL_DONE, "sensevoice-builtin", "模型随安装包提供，请重新安装", voco_sensevoice_ready());
-    return 1;
-}
-void voco_asr_download_cancel(const char*) {
-}
-static string decode(const vector<short>& input, string lang) {
+static string decode(const vector<short>& input, string lang, string size = "") {
     if (input.size() < 1600)
         return {};
     if (lang != "zh" && lang != "yue" && lang != "en" && lang != "ja" && lang != "ko")
@@ -197,9 +207,23 @@ static string decode(const vector<short>& input, string lang) {
     SherpaOnnxOfflineRecognizerConfig c{};
     c.feat_config.sample_rate = 16000;
     c.feat_config.feature_dim = 80;
-    c.model_config.sense_voice.model = model.c_str();
-    c.model_config.sense_voice.language = lang.c_str();
-    c.model_config.sense_voice.use_itn = 1;
+    string decoderPath;
+    if (size.empty()) {
+        c.model_config.sense_voice.model = model.c_str();
+        c.model_config.sense_voice.language = lang.c_str();
+        c.model_config.sense_voice.use_itn = 1;
+    } else {
+        auto dir = modelHome() / wide(size);
+        if (!modelReady(dir, size))
+            return {};
+        model = utf(dir / wide(size + "-encoder.int8.onnx"));
+        decoderPath = utf(dir / wide(size + "-decoder.int8.onnx"));
+        tokens = utf(dir / wide(size + "-tokens.txt"));
+        c.model_config.whisper.encoder = model.c_str();
+        c.model_config.whisper.decoder = decoderPath.c_str();
+        c.model_config.whisper.language = lang == "auto" ? "" : lang == "yue" ? "zh" : lang.c_str();
+        c.model_config.whisper.task = "transcribe";
+    }
     c.model_config.tokens = tokens.c_str();
     c.model_config.provider = "cpu";
     c.model_config.num_threads = 4;
@@ -208,11 +232,11 @@ static string decode(const vector<short>& input, string lang) {
     static string loaded;
     static const SherpaOnnxOfflineRecognizer* engine = nullptr;
     lock_guard<mutex> lock(decoder);
-    if (!engine || loaded != lang) {
+    if (!engine || loaded != lang + size) {
         if (engine)
             SherpaOnnxDestroyOfflineRecognizer(engine);
         engine = SherpaOnnxCreateOfflineRecognizer(&c);
-        loaded = lang;
+        loaded = lang + size;
     }
     if (!engine)
         return {};
@@ -270,12 +294,18 @@ static void recognize() {
     background(
         [data = audio, lang = cfg.lang, id = current.id] { emit(RECOGNIZED, decode(data, lang), "", id); });
 }
-void voco_local_asr_transcribe_async(int id, const char*, const char*, const char*, const char*, const char*,
-                                     const char*) {
-    if (current.id == id) {
-        current.cloud = false;
-        recognize();
+void voco_local_asr_transcribe_async(int id, const char* engine, const char* path, const char*,
+                                     const char* language, const char*, const char*) {
+    if (current.id != id || current.phase != Session::Decoding)
+        return;
+    auto size = utf(fs::path(wide(path)).filename());
+    if (string(engine) != "whisper-onnx" || (size != "tiny" && size != "small")) {
+        fail("模型不可用，请重新选择离线模型");
+        return;
     }
+    background([id, size, data = audio, lang = string(language)] {
+        emit(RECOGNIZED, decode(data, lang, size), "", id);
+    });
 }
 void voco_retry_last_audio() {
     if (current.phase != Session::Idle || audio.empty())

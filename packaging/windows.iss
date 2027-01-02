@@ -5,7 +5,7 @@
 [Setup]
 AppId=ai.qiaomu.voco
 AppName=Voco
-AppVersion=1.1.1
+AppVersion=1.1.2
 AppPublisher=Qiaomu
 AppPublisherURL=https://voco.qiaomu.ai/
 DefaultDirName={localappdata}\Programs\Voco
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\build\win\release
-OutputBaseFilename=Voco-1.1.1-windows-x64
+OutputBaseFilename=Voco-1.1.2-windows-x64
 SetupIconFile=..\assets\Voco.ico
 UninstallDisplayIcon={app}\Voco.exe
 Compression=lzma2/fast

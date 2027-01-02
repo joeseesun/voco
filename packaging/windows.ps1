@@ -62,7 +62,8 @@ if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -Err
 }
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
-$installer = Get-Item "$build/release/Voco-1.1.1-windows-x64.exe"
+$installer = Get-Item "$build/release/Voco-1.1.2-windows-x64.exe"
 $sha = (Get-FileHash $installer).Hash.ToLower()
-"$sha  $($installer.Name)" | Tee-Object -FilePath "$installer.sha256"
+[IO.File]::WriteAllText("$installer.sha256","$sha  $($installer.Name)`n")
+Write-Host $sha
 if ($env:GITHUB_ACTIONS) { & ./tests/install-windows.ps1 $installer.FullName $build }

@@ -51,6 +51,14 @@ int wmain(int argc, wchar_t** argv) {
     check(voco_sensevoice_ready(), "model and tokens");
     auto zh = probeVoice(dir / L"zh.wav", "zh");
     auto en = probeVoice(dir / L"en.wav", "en");
+    activeDownload = 1;
+    check(fetchModel("tiny", 1), "verified Whisper download");
+    check(wide(decode(audio, "en", "tiny")).size() > 3, "Whisper English inference");
+    activeDownload = 0;
+    error_code ec;
+    fs::remove_all(modelHome() / L"tiny", ec);
+    fs::remove(modelHome(), ec);
+    fs::remove(modelHome().parent_path(), ec);
     check(zh != en && any_of(zh.begin(), zh.end(), [](unsigned char c) { return c >= 128; }),
           "Chinese and English differ");
     check(wav().size() == 44 + 2 * audio.size(), "WAV round trip");

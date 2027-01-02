@@ -2,7 +2,7 @@
 
 Blood 0.0.30 + ui.app + Objective-C/C + TinyASR + Pokka 1.0.8 + 可选 NeuTTS 2.0.1。
 Mac 构建支持 arm64 和 x86_64。公开包只含 Pokka 本机朗读库。Apple Silicon 本机构建可加入 NeuTTS。
-Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice 离线转写，SAPI 朗读。
+Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice 和 Whisper 离线转写。SAPI 与已启用的云服务按段朗读。
 
 ## 模块
 
@@ -60,7 +60,7 @@ Windows 预装 SenseVoice Small。Mac 首次启动后台下载。
 模型与词表校验后存入应用支持目录。
 升级复用同一份模型。
 Blood 选择识别服务和模型。原生层异步提交音频。
-Windows 朗读用 Alt + R。Mac 全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
+Windows 朗读默认 Alt + R。Mac 全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
 全局朗读优先使用选文。空选区读最近终稿。
 朗读选文留在原生层。Blood 只传备用文本与配置。
 主动翻译时，Blood 将选文发给所选文本 API。

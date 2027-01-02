@@ -28,7 +28,7 @@ static Response request(string method, string url, string headers, const string&
     auto p = wide(proxy);
     if (loopback)
         p.clear();
-    Internet session{WinHttpOpen(L"Voco/1.1.1",
+    Internet session{WinHttpOpen(L"Voco/1.1.2",
                                  loopback    ? WINHTTP_ACCESS_TYPE_NO_PROXY
                                  : p.empty() ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
                                              : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
@@ -121,9 +121,6 @@ void voco_ai_http_async(int id, const char* url, const char* headers, const char
         emit(ANSWER, text.empty() ? f : text, text.empty() ? "AI 服务无可用结果" : "", id);
     });
 }
-void voco_ai_cli_async(int id, const char*, const char*, const char*, int, int) {
-    emit(VOCO_EV_CLI_FAILED, "Windows 版请使用 AI 服务", "", id);
-}
 static string asBase64(const string& data) {
     DWORD n = 0;
     DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
@@ -173,64 +170,5 @@ void voco_cloud_asr_async(int id, const char* url, const char* proto, const char
         }
         auto text = reply(request("POST", u, h, b, 60, proxy), p);
         emit(CLOUD, text, text.empty() ? "云端未返回文字，请检查服务设置" : "", id);
-    });
-}
-void voco_tts_hotkey(const char* key) {
-    if (!mainWindow)
-        return;
-    UnregisterHotKey(mainWindow, 42);
-    if (string(key) != "off" && !RegisterHotKey(mainWindow, 42, MOD_ALT | MOD_NOREPEAT, 'R'))
-        toast("Alt + R 已被其他应用使用");
-}
-int voco_record_read_key(int) {
-    return 0;
-}
-void voco_tts_stop() {
-    ++speechID;
-    if (speaking.exchange(false))
-        emit(VOCO_EV_TTS_DONE);
-    readingSelection.clear();
-}
-int voco_tts_is_speaking() {
-    return speaking;
-}
-static void readHotkey() {
-    if (speaking) {
-        voco_tts_stop();
-        return;
-    }
-    readingSelection = selected();
-    emit(VOCO_EV_SPEAK_LAST, "", "", 1);
-}
-void voco_tts_start(int ticket, const char* fallback, const char* options, const char*, int) {
-    auto j = parse(options);
-    auto text = wide(ticket && !readingSelection.empty() ? readingSelection : string(fallback));
-    voco_tts_stop();
-    if (!field(j, "url").empty() || !field(j, "error").empty() || text.empty()) {
-        emit(VOCO_EV_TTS_DONE, text.empty() ? "请选择文字或先听写一句" : "请选择 Windows 系统朗读");
-        return;
-    }
-    double speed = j.contains("rate") && j["rate"].is_number() ? j["rate"].get<double>() : 1;
-    int id = ++speechID;
-    speaking = true;
-    background([text = move(text), speed, id] {
-        HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        ComPtr<ISpVoice> voice;
-        bool ok = SUCCEEDED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&voice)));
-        if (ok) {
-            voice->SetRate(clamp(long((speed - 1) * 6), -6L, 8L));
-            ok = SUCCEEDED(voice->Speak(text.c_str(), SPF_ASYNC | SPF_IS_NOT_XML, nullptr));
-            while (ok && speechID == id && voice->WaitUntilDone(50) == S_FALSE) {
-            }
-            if (id != speechID)
-                voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
-        }
-        voice.Reset();
-        if (SUCCEEDED(co))
-            CoUninitialize();
-        if (id == speechID) {
-            speaking = false;
-            emit(VOCO_EV_TTS_DONE, ok ? "" : "请检查系统朗读音色和输出设备");
-        }
     });
 }

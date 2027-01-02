@@ -19,6 +19,9 @@
 #include <mmsystem.h>
 #include <wincodec.h>
 #include <sapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <shlobj.h>
 #include <wrl/client.h>
 #include <UIAutomation.h>
 #include <filesystem>
@@ -91,6 +94,7 @@ static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
     int key = 4, mark = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
+    bool learn = false, mute = false, hide = true;
     string lang, proxy;
     Json writing, dictionary;
 };
@@ -150,7 +154,10 @@ static int generation = 0;
 static string lastFinal;
 static const int RECOGNIZED = 100, ANSWER = 101, CLOUD = 102;
 #include "system.hpp"
+#include "process.hpp"
+#include "models.hpp"
 #include "services.hpp"
+#include "reading.hpp"
 #include "speech.hpp"
 #include "desktop.hpp"
 
@@ -168,7 +175,17 @@ int voco_poll_event(char* a, int ca, char* b, int cb, int* value) {
             events.pop_front();
         }
         if (e.kind >= 100) {
-            onResult(move(e));
+            if (e.kind == PLAY_END) {
+                if (e.id == speechID) {
+                    speaking = false;
+                    if (hud)
+                        ShowWindow(hud, SW_HIDE);
+                    if (!e.a.empty())
+                        toast(e.a);
+                    emit(VOCO_EV_TTS_DONE, e.a);
+                }
+            } else
+                onResult(move(e));
             continue;
         }
         put(a, ca, e.a);
@@ -183,9 +200,12 @@ int voco_mac_ping() {
 int voco_apple_silicon() {
     return 0;
 }
-void voco_sync_config(int enabled, const char* lang, int output, int collect, int, int key, int single,
-                      int mark, int hold, int mouse, int, int sound, int style, int volume, int, int backend,
-                      int, int, const char* learned, const char* proxy) {
+void voco_sync_config(int enabled, const char* lang, int output, int collect, int hide, int key, int single,
+                      int mark, int hold, int mouse, int, int sound, int style, int volume, int mute,
+                      int backend, int, int learn, const char* learned, const char* proxy) {
+    cfg.hide = hide;
+    cfg.learn = learn;
+    cfg.mute = mute;
     cfg.enabled = enabled;
     cfg.lang = lang;
     cfg.automatic = output;
@@ -238,7 +258,7 @@ void voco_install_close_to_hide() {
     installTray();
 }
 void voco_init_runtime(uint64_t) {
-    comActive = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    comActive = SUCCEEDED(OleInitialize(nullptr));
     EnumThreadWindows(
         GetCurrentThreadId(),
         [](HWND w, LPARAM) -> BOOL {
@@ -257,10 +277,11 @@ void voco_init_runtime(uint64_t) {
     initDesktop();
 }
 void voco_shutdown_runtime() {
+    exiting = true;
     shutdownDesktop();
     voco_tts_stop();
     for (auto& task : pending)
         task.wait();
     if (comActive)
-        CoUninitialize();
+        OleUninitialize();
 }

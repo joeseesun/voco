@@ -161,7 +161,7 @@ fn load_llm_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
 }
 
 fn load_tts_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let safe_idx = if idx < engines.len() { idx } else { 0u64 }
     s.selected_tts_idx = safe_idx
     let p = engines[safe_idx]
@@ -510,7 +510,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                         break
                     }
                 }
-                if eng == "tinyasr" || eng == "cohere" {
+                if s.platform is .Windows || eng == "tinyasr" || eng == "cohere" {
                     let local = voco.bridge.LocalEngine { engine: eng, model_path: mpath, runtime_dir: runner }
                     voco.bridge.local_asr_transcribe_async(int_v, local, s.cfg.dictation_lang, s.cfg.asr_terms, fallback_txt)
                     continue

@@ -1,7 +1,7 @@
 # tests/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
-- windows.cpp 在独立进程验证中英文识别、输入焦点、凭据、收纳与恢复。
+- windows.cpp 在独立进程验证Whisper 下载校验和推理、SenseVoice 中英文识别、输入焦点、凭据、收纳与恢复。
 - install-windows.ps1 在隔离桌面验证安装、初始配置、启动和卸载。
 - reading.m 核对组合键录入、按下和松开拦截、选文与终稿、播放导航、取消及九种协议。
 - voices.m 验证两款离线引擎的中英文和混排音频。验证 GitHub 主源、校验失败换源与取消。隔离测试旧版权重、损坏修复和断网复用。设置 VOCO_TEST_NEUTTS_DOWNLOAD 后验证一次整包下载。

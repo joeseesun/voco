@@ -91,6 +91,30 @@ static bool paste(const string& text) {
     return SendInput(UINT(actions.size()), actions.data(), sizeof(INPUT)) == actions.size();
 }
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (w == hud && speaking) {
+        if (msg == WM_LBUTTONUP) {
+            paused = !paused.load();
+            toast(paused ? "已暂停 · 单击继续" : "正在朗读 · 单击暂停 · 右键切换段落", 0);
+            return 0;
+        }
+        if (msg == WM_RBUTTONUP) {
+            auto m = CreatePopupMenu();
+            AppendMenuW(m, MF_STRING, 1, L"上一段");
+            AppendMenuW(m, MF_STRING, 2, L"下一段");
+            AppendMenuW(m, MF_STRING, 3, L"停止朗读");
+            POINT p;
+            GetCursorPos(&p);
+            int a = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, w, nullptr);
+            DestroyMenu(m);
+            if (a == 3)
+                voco_tts_stop();
+            else if (a) {
+                jump = a == 1 ? -1 : 1;
+                paused = false;
+            }
+            return 0;
+        }
+    }
     if (msg == WM_MOUSEACTIVATE)
         return MA_NOACTIVATE;
     if (msg == WM_NCHITTEST && w != hud)
@@ -346,6 +370,10 @@ static void tick() {
         } else
             fail("请求超时，请重试");
     }
+    if (capturingKey) {
+        gesture = {};
+        return;
+    }
     Gesture& g = gesture;
     bool key = trigger(cfg.key), mark = trigger(cfg.mark),
          mouse = down(cfg.mouse == 0   ? VK_XBUTTON1
@@ -455,6 +483,10 @@ static void tick() {
     g.esc = esc;
 }
 static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && captureKey(wp, lp))
+        return 0;
+    if (msg == WM_KILLFOCUS && capturingKey)
+        emit(VOCO_EV_READ_KEY);
     if (msg == WM_CLOSE && trayVisible && !quit) {
         voco_hide_main_window();
         return 0;

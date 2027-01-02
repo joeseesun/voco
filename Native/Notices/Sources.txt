@@ -1,6 +1,6 @@
-Voco 1.1.1 · Copyright (C) 2027 向阳乔木
+Voco 1.1.2 · Copyright (C) 2027 向阳乔木
 SPDX-License-Identifier: AGPL-3.0-only
-Source code: https://github.com/joeseesun/voco/tree/v1.1.1
+Source code: https://github.com/joeseesun/voco/tree/v1.1.2
 Voco is distributed without warranty. See LICENSE for terms.
 Includes portions of talpo (Talpo.txt) and Blood (Blood.txt,
 Blood-Third-Party.md, Unicode.txt). These retain their original licenses.

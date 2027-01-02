@@ -1,5 +1,5 @@
 // [INPUT]: 读取工具预设、程序路径、SavedProvider 和提示词。
-// [OUTPUT]: 解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
+// [OUTPUT]: Windows 只在绝对路径查找 EXE。解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
 // [POS]: 为 AI 模型页检测工具。由运行时调用已选工具。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.agents
@@ -23,6 +23,24 @@ pub struct DetectedAgent {
 
 fn search_dirs() -> Vec<str> needs { std.sys.Env } {
     let dirs: Vec<str> = []
+    if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(_) {
+        if std.sys.Env.var_non_empty("USERPROFILE") is .Some(user) {
+            dirs.push("${user}/.local/bin")
+            dirs.push("${user}/.cargo/bin")
+            dirs.push("${user}/.bun/bin")
+            dirs.push("${user}/.antigravity/bin")
+        }
+        if std.sys.Env.var_non_empty("PATH") is .Some(path) {
+            let parts = path.split(";")
+            for i in 0..parts.len() {
+                let d = parts[i].trim()
+                if d.len() > 2 && d.byte(1) == 58 && (d.byte(2) == 92 || d.byte(2) == 47) && !dirs.contains(d) {
+                    dirs.push(d.clone())
+                }
+            }
+        }
+        return move dirs
+    }
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     dirs.push("/opt/homebrew/bin")
     dirs.push("/usr/local/bin")
@@ -125,8 +143,10 @@ pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std
         } else {
             ""
         }
-        let (path, is_custom) = locate_exe(a.exe, override_path, dirs)
-        if path.is_empty() && a.id == "cli-antigravity" {
+        let windows = std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(_)
+        let exe = if windows { "${a.exe}.exe" } else { a.exe.clone() }
+        let (path, is_custom) = locate_exe(exe, override_path, dirs)
+        if !windows && path.is_empty() && a.id == "cli-antigravity" {
             let extra: Vec<str> = []
             if std.sys.Env.var_non_empty("HOME") is .Some(home) {
                 extra.push("${home}/.antigravity/bin")
@@ -137,7 +157,7 @@ pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std
             path = alternate
         }
         if !path.is_empty() {
-            let ver = probe_version(path)
+            let ver = if windows { "" } else { probe_version(path) }
             found.push(DetectedAgent {
                 id: a.id.clone()
                 name: a.name.clone()
