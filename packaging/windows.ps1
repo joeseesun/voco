@@ -1,5 +1,5 @@
 # [INPUT]: 校验 Blood、Sherpa ONNX 和 zlib。通过 Rust 构建 TinyASR。将更新公钥嵌入程序。
-# [OUTPUT]: 生成 Windows x64 安装包和摘要。用上版公开包验证升级。测试程序只进模型样本目录。
+# [OUTPUT]: 纯测试使用 Blood VM。原生测试使用构建目录中的 DLL。静态链接本机 Agent。随包提供独立命令行。生成 Windows x64 安装包和摘要。用上版公开包验证升级。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 $ErrorActionPreference = 'Stop'
@@ -35,7 +35,10 @@ try {
 } finally { Pop-Location }
 Copy-Item "$z/zlib.h","$z/zconf.h" $build -Force
 cargo rustc --manifest-path Native/tinyasr/Cargo.toml --target-dir "$build/rust" --target x86_64-pc-windows-msvc --locked --release --features std,c-api --lib --crate-type cdylib
+cargo build --manifest-path Native/agent/Cargo.toml --target-dir "$build/rust" --target x86_64-pc-windows-msvc --locked --release --lib
+cargo build --manifest-path Native/agent/Cargo.toml --target-dir "$build/rust" --target x86_64-pc-windows-msvc --locked --release --bin voco-cli
 $rust = "$build/rust/x86_64-pc-windows-msvc/release"
+Copy-Item "$rust/voco_agent.lib" "$build/voco_agent.lib" -Force
 Copy-Item "$rust/tinyasr.dll.lib" "$build/tinyasr.lib" -Force
 Copy-Item "$rust/tinyasr.dll" "$build/tinyasr.dll" -Force
 $vad = [IO.Compression.GzipStream]::new([IO.File]::OpenRead("$PWD/assets/tinyasr/silero_vad.onnx.gz"),[IO.Compression.CompressionMode]::Decompress)
@@ -49,12 +52,22 @@ lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj" "$z/adler32.obj" "$
 Copy-Item "$build/$lib/lib/*.dll" $build -Force
 & $blood build voco.main -o "$build/Voco.exe"
 dumpbin /dependents "$build/Voco.exe"
-& $blood test
+# ==== 纯测试进程不继承 PATH。让 Blood 自动隔离纯计算和原生调用。 ====
+$runtimePath = $env:PATH
+$testVm = $env:BLOOD_TEST_VM
+try {
+    $env:PATH = "$build;$runtimePath"
+    $env:BLOOD_TEST_VM = '1'
+    & $blood test
+} finally {
+    $env:BLOOD_TEST_VM = $testVm
+    $env:PATH = $runtimePath
+}
 & $blood lint
 editbin /subsystem:windows "$build/Voco.exe"
 $pack = "$build/staging"
 New-Item $pack -ItemType Directory -Force | Out-Null
-Copy-Item "$build/Voco.exe","$build/sherpa-onnx-c-api.dll","$build/onnxruntime*.dll","assets/*.ico",LICENSE $pack -Force
+Copy-Item "$build/Voco.exe","$rust/voco-cli.exe","$build/sherpa-onnx-c-api.dll","$build/onnxruntime*.dll","assets/*.ico",LICENSE $pack -Force
 $crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
 if (!$crt) { throw 'Missing x64 Visual C++ redistributable' }
 Copy-Item "$($crt.FullName)/*.dll" $pack -Force

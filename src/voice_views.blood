@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: Windows 展示本机模型与程序的选择、测试和启用入口。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: Windows 展示本机模型与程序的选择、测试和启用入口。离线模型可原位展开。语言、交付方式和重贴跟随模型区。共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -152,6 +152,22 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     }
                 }
 
+            } else {
+                cloud_asr_panel(p, s, mut v)
+                v.col("cloud_cleanup", ui.Box { w: .Fill, style: grp_st }) { mut v =>
+                    final_layout_toggle(p,s,mut v,"pf_cloud")
+                }
+            }
+            let segment = v.style(ui.Style { bg:.Some(p.seg_bg),radius:8.0,pad:ui.Insets.all(2.0) })
+            if s.input_panel is .Language { v.key(.Escape,ui.Mods {},.OpenInputPanel(.Closed)) }
+            group_label(p,mut v,"output_title","语言与输出")
+            v.col("output",ui.Box { w:.Fill,style:grp_st }) { mut v =>
+                output_settings(p,s,mut v,segment)
+                divider(p,mut v,"replay_line")
+                shortcut_switch(p,s,mut v,"again","重新粘贴上一句",if s.platform is .Windows { "Ctrl + Alt + V" } else { "⌃ ⌥ V" },s.writing.paste,2)
+                if !s.tools.status.is_empty() { caption(p,mut v,"error",s.tools.status) }
+            }
+            if !is_cloud {
                 // Vocabulary & AI Proofread
                 v.col("voc_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     group_label(p, mut v, "voc_lbl", "常用词与标点")
@@ -173,11 +189,6 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                             primary_btn(p, mut v, "save_asr_l", "保存常用词", .SaveAsr)
                         }
                     }
-                }
-            } else {
-                cloud_asr_panel(p, s, mut v)
-                v.col("cloud_cleanup", ui.Box { w: .Fill, style: grp_st }) { mut v =>
-                    final_layout_toggle(p,s,mut v,"pf_cloud")
                 }
             }
             draw_dictionary(p, s, mut v)
@@ -339,7 +350,7 @@ fn cloud_asr_panel(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.text("asr_stat_c", s.asr_status, ast)
             } else {
                 let hint = if !cur.needs_key { cur.base_url.clone() }
-                    else if !editing && !s.asr_has_key { "使用「AI 模型」里保存的 DeepSeek 密钥" }
+                    else if !editing && !s.asr_has_key { "使用「模型与连接」里保存的 DeepSeek 密钥" }
                     else if !editing { "已保存密钥" }
                     else if cur.id == "doubao" { "需开通「录音文件识别极速版」" }
                     else if cur.id == "qwen-live" { "请使用阿里云百炼北京地区的密钥" }

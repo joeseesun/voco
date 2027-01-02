@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实设置视图、FakeShell 和 Tape。
-// [OUTPUT]: 核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、项目词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
+// [OUTPUT]: 核对各动作独立试听。核对识别页的词对入口。验证 Windows 选中改写入口与 Mac 重贴开关。独立按键布局见快捷键测试。Mac 测试云端音色。验证离线模型折叠与原始下标。验证试听布局和消息。检查 SenseVoice 进度、临时听写、重试和两平台的截图和清屏提示、模型深度按钮、侧栏字标、场景词典布局、朗读提示、安装命令、历史操作和恢复目录入口、翻译入口、折叠快捷键、个人词典、录音重试、原文复制、朗读键录入与密钥输入框、标注改键、听写去向、识别凭据、Tab 提示和跨平台交互。
 // [POS]: 不启动系统事件监听，不写用户配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -75,7 +75,7 @@ test "Esc 只收起当前选择器，不改变键盘绑定" {
     assert(s.cfg.hotkey_trigger == "right_option")
 }
 
-test "Tab 和 Enter 能从输入方式进入通用设置" {
+test "Tab 和 Enter 能从语音输入进入语音标注" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
@@ -86,7 +86,7 @@ test "Tab 和 Enter 能从输入方式进入通用设置" {
         if msg is .SelectTab(tab) { state.tab = tab }
         move cmds
     })
-    assert(s.tab is .Basic)
+    assert(s.tab is .Annotate)
 }
 
 test "两平台最窄窗口都能打开文件夹，点击按钮不改变保存开关" {
@@ -94,8 +94,8 @@ test "两平台最窄窗口都能打开文件夹，点击按钮不改变保存�
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
         let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
-        let s = voco.AppState { tab: .Basic, platform: platform, has_mic: true, has_ax: true }
-        let row = ui.key("root").child("pane").child(tab_name(.Basic)).child("body_inner").child("basic").child("smart_sec").child("smart_card").child("recovery")
+        let s = voco.AppState { tab: .Privacy, platform: platform, has_mic: true, has_ax: true }
+        let row = ui.key("root").child("pane").child(tab_name(.Privacy)).child("body_inner").child("storage").child("recovery")
         let folder = row.child("folder")
         let _ = scene.step_with(s, mut shell, text, draw)
         assert(scene.rect_of(folder) is .None)
@@ -248,7 +248,7 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
     st.model_tab = .Api
     scene.invalidate()
     let _ = scene.step_with(st, mut shell, text, draw)
-    let mc_cli_id = ui.Id.root().child("root").child("pane").child(tab_name(.Models)).child("body_inner").child("models").child("m_modes").child("mc_cli")
+    let mc_cli_id = ui.Id.root().child("root").child("pane").child("pages").child("tabs").child("mc_cli")
     if scene.rect_of(mc_cli_id) is .Some(rect) {
         let tape = ui.Tape { steps: [
             ui.Input.Move { x: rect.x + 8.0, y: rect.y + 8.0 },
@@ -319,9 +319,9 @@ test "mode cards, toggle rows, and list rows are clickable across their full bou
         scene.invalidate()
         let _ = scene.step_with(st, mut shell, text, draw)
         let keys = input.child("keyboard")
-        assert((scene.rect_of(keys.child("win_keys")) is .Some(_)) == (platform is .Windows))
-        assert((scene.rect_of(keys.child("translation")) is .Some(_)) == (platform is .Mac))
-        assert(scene.rect_of(keys.child("annotation")) is .None && scene.rect_of(keys.child("other_keys")) is .Some(_))
+        assert((scene.rect_of(keys.child("win_keys")) is .Some(_)) == false)
+        assert(scene.rect_of(keys.child("translation")) is .None)
+        assert(scene.rect_of(keys.child("annotation")) is .None && scene.rect_of(keys.child("other_keys")) is .None)
         assert(scene.rect_of(input.child("mouse").child("fl_row")) is .None)
         assert(scene.rect_of(input.child("mouse").child("hold")) is .Some(_))
     }
@@ -391,7 +391,8 @@ test "两种桌面布局的听写去向均可选择收纳，标注键独立" {
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(760.0, 660.0)
     let s = voco.AppState { has_mic: true, has_ax: true }
-    let output = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("output")
+    s.tab = .Voice
+    let output = ui.key("root").child("pane").child(tab_name(.Voice)).child("body_inner").child("voice").child("output")
     let path = output.child("paste").child("choice")
     for i in 0..2u64 {
         s.platform = if i == 0 { .Mac } else { .Windows }
@@ -545,45 +546,32 @@ test "朗读快捷键只在 Mac 显示，离线与云端凭据分开" {
     }
 }
 
-test "首屏只露常用键，更多和翻译选项互斥" {
+test "翻译改写按平台呈现，三个写作编辑页均可保存" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
-    let s = voco.AppState { has_mic: true, has_ax: true }
-    let keyboard = ui.key("root").child("pane").child(tab_name(.Dictate)).child("body_inner").child("input").child("keyboard")
-    for mode in [voco.InputPanel.Closed,.Translate,.More] {
-        s.input_panel = mode
-        scene.invalidate()
-        let _ = scene.step_with(s, mut shell, text, draw)
-        assert(scene.rect_of(keyboard.child("translation")) is .Some(_))
-        assert(scene.rect_of(keyboard.child("revise")) is .None)
-        assert((scene.rect_of(keyboard.child("again")) is .Some(_)) == (mode is .More))
-        assert((scene.rect_of(keyboard.child("annotation")) is .Some(_)) == (mode is .More))
-        assert((scene.rect_of(keyboard.child("copy_annotation_shot")) is .Some(_)) == (mode is .More))
-        assert((scene.rect_of(keyboard.child("clear_annotations")) is .Some(_)) == (mode is .More))
-        assert((scene.rect_of(keyboard.child("translate_options")) is .Some(_)) == (mode is .Translate))
-    }
-    s.platform = .Windows
-    s.input_panel = .Translate
-    scene.invalidate()
-    let _ = scene.step_with(s, mut shell, text, draw)
-    assert(scene.rect_of(keyboard.child("win_options").child("rewrite")) is .Some(_))
-    s.platform = .Mac
-    s.input_panel = .More
-    s.cfg.hotkey_trigger = "left_option"
-    scene.invalidate()
-    let _ = scene.step_with(s, mut shell, text, draw)
-    assert(scene.rect_of(keyboard.child("clear_annotations")) is .Some(_))
-    assert(scene.rect_of(keyboard.child("copy_annotation_shot")) is .Some(_))
-    s.tab = .Writing
-    let pane = ui.key("root").child("pane").child(tab_name(.Writing)).child("body_inner")
-    for i in 0..3u64 {
-        s.tools.draft.kind = i
-        scene.invalidate()
-        let _ = scene.step_with(s, mut shell, text, draw)
-        if scene.rect_of(pane.child("form_${i}").child("actions").child("save")) is .Some(r) {
-            assert(r.x + r.w <= 704.0 && r.y + r.h < 520.0)
-        } else { assert(false) }
+    let s = voco.AppState { tab:.Translation,has_mic:true,has_ax:true }
+    let base = ui.key("root").child("pane")
+    let keyboard = base.child(tab_name(.Translation)).child("body_inner").child("translation_keys")
+    for platform in [voco.DesktopPlatform.Mac,.Windows] {
+        s.platform = platform
+        s.tab = .Translation
+        for mode in [voco.InputPanel.Closed,.Translate] {
+            s.input_panel = mode
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            assert((scene.rect_of(keyboard.child("win_options").child("rewrite")) is .Some(_)) == (platform is .Windows && mode is .Translate))
+            assert((scene.rect_of(keyboard.child("translate_options")) is .Some(_)) == (platform is .Mac && mode is .Translate))
+        }
+        for i in 0..3u64 {
+            s.tools.draft.kind = i
+            s.tab = if i == 0 { .Writing } else if i == 1 { .Rules } else { .Dictionary }
+            let pane = base.child(tab_name(s.tab)).child("body_inner")
+            scene.invalidate()
+            let _ = scene.step_with(s,mut shell,text,draw)
+            let .Some(r) = scene.rect_of(pane.child("form_${i}").child("actions").child("save")) else { assert(false); return }
+            assert(r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+        }
     }
 }
 
@@ -630,15 +618,15 @@ test "最小窗口中最近输入的六个操作不会挤出卡片" {
     }
 }
 
-test "项目词典在两平台最小窗口分栏显示，第二组有独立删除按钮" {
+test "场景词典在两平台最小窗口分栏显示，第二组有独立删除按钮" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
-    let s = voco.AppState { tab: .Writing }
+    let s = voco.AppState { tab: .Dictionary }
     s.tools.draft.kind = 2
     s.tools.draft.name = "工作聊天"
     s.tools.corrections.push(voco.core.VocabReplacement { wrong: "威信", right: "微信" })
-    let form = ui.key("root").child("pane").child(tab_name(.Writing)).child("body_inner").child("form_2")
+    let form = ui.key("root").child("pane").child(tab_name(.Dictionary)).child("body_inner").child("form_2")
     for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
         s.platform = platform
         scene.invalidate()
@@ -747,19 +735,19 @@ test "两平台最窄窗口显示全部音色，试听取消不改变开关" {
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
         let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
-        let s = voco.AppState { tab: .Basic, platform: platform, has_mic: true, has_ax: true }
+        let s = voco.AppState { tab: .Sounds, platform: platform, has_mic: true, has_ax: true }
         if platform is .Windows { s.cfg.theme = "dark" }
-        let panel = ui.key("root").child("pane").child(tab_name(.Basic)).child("body_inner").child("basic").child("smart_sec").child("smart_card").child("sounds")
+        let panel = ui.key("root").child("pane").child(tab_name(.Sounds)).child("body_inner").child("sounds")
         let _ = scene.step_with(s, mut shell, text, draw)
-        let last = panel.child("style").child("style_4")
+        let last = panel.child("style_4").child("name")
         if scene.rect_of(last) is .Some(end) { assert(end.x + end.w <= 704.0) }
         else { assert(false) }
-        if scene.rect_of(panel.child("preview").child("cancel")) is .Some(r) {
+        if scene.rect_of(panel.child("style_4").child("cancel")) is .Some(r) {
             let x = r.x + r.w * 0.5
             let y = r.y + r.h * 0.5
             let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
             let _ = tape.run_with(mut scene, mut s, mut shell, text, draw, |mut state, move msg, move cmds| {
-                if msg is .PreviewSound(cue) { if cue == 2 { state.last_text = "取消" } }
+                if msg is .PreviewSound(4,cue) { if cue == 2 { state.last_text = "取消" } }
                 if msg is .ToggleSound { state.cfg.sound_enabled = false }
                 move cmds
             })
@@ -768,6 +756,6 @@ test "两平台最窄窗口显示全部音色，试听取消不改变开关" {
         s.cfg.sound_enabled = false
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, text, draw)
-        assert(scene.rect_of(panel) is .None)
+        assert(scene.rect_of(panel.child("style_4")) is .None)
     }
 }

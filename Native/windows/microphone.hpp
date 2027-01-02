@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供录音偏好。WinMM 提供端点标识和本次设备编号。
-// [OUTPUT]: 切换预览时重置滚轮和回看状态。可为当前流和候选流分别打开端点。设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
+// [OUTPUT]: 向设置页输出端点标识、名称和默认标志。切换预览时重置滚轮和回看状态。可为当前流和候选流分别打开端点。设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
 // [POS]: 不改系统路由。固定设备不在线时不自动更换。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include <mmddk.h>
@@ -86,11 +86,24 @@ static wstring inputLabel(const string& name) {
     }
     return s;
 }
-static HMENU inputMenu(const vector<InputDevice>& devices) {
-    auto menu = CreatePopupMenu();
+static DWORD preferredInput() {
     DWORD preferred = WAVE_MAPPER, flags = 0;
     waveInMessage(reinterpret_cast<HWAVEIN>(UINT_PTR(WAVE_MAPPER)), DRVM_MAPPER_PREFERRED_GET,
                   DWORD_PTR(&preferred), DWORD_PTR(&flags));
+    return preferred;
+}
+int32_t voco_input_list(char* out, int32_t cap) {
+    const auto preferred = preferredInput();
+    Json rows = Json::array();
+    for (const auto& item : inputDevices()) {
+        if (!item.uid.empty())
+            rows.push_back({{"uid", item.uid}, {"name", item.name}, {"system", item.index == preferred}});
+    }
+    return put(out, cap, rows.dump(-1, ' ', false, Json::error_handler_t::replace));
+}
+static HMENU inputMenu(const vector<InputDevice>& devices) {
+    auto menu = CreatePopupMenu();
+    const auto preferred = preferredInput();
     wstring label = L"跟随系统";
     map<string, int> count;
     for (auto& item : devices) {

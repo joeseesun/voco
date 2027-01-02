@@ -1,6 +1,7 @@
 # Notices/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
+- Agent.txt 保存 CLI 和本机传输库的 Rust 依赖许可。
 - JSON.txt 提供 Windows 使用的 nlohmann JSON 许可。
 - Sources.txt 记录版本源码地址，区分公开包和本机朗读库。
 - LobeHub.txt 给出 Antigravity 图标许可。

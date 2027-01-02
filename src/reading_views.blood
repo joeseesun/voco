@@ -177,8 +177,8 @@ fn tts_credential(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, cur: v
             v.text("label", "API 密钥", label)
             let changed = cur.id == "custom" && s.edit_tts_base.trim() != s.cfg.tts_base_url
             let state = match source {
-                .Model => "使用「AI 模型」的密钥"
-                .Recognition => "使用「语音识别」的密钥"
+                .Model => "使用「模型与连接」的密钥"
+                .Recognition => "使用「识别与输出」的密钥"
                 _ => if changed { "地址已更改，请换密钥" } else { "已保存" }
             }
             let style = v.style(ui.Style { bg: .Some(p.ok_bg), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })

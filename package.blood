@@ -15,7 +15,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
         windows: Link {
-            libs: ["voco-win", "tinyasr", "bcrypt", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
+            libs: ["voco-win", "voco_agent", "kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "tinyasr", "bcrypt", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
             lib_dirs: ["build/win"]
         }
         macos: Link {
@@ -53,6 +53,7 @@ Package {
                 "kissfft-float",
                 "ssentencepiece_core",
                 "onnxruntime",
+                "voco_agent",
                 "tinyasr",
                 "z",
             ]

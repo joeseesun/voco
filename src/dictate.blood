@@ -1,5 +1,5 @@
 // [INPUT]: 使用 AppState、快捷键配置和主题控件。
-// [OUTPUT]: 解释滚动回看。与识别页共用终稿 AI 排版开关。Mac 单列 AI 预览与计费提示。录音区显示设备偏好和实时预览开关。提供 Windows 写作入口。分开设置听写键、翻译键与折叠快捷键，两端共用按键布局，标明双击动作和冲突。
+// [OUTPUT]: 两端共用可视化按键。单独配置标注、清屏和截图。按设备列出麦克风。保留原生菜单、字幕、Mac 实时润色和终稿排版。
 // [POS]: 属于 ui_views。只发送消息，不操作设备。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -80,7 +80,7 @@ fn key_row(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, key: voco.Tri
 fn mark_picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, panel: voco.InputPanel, id: str, title: str) {
     let key = if panel is .Annotation { voco.annotation_trigger(s.cfg,s.platform) } else { voco.double_trigger(s.cfg,s.platform,panel) }
     let label = key.label(s.platform)
-    divider(p,mut v,"${id}_line")
+    if !(panel is .Annotation) { divider(p,mut v,"${id}_line") }
     picker(p,s,mut v,id,title,if panel is .Annotation || key is .Off { label.clone() } else { "双击 ${label}" },panel)
     if s.input_panel != panel { return }
     v.col("${id}_keys",ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(6.0,6.0) }) { mut v =>
@@ -109,8 +109,7 @@ fn section_title(p: Palette, mut v: ui.View<voco.Msg>, key: str, icon: ui.ImageI
 }
 
 fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title: str, value: str, panel: voco.InputPanel) {
-    let nested = s.input_panel is .Annotation | .ClearMarks | .CopyMarks
-    let open = s.input_panel == panel || (panel is .More && nested)
+    let open = s.input_panel == panel
     let dark = s.cfg.theme == "dark"
     let label = st_label(p, mut v)
     let val = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.toolbar_active_fg) })
@@ -120,15 +119,12 @@ fn picker(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str, title
         if panel is .Keyboard {
             let note = st_muted(p, mut v)
             v.text("hint", if s.platform is .Windows { "点下方按键更换" } else { "松开结束，点下方按键更换" }, note)
-        } else if panel is .Annotation {
-            let note = st_muted(p, mut v)
-            v.text("hint", "按一下说话，再按一下在指针处显示文字", note)
         }
         v.spacer("fill", .Fill, .Fixed(1.0))
         v.text("value", value, val)
         draw_icon(mut v, "arrow", if open { s.icons.chevron_up.pick(dark) } else { s.icons.chevron_down.pick(dark) }, 13.0)
     }
-    let back = if (panel is .Annotation | .ClearMarks | .CopyMarks) { voco.InputPanel.More } else { voco.InputPanel.Closed }
+    let back = voco.InputPanel.Closed
     v.on_click(.OpenInputPanel(if open { back } else { panel }))
     v.describe(if open { ui.EXPANDED } else { 0u8 }, value)
 }
@@ -173,21 +169,23 @@ fn keyboard_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, seg
     if !s.key_notice.is_empty() && !(s.input_panel is .Annotation | .CopyMarks | .ClearMarks) {
         caption(p,mut v,"notice",s.key_notice)
     }
-    if s.platform is .Windows { windows_writing(p,s,mut v) }
-    else { writing_keys(p,s,mut v) }
-    divider(p, mut v, "more_line")
-    let more = s.input_panel is .More | .Annotation | .ClearMarks | .CopyMarks
-    picker(p, s, mut v, "other_keys", "更多快捷键", if more { "收起" } else { "展开" }, .More)
-    if !more { return }
-    if s.platform is .Mac { shortcut_switch(p,s,mut v,"again","重新粘贴上一句","⌃ ⌥ V",s.writing.paste,2) }
-    mark_picker(p,s,mut v,.Annotation,"annotation","语音标注")
-    mark_picker(p,s,mut v,.CopyMarks,"copy_annotation_shot","复制标注截图")
-    mark_picker(p,s,mut v,.ClearMarks,"clear_annotations","清空所有标注")
-    v.row("restore",ui.Box { w: .Fill, pad: ui.Insets.xy(6.0,6.0), align: .Center }) { mut v =>
-        v.text("scope","听写和标注",small)
+    reset_keys(p,mut v)
+}
+
+fn reset_keys(p:Palette,mut v:ui.View<voco.Msg>) {
+    v.row("restore",ui.Box { w:.Fill,align:.Center,pad:ui.Insets.xy(6.0,6.0) }) { mut v =>
+        let small = st_muted(p,mut v)
+        v.text("scope","同时重置听写键和标注键",small)
         v.spacer("fill",.Fill,.Fixed(1.0))
         ghost_btn(p,mut v,"reset","恢复默认按键",.ResetInputKeys)
     }
+}
+
+fn annotation_settings(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    mark_picker(p,s,mut v,.Annotation,"annotation","语音标注")
+    mark_picker(p,s,mut v,.CopyMarks,"copy_annotation_shot","复制标注截图")
+    mark_picker(p,s,mut v,.ClearMarks,"clear_annotations","清空所有标注")
+    reset_keys(p,mut v)
 }
 
 fn mouse_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, segment: ui.StyleId) {
@@ -268,9 +266,31 @@ fn mic_title(name: str) -> str {
 
 fn final_layout_toggle(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, id: str) {
     let hint = if s.cfg.default_provider.starts_with("cli-") || s.cfg.default_provider.is_empty() {
-        "请先到「AI 模型」选择 AI 服务"
+        "请先到「模型与连接」选择 AI 服务"
     } else { "停录后将长句全文发给 AI 分段、列点，可能计费" }
     toggle_row(p,mut v,id,"终稿 AI 排版",hint,s.cfg.asr_proofread,.ToggleAsrProofread)
+}
+
+fn draw_inputs(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
+    let system = for device in s.inputs { if device.system { break mic_title(device.name) } } else { "" }
+    let label = if system.is_empty() { "跟随系统" } else { "跟随系统 · ${system}" }
+    v.row("inputs",ui.Box { w:.Fill,align:.Center,gap:6.0 }) { mut v =>
+        pill_btn(p,mut v,"system",label,s.cfg.mic_uid.is_empty(),.ChooseInput(0))
+        v.spacer("gap",.Fill,.Fixed(1.0))
+        quiet_btn(p,mut v,"refresh","刷新设备",.RefreshInputs)
+    }
+    let available = s.cfg.mic_uid.is_empty()
+    for i in 0..s.inputs.len() {
+        let device = s.inputs[i]
+        let active = device.uid == s.cfg.mic_uid
+        if active { available = true }
+        let name = mic_title(device.name)
+        let index = i+1
+        pill_btn(p,mut v,"device_${i}","${index} · ${name}",active,.ChooseInput(index))
+        v.describe_label(device.name)
+    }
+    if !available { caption(p,mut v,"missing","所选设备未连接，请重新接入或切换麦克风。") }
+    if !s.basic_status.is_empty() { caption(p,mut v,"error",s.basic_status) }
 }
 
 fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
@@ -285,12 +305,13 @@ fn recording_settings(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     }
     v.on_click(.PickInput)
     v.describe_label("选择麦克风")
+    draw_inputs(p,s,mut v)
     divider(p,mut v,"preview_line")
     toggle_row(p,mut v,"preview","实时文字预览","最多显示八行，上翻回看，滚到底部继续跟随",s.cfg.live_preview,.ToggleLivePreview)
     if s.platform is .Mac && s.cfg.live_preview {
         divider(p,mut v,"polish_line")
         let hint = if s.cfg.default_provider.is_empty() || s.cfg.default_provider.starts_with("cli-") {
-            "需在「AI 模型」选择 AI 服务，当前只显示原文"
+            "需在「模型与连接」选择 AI 服务，当前只显示原文"
         } else {
             "录音时分段发文字给所选 AI 服务，仅供预览，可能计费"
         }
@@ -306,6 +327,19 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let segment = v.style(ui.Style { bg: .Some(p.seg_bg), radius: 8.0, pad: ui.Insets.all(2.0) })
     draw_permissions(p, s, mut v)
     if s.input_panel != .Closed { v.key(.Escape, ui.Mods {}, .OpenInputPanel(.Closed)) }
+    if s.tab is .Recording || s.tab is .Annotate {
+        v.col("input",ui.Box { w:.Fill,gap:8.0 }) { mut v =>
+            if s.tab is .Recording {
+                section_title(p,mut v,"recording_title",s.icons.mic.muted(dark),"录音与预览")
+                v.col("recording",ui.Box { w:.Fill,style:card }) { mut v => recording_settings(p,s,mut v) }
+            } else {
+                caption(p,mut v,"hint","说话后把指针移到要标注的位置。双击标注文字可编辑。")
+                section_title(p,mut v,"key_title",s.icons.keyboard.muted(dark),"标注快捷键")
+                v.col("keyboard",ui.Box { w:.Fill,style:card }) { mut v => annotation_settings(p,s,mut v) }
+            }
+        }
+        return
+    }
     if voco.no_input_trigger(s) {
         caption(p, mut v, "no_trigger", "请在下方选择一个键盘或鼠标按键来开始听写。")
     }
@@ -319,14 +353,10 @@ fn draw_dictate_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         v.col("mouse", ui.Box { w: .Fill, style: card }) { mut v =>
             mouse_settings(p, s, mut v, segment)
         }
-        v.spacer("output_space", .Fixed(1.0), .Fixed(2.0))
-        section_title(p, mut v, "output_title", s.icons.globe.muted(dark), "听写语言与粘贴方式")
-        v.col("output", ui.Box { w: .Fill, style: card }) { mut v =>
-            output_settings(p, s, mut v, segment)
-        }
-        section_title(p,mut v,"recording_title",s.icons.mic.muted(dark),"录音")
-        v.col("recording",ui.Box { w: .Fill, style: card }) { mut v =>
-            recording_settings(p,s,mut v)
+        v.row("links",ui.Box { w:.Fill,gap:12.0,align:.Center }) { mut v =>
+            quiet_btn(p,mut v,"mark","标注快捷键",.SelectTab(.Annotate))
+            quiet_btn(p,mut v,"translate","翻译与改写",.SelectTab(.Translation))
+            quiet_btn(p,mut v,"read","朗读快捷键",.SelectTab(.ReadAloud))
         }
     }
 }
