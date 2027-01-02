@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 使用 VOCO_ARCH、Blood、Xcode、Cargo 和 uv。
-# [OUTPUT]: 按架构打包标准版更新器、Pokka、听写提示音和许可。生成签名后的 Voco.app。
+# [OUTPUT]: 按架构打包标准版更新器、Pokka、听写提示音和许可。校验应用身份和权限说明，再签名。
 # [POS]: 打包 16 kHz 检测模型。默认从朗读模型包复用词典和音色。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -79,6 +79,7 @@ blood build --release --target "$triple" voco.main -o "$app/Contents/MacOS/Voco"
 for binary in "$app/Contents/MacOS/Voco" "$app"/Contents/Frameworks/*.dylib; do
   test "$(lipo -archs "$binary")" = "$VOCO_ARCH"
 done
+python3 packaging/check_mac_identity.py "$app"
 bash local-sign.sh "$app"
 rm -rf "$dest/Voco.app"
 mv "$app" "$dest/Voco.app"
