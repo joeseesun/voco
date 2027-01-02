@@ -1,0 +1,98 @@
+// [INPUT]: 最小设置窗口、合成收纳内容、FakeShell 和 Tape。
+// [OUTPUT]: 验证导航、打开浮窗、开关、倒序下标、复制和移除确认。
+// [POS]: 仅截获页面消息，不写磁盘、系统剪贴板或真实浮窗。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco.ui_views
+
+fn shelf_event(mut s: voco.AppState, move msg: voco.Msg, move cmds: ui.Cmds<voco.Msg>) -> ui.Cmds<voco.Msg> {
+    match move msg {
+        .SelectTab(tab) => s.tab = tab
+        .OpenShelf => s.basic_status = "open"
+        .ShelfAction(action) => match action {
+            .Collect => s.cfg.collect_to_shelf = !s.cfg.collect_to_shelf
+            .Hide(hidden) => s.cfg.shelf_auto_hide = hidden
+            .Copy(target) => s.shelf_page.copied = target
+            .AskRemove(target) => s.shelf_page.removing = target
+            .Remove(i) => s.basic_status = "remove_${i}"
+            .More => s.shelf_page.limit += 30
+        }
+        _ => ()
+    }
+    move cmds
+}
+
+fn shelf_click(r: ui.Rect) -> ui.Tape {
+    assert(r.x >= 0.0 && r.y >= 0.0 && r.x+r.w <= 704.0 && r.y+r.h <= 520.0)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+}
+
+test "侧栏只切换到收纳篮，页内按钮才打开浮窗，两端均可配置和复制" {
+    let sidebar = ui.key("root").child("sidebar").child("tab_shelf")
+    let pane = ui.key("root").child("pane")
+    let page = pane.child("收纳篮").child("body_inner")
+    for platform in [voco.DesktopPlatform.Mac, voco.DesktopPlatform.Windows] {
+        let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let s = voco.AppState { platform, tab: .About, has_ax: true, has_mic: true }
+        if platform is .Windows { s.cfg.theme = "dark" }
+        let _ = scene.step_with(s, mut shell, text, draw)
+        let .Some(nav) = scene.rect_of(sidebar) else { assert(false); return }
+        let enter = shelf_click(nav)
+        let _ = enter.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+        assert(s.tab is .Shelf && s.basic_status.is_empty())
+        assert(scene.rect_of(page.child("empty_shelf")) is .Some(_))
+        let .Some(button) = scene.rect_of(pane.child("topbar").child("open_shelf")) else { assert(false); return }
+        let open = shelf_click(button)
+        let _ = open.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+        assert(s.basic_status == "open" && s.tab is .Shelf)
+        for key in ["collect", "hide"] {
+            let .Some(row) = scene.rect_of(page.child("shelf_options").child(key)) else { assert(false); return }
+            let click = shelf_click(row)
+            let _ = click.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+        }
+        assert(s.cfg.collect_to_shelf && s.cfg.shelf_auto_hide)
+        s.shelf.entries = ["第一条", "第二条\n保留换行"]
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, text, draw)
+        assert(scene.rect_of(sidebar.child("count")) is .Some(_))
+        let list = page.child("shelf_entries")
+        let newest = list.child("item_1")
+        let .Some(first) = scene.rect_of(newest) else { assert(false); return }
+        let .Some(last) = scene.rect_of(list.child("item_0")) else { assert(false); return }
+        assert(first.y + first.h <= last.y)
+        let .Some(all) = scene.rect_of(page.child("shelf_header").child("copy_all")) else { assert(false); return }
+        let both = shelf_click(all)
+        let _ = both.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+        assert(s.shelf_page.copied is .All)
+        for key in ["copy", "remove", "cancel", "remove", "confirm"] {
+            let .Some(r) = scene.rect_of(newest.child(key)) else { assert(false); return }
+            let click = shelf_click(r)
+            let _ = click.run_with(mut scene, mut s, mut shell, text, draw, shelf_event)
+            if key == "cancel" { assert(s.shelf_page.removing is .None && s.basic_status == "open") }
+        }
+        assert(s.shelf_page.copied is .Entry(1) && s.basic_status == "remove_1")
+    }
+}
+
+
+test "长收纳篮分批显示，保留原始下标" {
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = voco.AppState { tab: .Shelf }
+    for i in 0..1000u64 { s.shelf.entries.push("内容 ${i}") }
+    let page = ui.key("root").child("pane").child("收纳篮").child("body_inner")
+    let list = page.child("shelf_entries")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(list.child("item_999")) is .Some(_))
+    assert(scene.rect_of(list.child("item_970")) is .Some(_))
+    assert(scene.rect_of(list.child("item_969")) is .None)
+    assert(scene.rect_of(page.child("more_shelf")) is .Some(_))
+    s.shelf_page.limit = 60
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(list.child("item_969")) is .Some(_))
+}

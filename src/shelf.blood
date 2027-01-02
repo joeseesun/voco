@@ -1,5 +1,5 @@
 // [INPUT]: 读取主动收纳的文本、面板操作与本机收纳文件。
-// [OUTPUT]: 维护按时间追加的收纳篮，向平台发送完整快照。
+// [OUTPUT]: 设置页与浮窗共用显隐、连续收纳和增删逻辑。维护按时间追加的收纳篮，向平台发送完整快照。
 // [POS]: 与最近输入分离。收纳文件不受最近输入保留开关影响。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -65,12 +65,16 @@ fn present_shelf(s: AppState, change: i32) needs { voco.bridge.VocoMac, std.sys.
 
 fn change_shelf(mut s: AppState, move edit: ShelfEdit) needs { voco.bridge.VocoMac, std.sys.Env } {
     let change = if edit is .Add(_) { 1i32 } else { 2i32 }
-    if edit_shelf(mut s.shelf, move edit) { present_shelf(s, change) }
+    if edit_shelf(mut s.shelf, move edit) {
+        s.shelf_page.copied = .None
+        s.shelf_page.removing = .None
+        present_shelf(s, change)
+    }
 }
 
 fn toggle_collection(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     s.cfg.collect_to_shelf = !s.cfg.collect_to_shelf
-    let _ = voco.config.save(s.cfg)
+    if !voco.config.save(s.cfg) { voco.bridge.VocoMac.hud_toast(c"连续收纳设置仅本次生效") }
     sync_native(s)
 }
 
@@ -99,4 +103,70 @@ test "连续收纳与粘贴偏好互相独立，双击偏好仍可保存" {
     let parsed = voco.config.decode_json(voco.config.encode_json(cfg))
     assert(parsed.collect_to_shelf && parsed.paste_mode == "click")
     assert(parsed.hotkey_lock_mode == "double")
+}
+
+// ==== 页面按新到旧展示。所有操作使用原始下标，整篮按收纳顺序复制 ====
+@derive(Copy, Eq)
+pub enum ShelfTarget { None, Entry(u64), All }
+
+@derive(Copy)
+pub enum ShelfAction {
+    Collect
+    Hide(bool)
+    Copy(ShelfTarget)
+    AskRemove(ShelfTarget)
+    Remove(u64)
+    More
+}
+
+@derive(Copy)
+pub struct ShelfPage {
+    pub copied: ShelfTarget = .None
+    pub removing: ShelfTarget = .None
+    pub limit: u64 = 30
+}
+
+fn set_shelf_hidden(mut s: AppState, hidden: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    s.cfg.shelf_auto_hide = hidden
+    if !voco.config.save(s.cfg) { voco.bridge.VocoMac.hud_toast(c"收纳篮显示偏好仅本次生效") }
+    sync_native(s)
+}
+
+fn shelf_copy_text(shelf: Shelf, target: ShelfTarget) -> str {
+    match target {
+        .All => std.text.join(shelf.entries, "\n\n")
+        .Entry(i) => if i < shelf.entries.len() { shelf.entries[i].clone() } else { "" }
+        .None => ""
+    }
+}
+
+// 仅复制成功提交后需要安排反馈过期。
+fn apply_shelf_action(mut s: AppState, action: ShelfAction) -> bool needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    match action {
+        .Collect => toggle_collection(mut s)
+        .Hide(hidden) => set_shelf_hidden(mut s, hidden)
+        .More => s.shelf_page.limit += 30
+        .AskRemove(target) => s.shelf_page.removing = target
+        .Remove(i) => {
+            if s.shelf_page.removing == ShelfTarget.Entry(i) { change_shelf(mut s, .Remove(i)) }
+        }
+        .Copy(target) => {
+            let text = shelf_copy_text(s.shelf, target)
+            if text.is_empty() { return false }
+            voco.bridge.with_cstr(text) { cs => voco.bridge.VocoMac.clipboard_set(cs) }
+            reset_copy(mut s)
+            s.shelf_page.removing = .None
+            s.shelf_page.copied = target
+            s.copy_serial += 1
+            return true
+        }
+    }
+    false
+}
+
+test "收纳篮只复制原文，整篮按添加顺序分段" {
+    let shelf = Shelf { entries: ["先收下\n第一条", "重复", "重复"] }
+    assert(shelf_copy_text(shelf, .All) == "先收下\n第一条\n\n重复\n\n重复")
+    assert(shelf_copy_text(shelf, .Entry(0)) == "先收下\n第一条")
+    assert(shelf_copy_text(shelf, .Entry(3)).is_empty())
 }
