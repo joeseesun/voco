@@ -1,5 +1,5 @@
 /* [INPUT]: 读取首页语义结构与本地字库。
-   [OUTPUT]: 定义报头、分栏、介绍片播放器、四种安装包与校验信息和响应式视图。
+   [OUTPUT]: 定义报头、分组动图、平台切换、介绍片播放器、四种安装包与校验信息和响应式视图。
    [POS]: 官网唯一样式入口。
    [PROTOCOL]: Update this header on change, then check AGENTS.md */
 @font-face{font-family:Ink;src:url(/media/serif.woff2) format("woff2");font-weight:700;font-display:swap}
@@ -59,25 +59,56 @@ h3{font-size:clamp(24px,2.1vw,32px);line-height:1.4;letter-spacing:-.03em}
 article p{margin:12px 0 26px}
 kbd{font:500 .85em/1.4 ui-monospace,monospace;padding:1px 5px;border:1px solid var(--rule);border-bottom-width:2px;border-radius:4px;color:var(--ink)}
 figure{margin-top:auto}
-.frame,.shot{display:grid;place-items:center;width:100%;background:#ececeb;cursor:zoom-in;overflow:hidden}
+.frame{display:grid;place-items:center;width:100%;background:#ececeb;cursor:zoom-in;overflow:hidden}
 .frame{aspect-ratio:900/626;background:#eaeaea}
 .frame img{width:100%}
 figcaption{justify-content:space-between;margin-top:12px}
 figcaption button,.links button,#dismiss{display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;min-height:38px}
 figcaption svg,.links svg{width:17px}
 .caption{text-align:center;font-size:13px;margin-top:16px}
-.guide,.faq{border-top:4px double;display:grid;grid-template-columns:36% 56%;justify-content:space-between;gap:4%;padding-top:44px}
-.guide h2{margin-bottom:10px}
-.choices{margin-top:28px;border-bottom:1px solid var(--rule)}
-.choices button,summary{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;font-weight:550;font-size:19px;cursor:pointer;gap:12px}
-.choices button{padding:16px 0;border-top:1px solid var(--rule)}
-.choices button:after,summary:after{content:"+";font:300 23px/1 Arial}
-.choices [aria-expanded=true]:after,details[open] summary:after{content:"−";color:var(--red)}
-.choices p,details p{padding:0 1em 20px 0}
-.shot{padding:6%;align-self:center;position:relative}
-.shot img{border-radius:2.1%;box-shadow:0 12px 34px #0002,0 0 0 1px #0001}
-.shot span{position:absolute;bottom:10px;right:10px;background:white;display:grid;place-items:center;padding:9px;border-radius:50%}
-.shot svg{width:16px;height:16px}
+.highlights,.index,.modes{display:flex;align-items:center}
+.highlights{gap:clamp(18px,3vw,54px);padding-top:20px;font-size:15px;flex-wrap:wrap}
+.highlights strong,.chapter span,.highlights a:hover,.index a:hover{color:var(--red)}
+.highlights a:last-child{margin-left:auto;font-weight:600}
+.guide,.faq{border-top:4px double;padding-top:44px}
+.guide .section-title{margin-bottom:10px}
+.guide-note{font-size:15px}
+.index{margin:24px 0 0;justify-content:space-between;border-block:1px solid;position:sticky;top:0;background:var(--paper);z-index:2}
+.index a{padding:14px 2px;font-size:16px;font-weight:550}
+.index a[aria-current]{box-shadow:inset 0 -2px var(--red);color:var(--red)}
+.topic{padding:54px 0;scroll-margin-top:48px}
+.topic+.topic{border-top:1px solid var(--rule)}
+.topic:last-child{padding-bottom:0}
+.chapter{font-size:14px;letter-spacing:.08em;font-weight:600}
+.chapter span{font:600 15px ui-monospace,monospace;margin-right:6px}
+.topic h3{margin:9px 0 25px;font-size:clamp(26px,2.55vw,38px)}
+.spread,.faq{display:grid;grid-template-columns:39% 55%;justify-content:space-between;gap:4%}
+.topics button{display:block;text-align:left;width:100%;border-top:1px solid var(--rule);padding:15px 8px 15px 23px;position:relative}
+.topics strong{font-size:clamp(16px,1.4vw,20px);font-weight:600;line-height:1.5}
+.topics button[aria-pressed=true]:before,.topics button:hover:before{content:"";position:absolute;top:23px;left:2px;border:6px solid transparent;border-left:9px solid var(--red)}
+.topics button:hover:before{border-left-color:var(--soft)}
+.topics span{display:block;margin-top:5px;line-height:1.7;font-size:15px;color:var(--soft)}
+.topics button[aria-pressed=true]{border-color:var(--ink)}
+.topics button[aria-pressed=true] span{color:var(--ink)}
+.topic figure{margin:0;align-self:start;position:sticky;top:72px}
+.topic .frame{aspect-ratio:8/5;border:1px solid #e3e3e1;background:#f5f5f5}
+.topic .frame img{width:100%;height:100%;min-height:0;object-fit:contain}
+.topic .frame.settings{background:#eee;padding:2%;grid-template-rows:100%}
+.topic .settings img{width:auto;max-width:100%;border-radius:5px;box-shadow:0 3px 12px #0001}
+.modes{gap:6px;margin-bottom:14px;flex-wrap:wrap}
+.modes button{color:var(--soft);padding:7px 14px;border-radius:4px;font-size:14px}
+.modes button[aria-pressed=true]{background:var(--ink);color:#fff}
+.modes button:hover:not([aria-pressed=true]){background:#eee}
+.source{font-size:13px;color:var(--soft)}
+[hidden]{display:none!important}
+#zoom{display:block;margin:12px auto 0;font-size:14px;text-decoration:underline;text-underline-offset:4px}
+#lightbox.original .viewer img{width:auto;max-width:none;max-height:none}
+#lightbox.original .viewer>div{position:sticky;top:0;left:0;background:#fafafa}
+#lightbox.original #zoom{position:sticky;bottom:0;left:0;background:#fafafa;padding:6px 12px}
+summary{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;font-weight:550;font-size:19px;cursor:pointer;gap:12px}
+summary:after{content:"+";font:300 23px/1 Arial}
+details[open] summary:after{content:"−";color:var(--red)}
+details p{padding:0 1em 20px 0}
 #download{border-top:4px double;padding-top:44px}
 .releases{color:var(--ink);font-size:14px;white-space:nowrap;text-decoration:underline;text-underline-offset:4px}
 .platforms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid;padding:26px 0}
@@ -128,8 +159,8 @@ nav{gap:22px}
 .btn{padding-inline:15px}.actions{gap:8px}
 h1{font-size:6.95vw}
 .lead p{max-width:19em}
-.guide,.faq{grid-template-columns:40% 55%}
-.choices button,summary{font-size:17px}
+.spread,.faq{grid-template-columns:42% 54%}
+summary{font-size:17px}
 .platforms article{padding:10px 16px}
 }
 @media(max-width:760px){
@@ -150,7 +181,7 @@ h1{font-size:clamp(56px,14vw,80px);margin:12px 0 16px}
 .actions{margin-top:22px;gap:12px}
 .actions .btn{height:46px;font-size:15px;padding-inline:18px}
 .art{max-width:480px;align-self:center}
-.example,.demos,.guide,.platforms,.faq{grid-template-columns:1fr;gap:26px}
+.example,.demos,.platforms,.faq{grid-template-columns:1fr;gap:26px}
 .example{gap:20px;padding:25px 0}
 .example p{font-size:20px;margin-top:6px}
 .typed{padding:0}
@@ -160,9 +191,23 @@ h1{font-size:clamp(56px,14vw,80px);margin:12px 0 16px}
 .demos article{padding-top:20px}
 .caption{font-size:12px}
 .guide,.faq,#download{padding-top:26px}
-.guide{display:flex;flex-direction:column}
-.choices{margin-top:20px}
-.choices button{padding:13px 0}
+.highlights{gap:10px 18px;font-size:14px}
+.highlights strong{width:100%}
+.highlights a:last-child{margin-left:0}
+.index{justify-content:start;flex-wrap:wrap;position:static;padding:6px 0}
+.index a{font-size:14px;width:25%;text-align:center;padding:10px 0}
+.topic{padding:32px 0;scroll-margin-top:0}
+.topic h3{margin-bottom:18px;text-wrap:balance}
+.spread{display:block}
+.topic figure{position:static;margin-top:18px}
+.topics button{padding:11px 0 11px 19px}
+.topics button[aria-pressed=true]:before,.topics button:hover:before{top:18px}
+.topics span{font-size:14px}
+.js .topics [aria-pressed=false] span{display:none}
+.modes{justify-content:center;gap:2px}
+.modes button{font-size:13px;padding:9px 10px}
+.source{font-size:12px}
+figcaption button{font-size:13px}
 .platforms{gap:0;padding:0}
 .platforms article,.platforms article:first-child{display:grid;grid-template-columns:1fr auto;align-items:center;padding:20px 0;gap:6px}
 .platforms article+article{border-left:0;border-top:1px solid var(--rule)}
@@ -190,6 +235,6 @@ footer .bar{flex-wrap:wrap;gap:15px;justify-content:space-between}
 @media(prefers-reduced-motion:no-preference){
 @keyframes ink{from{opacity:.12;transform:translateY(7px)}to{opacity:1;transform:none}}
 .art{animation:ink .65s ease-out}
-.choices p:not([hidden]),details[open] p,dialog[open]{animation:ink .25s ease-out}
+details[open] p,dialog[open]{animation:ink .25s ease-out}
 }
 #answer{white-space:pre-line}
