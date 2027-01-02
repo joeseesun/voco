@@ -1,6 +1,6 @@
 // [INPUT]: 接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
 // [OUTPUT]: 缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
-// [POS]: 连按左 Option 清屏。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
+// [POS]: 连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #if !__has_feature(objc_arc)
 #error "native/voco_mac.m requires -fobjc-arc"
@@ -1376,6 +1376,7 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic, strong) NSTimer *annotationTapTimer;
 @property (nonatomic) double annotationKeyDownAt;
 @property (nonatomic) BOOL annotationSecondTap;
+@property (nonatomic) CGKeyCode annotationTapCode;
 @property (nonatomic) BOOL comboActive;
 @property (nonatomic) double comboDownAt;
 @property (nonatomic) double lastVoiceAt;
@@ -1802,7 +1803,8 @@ static void voco_restore_output_mute(VocoNative *s) {
         [self.readDown removeAllIndexes];
         if (self.readRecordUntil) [self endReadRecording:nil];
         self.outputTabDown = NO;
-        [self resetAnnotationTap];
+        [self markHotkeyChorded];
+        self.hotkeyDown = NO;
         if (self.tap) CGEventTapEnable(self.tap, true);
         return YES;
     }
@@ -1894,7 +1896,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                 [self finishListening];
                 return YES;
             }
-            if (!g_hotkey_single_tap && self.hasLastTap && (now - self.lastTapUp) <= 0.42) {
+            if (!self.annotationKeyArmed && !g_hotkey_single_tap && self.hasLastTap && (now - self.lastTapUp) <= 0.42) {
                 self.hasLastTap = NO;
                 self.hotkeyChorded = YES;
                 [self.hotkeyTimer invalidate]; self.hotkeyTimer = nil;
@@ -1922,7 +1924,9 @@ static void voco_restore_output_mute(VocoNative *s) {
                 voco_diag(@"holdRelease src=flagsChanged");
                 [self finishListening];
             } else if (wasDown && !self.capturing && !self.finishing && !self.hotkeyChorded && (now - self.hotkeyDownAt) <= 0.28) {
-                if (g_hotkey_single_tap) {
+                if (self.annotationKeyArmed && targetCode == voco_hotkey_code(0)) {
+                    [self finishOptionTap:targetCode];
+                } else if (g_hotkey_single_tap) {
                     self.hasLastTap = NO;
                     voco_diag(@"singleTapLock trigger=2");
                     [self beginCaptureWithTrigger:2 btn:0 locked:YES allowCopy:YES];
@@ -1932,6 +1936,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                 }
             } else {
                 self.hasLastTap = NO;
+                [self resetAnnotationTap];
             }
         }
         return YES;
@@ -3088,7 +3093,7 @@ void voco_sync_config(
         g_native.rightOptionDown=g_native.translationArmed=NO;
         [g_native closePreview];
     }
-    if (changedDictationKey || changedAnnotationKey || !g_enabled) [g_native resetAnnotationTap];
+    if (changedDictationKey || changedAnnotationKey || g_hotkey_single_tap != (hotkey_single_tap != 0) || !g_enabled) [g_native resetAnnotationTap];
     g_annotation_hotkey = annotation_hotkey;
     g_hotkey_single_tap = (hotkey_single_tap != 0);
     g_hold_ms = hold_ms;

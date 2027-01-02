@@ -22,6 +22,7 @@ Package {
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: [
                 "AppKit",
+                "ScreenCaptureKit",
                 "UniformTypeIdentifiers",
                 "AVFoundation",
                 "Speech",

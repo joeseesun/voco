@@ -11,7 +11,7 @@ trap 'rm -rf "$dir"' EXIT
 dest="$dir/Voices.app/Contents"
 mkdir -p "$dest/MacOS" build/samples
 for part in Resources Frameworks; do ln -s "$(cd "$app/Contents/$part" && pwd)" "$dest/$part"; done
-xcrun clang -std=c23 -fobjc-arc -Wno-nullability-completeness -framework AppKit -framework AVFoundation -framework Speech \
+xcrun clang -std=c23 -fobjc-arc -Wno-nullability-completeness -framework AppKit -framework ScreenCaptureKit -framework AVFoundation -framework Speech \
   -framework ApplicationServices -framework CoreAudio -framework Security -framework QuartzCore \
   -framework CoreText -framework ImageIO -framework ServiceManagement -lz -Wl,-undefined,dynamic_lookup \
   tests/voices.m -o "$dest/MacOS/Voices"

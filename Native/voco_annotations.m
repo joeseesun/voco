@@ -1,9 +1,10 @@
 // [INPUT]: 接收本次听写结果、屏幕布局和定位时的鼠标坐标。
-// [OUTPUT]: 绘制文字和箭头，双击原地编辑。右键菜单支持移除与清屏。
+// [OUTPUT]: 合成带标注的截屏。绘制文字和箭头，双击原地编辑。右键菜单支持移除与清屏。
 // [POS]: 保存时回传前后文字。保留箭头落点和初始转写记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "voco_annotations.h"
 #import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 // ==== 坐标与非激活窗口 ====
 static NSScreen *markScreen(NSPoint point) {
@@ -509,7 +510,10 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
 @property(nonatomic) NSPoint anchor;
 @property(nonatomic,copy) void (^onPlacement)(void);
 @property(nonatomic) NSInteger ink;
+@property(nonatomic) BOOL takingShot;
 @end
+
+#import "voco_annotation_shot.h"
 
 @implementation VocoAnnotationBoard
 + (instancetype)shared {
@@ -525,6 +529,18 @@ static NSRect markResized(NSRect original, NSSize size, NSPoint anchor, NSRect a
             name:NSApplicationDidChangeScreenParametersNotification object:nil];
     }
     return self;
+}
+- (void)copyScreenshotWithCompletion:(void (^)(NSString *))completion {
+    if (self.takingShot || self.pending || self.editing || !self.count) return;
+    self.takingShot = YES;
+    captureMarkedScreens(self.notes, ^(NSString *message) {
+        self.takingShot = NO;
+        completion(message);
+    });
+}
+- (BOOL)hasVisibleMarks {
+    for (VocoAnnotation *note in self.notes) if (visibleMark(note)) return YES;
+    return NO;
 }
 - (NSUInteger)count { return self.notes.count; }
 - (BOOL)editing { return self.editingNote != nil; }

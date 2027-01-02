@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 src="${1:-$HOME/Library/Application Support/Voco/models/SenseVoice}"
-xcrun clang -std=c23 -fobjc-arc -Wno-nullability-completeness -framework AppKit -framework AVFoundation -framework Speech \
+xcrun clang -std=c23 -fobjc-arc -Wno-nullability-completeness -framework AppKit -framework ScreenCaptureKit -framework AVFoundation -framework Speech \
   -framework ApplicationServices -framework CoreAudio -framework Security -framework QuartzCore -framework Accelerate \
   -framework CoreML -framework CoreText -framework ImageIO -framework ServiceManagement -framework UniformTypeIdentifiers \
   -I Native/tinyasr/include tests/sensevoice.m Native/voco_asr.c .voco-sdk/lib/*.a -lc++ -lz -o "$dir/test"
