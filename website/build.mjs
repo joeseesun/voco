@@ -1,5 +1,5 @@
 // [INPUT]: 读取官网模板、展示素材与 github.mjs 校验后的清单。
-// [OUTPUT]: 导出 render，同步生成网页、清单、离线缓存和 Markdown。
+// [OUTPUT]: 按正式清单显示 Windows 安装说明。导出 render，同步生成网页、清单、离线缓存和 Markdown。
 // [POS]: 本地预览和定时同步共用渲染入口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import {readFileSync,writeFileSync,mkdirSync,cpSync,rmSync,readdirSync} from 'node:fs'
@@ -32,12 +32,16 @@ export function render(manifest,out) {
    ['dictionary','让专有名词写对','把常见的错词和正确写法配成一对，再填上 GitHub 这样的英文拼写。保存并启用词典，或为不同应用指定词典。'],
    ['tts','选中文字，听它读出来','选中文字后按 ⌥ R，再按一次停止。没选文字时朗读最近一条终稿。首次备好音色后可以离线朗读。']
   ]
+  const windows=platforms.find(p=>p.id==='windows' && p.url)
   const faq=[
    ['第一次使用 Mac 版，需要哪些权限？','听写需要麦克风，向其他应用输入文字和读取选区需要辅助功能权限。请根据系统提示为 Voco 授权。可以先在备忘录里试一句。'],
    ['语音和文字会上传吗？','使用本机离线识别和本机整理时，普通听写留在电脑上。云端识别会发送音频，云端朗读会发送正文。翻译和 AI 改写会将本次所需的文字交给你配置的服务。'],
    ['收纳篮和最近输入有什么区别？','最近输入默认在退出时清除。主动收进篮子的文字会单独以明文保存在本机，退出后仍可使用。可以逐条移除，也可以清空。'],
    ['怎么判断我的 Mac 该装哪个版本？','打开苹果菜单，选择「关于本机」。看到 Apple M 系列芯片就选 Apple Silicon，看到 Intel 处理器就选 Intel。'],
-   ['Windows 的功能和快捷键也一样吗？','本页演示来自 Mac 开发版，快捷键也以 Mac 为准。Windows 的功能和键位请以对应版本的发布说明为准。']
+   ...(windows?[
+    ['Windows 版怎么开始听写？','在 Windows 10 或 11 的 x64 电脑上安装 EXE，允许桌面应用使用麦克风。打开记事本，按住右 Ctrl 说话，松开输入。SenseVoice 随安装包提供，普通听写可以断网使用。关闭设置窗口后，单击托盘里的 V 可重新打开。'],
+    ['Windows 版的快捷键有哪些？','听写时按 Tab 收纳本句，按 Esc 取消。Alt + R 使用系统音色朗读选中文字。需要改写、翻译或重贴时，在「输入方式 → 写作快捷键」分别开启 Ctrl + Alt + E、T 或 V。改写和翻译需要配置 AI 服务。']
+   ]:[['Windows 版在哪里下载？','此页会在 Windows 正式包发布并通过校验后显示下载链接。']])
   ]
   const count=platforms.filter(p=>p.url).length
   const status=count===3?'请选择适合你电脑的安装包。':count?'各平台独立更新，点击下载对应的正式版。':'正式版将在 GitHub 发布后自动显示。'
@@ -49,7 +53,7 @@ export function render(manifest,out) {
   html=html.replace('<!-- CHOICES -->', guide.map(([src,title,desc],i)=>`<button data-src="${src}" aria-expanded="${!i}" aria-controls="tip-${i}">${title}</button><p id="tip-${i}" ${i?'hidden':''}>${desc}</p>`).join('\n'))
   .replace('<!-- STATUS -->',status)
   .replace('<!-- PLATFORMS -->',platforms.map(p=>`<article><h3>${esc(p.name)}</h3><p>${esc(p.hint)}</p>`+
-  (p.url?`<a class="btn black" href="${esc(p.url)}"><svg aria-hidden="true"><use href="#arrow"/></svg>下载 ${p.version}</a><small>${p.url.split('.').pop().toUpperCase()} · ${(p.bytes/1048576).toFixed(1)} MB</small><details><summary>SHA-256</summary><code>${p.sha256}</code></details>`:'<span>暂未发布</span>')+'</article>').join('\n'))
+  (p.url?`<a class="btn black" href="${esc(p.url)}"><svg aria-hidden="true"><use href="#arrow"/></svg>下载 ${p.version}</a><small>${p.url.split('.').pop().toUpperCase()} · ${(p.bytes/1048576).toFixed(1)} MB</small>${p.id==='windows'&&p.version==='1.1.1'?'<small>未签名 · 安装前请核对摘要</small>':''}<details><summary>SHA-256</summary><code>${p.sha256}</code></details>`:'<span>暂未发布</span>')+'</article>').join('\n'))
   .replace('<!-- FAQ -->',faq.map(([title,desc])=>`<details><summary>${title}</summary><p>${desc}</p></details>`).join('\n'))
   .replace('<!-- TRACKER -->',umami?`<script defer src="https://umami.qiaomu.ai/script.js" data-domains="voco.qiaomu.ai" data-website-id="${umami}"></script>`:'')
   mkdirSync(out,{recursive:true})

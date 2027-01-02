@@ -1,0 +1,132 @@
+// [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
+// [OUTPUT]: 验证离线识别、焦点保护、过期回调、凭据、恢复和跨进程输入。
+// [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+#include "../Native/windows/voco.cpp"
+#include <iostream>
+static void check(bool ok, const char* label) {
+    cout << (ok ? "PASS " : "FAIL ") << label << endl;
+    if (!ok)
+        ExitProcess(1);
+}
+static void pump(int duration) {
+    auto end = GetTickCount64() + duration;
+    MSG msg;
+    do {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(10);
+    } while (GetTickCount64() < end);
+}
+static string probeVoice(fs::path file, const string& language) {
+    auto bytes = readBytes(file, 4000000);
+    auto off = bytes.find("data");
+    check(off != string::npos && off + 8 < bytes.size() && bytes.substr(0, 4) == "RIFF", "WAV input");
+    DWORD n = 0;
+    memcpy(&n, bytes.data() + off + 4, 4);
+    check(n > 3200 && off + 8 + n <= bytes.size() && n % 2 == 0, "PCM length");
+    audio.resize(n / 2);
+    memcpy(audio.data(), bytes.data() + off + 8, n);
+    auto text = decode(audio, language);
+    cout << language << " = " << text << endl;
+    check(text.size() > 8 && wide(text).size() > 3, "SenseVoice decoded sample");
+    return text;
+}
+int wmain(int argc, wchar_t** argv) {
+    if (argc > 1 && wstring(argv[1]) == L"--edit") {
+        HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_VISIBLE | WS_OVERLAPPEDWINDOW | ES_MULTILINE, 40, 40,
+                                    740, 260, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        SetForegroundWindow(edit);
+        SetFocus(edit);
+        for (int n = 0; n < 160 && IsWindow(edit); n++)
+            pump(50);
+        return 0;
+    }
+    check(argc == 2 && _wgetenv(L"GITHUB_ACTIONS"), "isolated runner");
+    SetConsoleOutputCP(CP_UTF8);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    fs::path dir = argv[1];
+    check(voco_sensevoice_ready(), "model and tokens");
+    auto zh = probeVoice(dir / L"zh.wav", "zh");
+    auto en = probeVoice(dir / L"en.wav", "en");
+    check(zh != en && any_of(zh.begin(), zh.end(), [](unsigned char c) { return c >= 128; }),
+          "Chinese and English differ");
+    check(wav().size() == 44 + 2 * audio.size(), "WAV round trip");
+    check(reply({200, R"({"choices":[{"message":{"content":"你好"}}]})"}, "qwen-asr") == "你好",
+          "JSON response");
+    check(reply({403, R"({"text":"bad"})"}, "openai").empty(), "HTTP rejection");
+    check(request("POST", "http://example.invalid/", "", "", 1, "").status == 0, "plaintext refused");
+    char secret[64]{};
+    check(voco_keychain_set("test.windows", "local-example") &&
+              voco_keychain_get("test.windows", secret, 64) == 13 && string(secret) == "local-example" &&
+              voco_keychain_del("test.windows") && !voco_keychain_has("test.windows"),
+          "credential lifecycle");
+    auto store = utf(dir / L"恢复");
+    voco_configure_recovery(store.c_str(), 1);
+    saveFailed();
+    voco_sync_history_json(R"({"entries":["test"]})");
+    check(voco_recovery_count() == 1 && fs::exists(recovery / L"recent.json"), "opt-in recovery");
+    voco_configure_recovery(store.c_str(), 0);
+    check(voco_recovery_count() == 0 && fs::is_empty(wide(store)), "recovery removal");
+    saveFailed();
+    check(voco_recovery_count() == 1 && fs::is_empty(wide(store)), "private in-memory retry");
+    removeRetried();
+    check(voco_recovery_count() == 0, "clear completed retry");
+    cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁"}]})");
+    current.target = (HWND)1;
+    current.bundle = "Editor.exe";
+    current.translation = true;
+    check(renderInstruction() == "output:Translate into 日语. Style: 简洁.", "writing rule and translation");
+    current = Session{};
+    current.id = 77;
+    current.phase = Session::Decoding;
+    onResult({RECOGNIZED, "late", "", 76});
+    check(current.phase == Session::Decoding && current.raw.empty(), "late callback ignored");
+    current.collect = true;
+    current.began = GetTickCount64();
+    onResult({RECOGNIZED, zh, "", 77});
+    char a[5000]{}, b[5000]{};
+    int value = 0;
+    check(voco_poll_event(a, 2, b, 2, &value) < 0 &&
+              voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_PREPARE && value == 77 && a == zh,
+          "Blood draft handshake");
+    voco_accept_draft(77, "测试终稿", 0);
+    check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_TRANSCRIPT &&
+              string(a) == "测试终稿" && b == zh,
+          "final and original");
+    check(voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_SHELF_ADD && string(a) == "测试终稿",
+          "shelf delivery");
+    DWORD pid = 0;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    wstring cmd = L"\"" + executable().wstring() + L"\" --edit";
+    check(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi),
+          "launch separate editor");
+    WaitForInputIdle(pi.hProcess, 3000);
+    pump(350);
+    HWND edit = GetForegroundWindow();
+    GetWindowThreadProcessId(edit, &pid);
+    check(pi.dwProcessId == pid && edit == focusOf(edit), "foreground test editor");
+    current.target = edit;
+    current.focus = nullptr;
+    check(!paste("wrong"), "changed focus blocks delivery");
+    current.focus = edit;
+    check(paste(zh), "send Unicode to independent process");
+    pump(500);
+    wchar_t actual[5000]{};
+    SendMessageW(edit, WM_GETTEXT, 5000, (LPARAM)actual);
+    if (utf(actual) != zh)
+        cout << "expected=" << zh << " actual=" << utf(actual) << endl;
+    check(utf(actual) == zh, "exact text in external control");
+    SendMessageW(edit, EM_SETSEL, 0, -1);
+    check(paste("第一行\nSecond"), "replace selection");
+    SendMessageW(edit, WM_GETTEXT, 5000, (LPARAM)actual);
+    check(utf(actual) == "第一行\r\nSecond", "preserve multiline text");
+    PostMessageW(edit, WM_CLOSE, 0, 0);
+    check(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "independent editor exited");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CoUninitialize();
+}

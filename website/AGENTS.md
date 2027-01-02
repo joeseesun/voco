@@ -11,7 +11,7 @@
 - sync.test.mjs 隔离测试错包、补传、撤回及部分失败。
 - voco-release-sync.service 以独立账户运行单次同步。
 - voco-release-sync.timer 每五分钟触发同步服务。
-- build.mjs 根据同一清单渲染首页、发布清单和站点发现文件。
+- build.mjs 有 Windows 包时显示右 Ctrl 指南。根据同一清单渲染首页、发布清单和站点发现文件。
 - http.conf 提供域名验证和 HTTPS 跳转。
 - https.conf 提供静态站、缓存策略和 Markdown 协商。
 - DESIGN.md 记录版式和交互取舍。

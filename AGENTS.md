@@ -2,7 +2,7 @@
 
 Blood 0.0.30 + ui.app + Objective-C/C + TinyASR + Pokka 1.0.8 + 可选 NeuTTS 2.0.1。
 Mac 构建支持 arm64 和 x86_64。公开包只含 Pokka 本机朗读库。Apple Silicon 本机构建可加入 NeuTTS。
-Windows 仅覆盖设置布局和快捷键约束。
+Windows x64 用 C++17 实现 Blood 原生桥。WinMM 录音，SenseVoice 离线转写，SAPI 朗读。
 
 ## 模块
 
@@ -10,14 +10,14 @@ Windows 仅覆盖设置布局和快捷键约束。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
-- [packaging](packaging/AGENTS.md) 生成本地签名 DMG。
+- [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。
 - [tests](tests/AGENTS.md) 覆盖朗读、云端识别协议、收纳、标注与剪贴板交互。
 - [website](website/AGENTS.md) 生成官网和实机演示。按平台同步 GitHub 正式安装包。
-- [.github](.github/AGENTS.md) 提供问题模板和 Intel 验包流程。
+- [.github](.github/AGENTS.md) 提供问题模板、Windows 构建和 Intel 验包流程。
 
 ## 构建边界
 
-- package.blood 从 src 加载 Blood 源码。声明入口、能力和 macOS 链接依赖。
+- package.blood 从 src 加载 Blood 源码。声明入口、能力和双平台链接依赖。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。
 - test.sh 依次执行检查、测试和 lint。
@@ -41,7 +41,7 @@ Windows 仅覆盖设置布局和快捷键约束。
 普通听写先整理，再向输入框和历史交付同一稿。
 最近输入和待重试录音默认随退出清除。
 多选只保存在内存。全选只作用于当前结果。
-macOS 按列表顺序导出完整终稿为 Markdown 或 PDF。
+两端按列表顺序导出 Markdown 或 PDF。Windows PDF 使用系统打印机。
 导出成功后可打开文件或所在文件夹。
 用户开启保留后，原生层写入本机恢复目录。
 Blood 保存默认去向和收纳篮显隐偏好。
@@ -55,12 +55,12 @@ AppKit 单按 Tab 收纳本句。标注不占用 Tab。
 原输入框和标注共用短词纠错。词对单独保存在本机。
 本机工具的测试与听写使用独立进程。
 Antigravity 按需读取可用模型和思考深度。
-SenseVoice Small 首次启动后台下载。
+Windows 预装 SenseVoice Small。Mac 首次启动后台下载。
 下载期间默认使用 Apple 听写。
 模型与词表校验后存入应用支持目录。
 升级复用同一份模型。
 Blood 选择识别服务和模型。原生层异步提交音频。
-全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
+Windows 朗读用 Alt + R。Mac 全局朗读默认 ⌥ R。设置窗口录入自定义组合键。
 全局朗读优先使用选文。空选区读最近终稿。
 朗读选文留在原生层。Blood 只传备用文本与配置。
 主动翻译时，Blood 将选文发给所选文本 API。
@@ -69,6 +69,6 @@ Blood 选择识别服务和模型。原生层异步提交音频。
 NeuTTS 优先使用 GitHub Releases。失败时尝试 Sip 备用源。
 旧版仅有权重时，离线升级包提供内置资源。
 播放器与听写共用浮窗。开始录音先取消播放。
-密钥只进钥匙串。配置文件只保存非密钥字段。
+密钥只进 macOS 钥匙串或 Windows 凭据管理器。配置文件只保存非密钥字段。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

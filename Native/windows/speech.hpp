@@ -1,0 +1,448 @@
+// [INPUT]: 读取 16 kHz 单声道 PCM、模型、应用规则和 Blood 策略。
+// [OUTPUT]: 管理录音、离线识别、重试与终稿交付。
+// [POS]: 会话号隔离过期结果。只有显式开启云端才提交 WAV。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+static HWAVEIN mic;
+struct Block {
+    WAVEHDR h{};
+    short samples[800];
+};
+static Block blocks[16];
+static size_t nextBlock;
+
+static void endMic() {
+    if (!mic)
+        return;
+    waveInReset(mic);
+    for (int i = 0; i < 16; i++) {
+        auto& b = blocks[(nextBlock + i) % 16];
+        if (b.h.dwFlags & WHDR_DONE)
+            audio.insert(audio.end(), b.samples, b.samples + b.h.dwBytesRecorded / 2);
+        if (b.h.dwFlags & WHDR_PREPARED)
+            waveInUnprepareHeader(mic, &b.h, sizeof b.h);
+    }
+    waveInClose(mic);
+    mic = nullptr;
+    level = 0;
+}
+static bool startMic() {
+    WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
+    if (waveInOpen(&mic, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        mic = nullptr;
+        return false;
+    }
+    audio.clear();
+    nextBlock = 0;
+    for (auto& b : blocks)
+        b.h = {};
+    for (auto& b : blocks) {
+        b.h.lpData = (char*)b.samples;
+        b.h.dwBufferLength = sizeof b.samples;
+        if (waveInPrepareHeader(mic, &b.h, sizeof b.h) || waveInAddBuffer(mic, &b.h, sizeof b.h)) {
+            endMic();
+            return false;
+        }
+    }
+    if (waveInStart(mic)) {
+        endMic();
+        return false;
+    }
+    return true;
+}
+static void audioTick() {
+    while (mic) {
+        auto& b = blocks[nextBlock];
+        if (!(b.h.dwFlags & WHDR_DONE))
+            break;
+        auto n = b.h.dwBytesRecorded / 2;
+        int peak = 0;
+        for (size_t i = 0; i < n; i++)
+            peak = max(peak, abs(int(b.samples[i])));
+        level = min(100, peak / 150);
+        audio.insert(audio.end(), b.samples, b.samples + n);
+        b.h.dwBytesRecorded = 0;
+        if (waveInAddBuffer(mic, &b.h, sizeof b.h)) {
+            endMic();
+            fail("麦克风已断开");
+            return;
+        }
+        nextBlock = (nextBlock + 1) % 16;
+        if (audio.size() >= 16000 * 300) {
+            submit();
+            break;
+        }
+    }
+}
+int voco_has_mic_permission() {
+    return !micError && waveInGetNumDevs() > 0;
+}
+int voco_has_ax_permission() {
+    return 1;
+}
+void voco_request_mic_permission() {
+    micError = false;
+    ShellExecuteW(nullptr, L"open", L"ms-settings:privacy-microphone", nullptr, nullptr, SW_SHOW);
+}
+void voco_request_ax_permission() {
+    voco_show_main_window();
+}
+void voco_preview_sound(int cue) {
+    if (!cfg.sound || cue < 0 || cue > 2)
+        return;
+    const char* styles[] = {"bubble", "wood", "bell", "pluck", "bell"};
+    const char* cues[] = {"start", "stop", "cancel"};
+    static string sound;
+    PlaySoundW(nullptr, nullptr, 0);
+    sound = readBytes(root() / L"assets/sounds" / (string(styles[cfg.soundStyle]) + "-" + cues[cue] + ".wav"),
+                      1024 * 1024);
+    auto off = sound.find("data");
+    if (off == string::npos || sound.size() < off + 10)
+        return;
+    for (size_t i = off + 8; i + 1 < sound.size(); i += 2) {
+        short sample;
+        memcpy(&sample, &sound[i], 2);
+        sample = short(sample * (cfg.volume == 0 ? .09 : cfg.volume == 1 ? .18 : .32));
+        memcpy(&sound[i], &sample, 2);
+    }
+    PlaySoundW((LPCWSTR)sound.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+static string wav() {
+    string bytes("RIFF....WAVEfmt \x10\0\0\0\1\0\1\0\x80\x3e\0\0\0\x7d\0\0\2\0\x10\0data....", 44);
+    uint32_t len = uint32_t(audio.size() * 2), total = len + 36;
+    memcpy(bytes.data() + 4, &total, 4);
+    memcpy(bytes.data() + 40, &len, 4);
+    if (len)
+        bytes.append((char*)audio.data(), len);
+    return bytes;
+}
+void voco_get_last_wav(uint8_t* out, int cap, int* len) {
+    auto data = wav();
+    *len = 0;
+    if (!audio.empty() && data.size() <= size_t(cap)) {
+        memcpy(out, data.data(), data.size());
+        *len = int(data.size());
+    }
+}
+int voco_has_last_wav() {
+    return !audio.empty() && !mic;
+}
+void voco_clear_audio() {
+    if (mic)
+        return;
+    audio.clear();
+    lastFinal.clear();
+    transientFailure.clear();
+    retryPath.clear();
+    for (auto& p : failed)
+        if (!DeleteFileW(p.c_str()))
+            diskError = true;
+    failed.clear();
+}
+static void saveFailed() {
+    if (audio.empty() || !retryPath.empty())
+        return;
+    if (recovery.empty()) {
+        transientFailure = audio;
+        return;
+    }
+    FILETIME t;
+    GetSystemTimeAsFileTime(&t);
+    auto p =
+        recovery / (L"failed-" + to_wstring((uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime) + L".wav");
+    if (!saveFile(p, wav())) {
+        diskError = true;
+        return;
+    }
+    failed.push_back(p);
+    retryPath = p;
+    while (failed.size() > 50) {
+        if (!DeleteFileW(failed.front().c_str()))
+            diskError = true;
+        failed.erase(failed.begin());
+    }
+}
+static void removeRetried() {
+    if (transientFailure == audio)
+        transientFailure.clear();
+    auto found = find(failed.begin(), failed.end(), retryPath);
+    if (found != failed.end()) {
+        if (DeleteFileW(found->c_str()))
+            failed.erase(found);
+        else
+            diskError = true;
+    }
+    retryPath.clear();
+}
+int voco_sensevoice_ready() {
+    error_code ec;
+    return fs::is_regular_file(root() / L"model.int8.onnx", ec) &&
+           fs::is_regular_file(root() / L"tokens.txt", ec);
+}
+int voco_file_magic_ok(const char* path, const char*) {
+    error_code ec;
+    return fs::is_regular_file(wide(path), ec);
+}
+int voco_asr_download_start(const char*) {
+    emit(VOCO_EV_DL_DONE, "sensevoice-builtin", "模型随安装包提供，请重新安装", voco_sensevoice_ready());
+    return 1;
+}
+void voco_asr_download_cancel(const char*) {
+}
+static string decode(const vector<short>& input, string lang) {
+    if (input.size() < 1600)
+        return {};
+    if (lang != "zh" && lang != "yue" && lang != "en" && lang != "ja" && lang != "ko")
+        lang = "auto";
+    auto model = utf(root() / L"model.int8.onnx"), tokens = utf(root() / L"tokens.txt");
+    SherpaOnnxOfflineRecognizerConfig c{};
+    c.feat_config.sample_rate = 16000;
+    c.feat_config.feature_dim = 80;
+    c.model_config.sense_voice.model = model.c_str();
+    c.model_config.sense_voice.language = lang.c_str();
+    c.model_config.sense_voice.use_itn = 1;
+    c.model_config.tokens = tokens.c_str();
+    c.model_config.provider = "cpu";
+    c.model_config.num_threads = 4;
+    c.decoding_method = "greedy_search";
+    static mutex decoder;
+    static string loaded;
+    static const SherpaOnnxOfflineRecognizer* engine = nullptr;
+    lock_guard<mutex> lock(decoder);
+    if (!engine || loaded != lang) {
+        if (engine)
+            SherpaOnnxDestroyOfflineRecognizer(engine);
+        engine = SherpaOnnxCreateOfflineRecognizer(&c);
+        loaded = lang;
+    }
+    if (!engine)
+        return {};
+    string output;
+    for (size_t start = 0; start < input.size();) {
+        size_t end = min(input.size(), start + 16000 * 28);
+        if (end < input.size()) {
+            int lowest = INT_MAX;
+            for (size_t i = end - 16000 * 3; i + 800 <= start + 16000 * 28; i += 800) {
+                int energy = 0;
+                for (size_t k = i; k < i + 800; k++)
+                    energy += abs(int(input[k]));
+                if (energy < lowest) {
+                    lowest = energy;
+                    end = i + 400;
+                }
+            }
+        }
+        vector<float> samples(end - start + 2400);
+        for (size_t i = start; i < end; i++)
+            samples[i - start] = input[i] / 32768.f;
+        auto stream = SherpaOnnxCreateOfflineStream(engine);
+        if (!stream)
+            return {};
+        SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(), int(samples.size()));
+        SherpaOnnxDecodeOfflineStream(engine, stream);
+        auto r = SherpaOnnxGetOfflineStreamResult(stream);
+        if (r) {
+            if (r->text)
+                output += r->text;
+            SherpaOnnxDestroyOfflineRecognizerResult(r);
+        }
+        SherpaOnnxDestroyOfflineStream(stream);
+        start = end;
+    }
+    return output;
+}
+static void recognize() {
+    current.phase = Session::Decoding;
+    current.locked = false;
+    current.deadline = GetTickCount64() + 120000;
+    toast("正在识别…", 0);
+    if (audio.size() < 1600) {
+        fail("录音时间太短");
+        return;
+    }
+    if (current.cloud) {
+        emit(VOCO_EV_CLOUD_ASR_REQ, "", "", current.id);
+        return;
+    }
+    if (!voco_sensevoice_ready()) {
+        fail("缺少 SenseVoice，请重新安装");
+        return;
+    }
+    background(
+        [data = audio, lang = cfg.lang, id = current.id] { emit(RECOGNIZED, decode(data, lang), "", id); });
+}
+void voco_local_asr_transcribe_async(int id, const char*, const char*, const char*, const char*, const char*,
+                                     const char*) {
+    if (current.id == id) {
+        current.cloud = false;
+        recognize();
+    }
+}
+void voco_retry_last_audio() {
+    if (current.phase != Session::Idle || audio.empty())
+        return;
+    current = Session{};
+    current.id = ++generation;
+    current.cloud = cfg.cloud;
+    current.began = GetTickCount64();
+    recognize();
+}
+void voco_retry_failed(int index) {
+    if (index < 0 || index >= voco_recovery_count() || current.phase != Session::Idle)
+        return;
+    if (size_t(index) == failed.size()) {
+        audio = transientFailure;
+        voco_retry_last_audio();
+        return;
+    }
+    auto bytes = readBytes(failed[index], 11000000);
+    if (bytes.size() <= 44 || bytes.size() % 2 || bytes.substr(0, 4) != "RIFF" ||
+        bytes.substr(36, 4) != "data") {
+        toast("录音无法读取");
+        return;
+    }
+    retryPath = failed[index];
+    audio.resize((bytes.size() - 44) / 2);
+    memcpy(audio.data(), bytes.data() + 44, audio.size() * 2);
+    voco_retry_last_audio();
+}
+static void cancel() {
+    endMic();
+    if (current.phase != Session::Ready)
+        audio.clear();
+    current = Session{};
+    voco_preview_sound(2);
+    toast("已取消", 950);
+}
+static void fail(const string& msg) {
+    saveFailed();
+    current = Session{};
+    toast(msg);
+}
+static void submit() {
+    if (current.phase != Session::Recording)
+        return;
+    GetCursorPos(&current.point);
+    endMic();
+    voco_preview_sound(1);
+    recognize();
+}
+static string applyRules(string text) {
+    auto& rules = cfg.writing;
+    if (rules.contains("rules") && rules["rules"].is_array()) {
+        for (auto& item : rules["rules"]) {
+            if (!item.contains("kind") || item["kind"] != 0)
+                continue;
+            auto name = field(item, "name");
+            if (!name.empty() && (text == name || text == name + "。" || text == name + "."))
+                return field(item, "value");
+        }
+    }
+    if (cfg.dictionary.contains("entries"))
+        for (auto& entry : cfg.dictionary["entries"]) {
+            auto wrong = field(entry, "wrong"), right = field(entry, "right");
+            if (wrong.empty() || right.empty())
+                continue;
+            size_t pos = 0;
+            while ((pos = text.find(wrong, pos)) != string::npos) {
+                text.replace(pos, wrong.size(), right);
+                pos += right.size();
+            }
+        }
+    return text;
+}
+static void finish(const string& text) {
+    if (text.empty()) {
+        fail("没有可用文字");
+        return;
+    }
+    lastFinal = text;
+    removeRetried();
+    emit(VOCO_EV_TRANSCRIPT, text, current.raw, int(GetTickCount64() - current.began));
+    if (current.mark) {
+        annotate(text);
+        ShowWindow(hud, SW_HIDE);
+    } else if (current.collect) {
+        emit(VOCO_EV_SHELF_ADD, text);
+        ShowWindow(hud, SW_HIDE);
+    } else if (!cfg.automatic && current.target && current.selection.empty()) {
+        current.phase = Session::Ready;
+        current.deadline = GetTickCount64() + 15000;
+        toast("点击输入框粘贴 · Tab 收纳 · Esc 取消", 0);
+        return;
+    } else if (!current.target || !paste(text))
+        toast("已存入最近输入，未自动粘贴");
+    else
+        ShowWindow(hud, SW_HIDE);
+    current = Session{};
+}
+int voco_accept_draft(int id, const char* text, int proofread) {
+    if (id != current.id || current.phase != Session::Draft)
+        return 0;
+    current.draft = text;
+    if (proofread) {
+        current.phase = Session::Waiting;
+        return 1;
+    }
+    finish(current.draft);
+    return 0;
+}
+void voco_complete_ai_for_session(int id, const char* text, const char* error) {
+    if (id != current.id || current.phase != Session::Waiting)
+        return;
+    if (!*text) {
+        fail(*error ? error : "未能完成改写");
+        return;
+    }
+    finish(text);
+}
+void voco_complete_ai(const char* text, const char* err) {
+    voco_complete_ai_for_session(current.id, text, err);
+}
+void voco_complete_cloud_asr(int id, const char* text, const char* err) {
+    emit(CLOUD, text, err, id);
+}
+static string renderInstruction() {
+    if (current.mark || current.collect || !current.target)
+        return {};
+    string target = current.translation ? field(cfg.writing, "target") : "", style;
+    if (cfg.writing.contains("rules"))
+        for (auto& row : cfg.writing["rules"]) {
+            if (row.contains("kind") && row["kind"] == 1 && field(row, "value") == current.bundle) {
+                if (!current.translation)
+                    target = field(row, "target");
+                style = field(row, "style");
+                break;
+            }
+        }
+    if (target.empty() && style.empty())
+        return {};
+    return "output:" + (target.empty() ? "Keep the original language" : "Translate into " + target) +
+           ". Style: " + (style.empty() ? "natural" : style) + ".";
+}
+static void onResult(Event e) {
+    if (current.id != e.id)
+        return;
+    if (e.kind == ANSWER) {
+        voco_complete_ai_for_session(e.id, e.a.c_str(), e.b.c_str());
+        return;
+    }
+    if (current.phase != Session::Decoding)
+        return;
+    if (e.a.empty()) {
+        fail(e.b.empty() ? "未识别到语音" : e.b);
+        return;
+    }
+    current.raw = e.a;
+    current.deadline = GetTickCount64() + 45000;
+    auto instruction = renderInstruction();
+    if (!current.selection.empty()) {
+        current.phase = Session::Waiting;
+        emit(VOCO_EV_AI_REQUEST, e.a, current.selection, e.id);
+    } else if (!instruction.empty()) {
+        current.phase = Session::Waiting;
+        emit(VOCO_EV_RENDER, e.a, instruction, e.id);
+    } else {
+        current.phase = Session::Draft;
+        emit(VOCO_EV_PREPARE, applyRules(e.a), current.bundle, e.id);
+    }
+}

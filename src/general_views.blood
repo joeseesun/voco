@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
+// [OUTPUT]: 按平台显示版本和录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -46,12 +46,16 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 divider(p, mut v, "sd1")
                 toggle_row(p, mut v, "aa_row", "根据应用调整文字", "聊天、写文档或写代码时，使用不同的标点和润色方式", s.cfg.app_aware, .ToggleAppAware)
                 divider(p, mut v, "sd2")
-                toggle_row(p, mut v, "hp_row", "触控板振动提示", "", s.cfg.haptics_enabled, .ToggleHaptics)
-                divider(p, mut v, "sd3")
+                if s.platform is .Mac {
+                    toggle_row(p, mut v, "hp_row", "触控板振动提示", "", s.cfg.haptics_enabled, .ToggleHaptics)
+                    divider(p, mut v, "sd3")
+                }
                 toggle_row(p, mut v, "snd_row", "听写提示音", "", s.cfg.sound_enabled, .ToggleSound)
                 if s.cfg.sound_enabled { sound_options(p, s, mut v) }
-                divider(p, mut v, "sd4")
-                toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
+                if s.platform is .Mac {
+                    divider(p, mut v, "sd4")
+                    toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
+                }
             }
         }
 
@@ -202,7 +206,7 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.row("ab_trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 draw_wordmark(p, s, mut v, "ab_name", 25.0)
                 v.row("ab_ver_b", ui.Box { w: .Hug, h: .Hug, style: ver_pill }) { mut v =>
-                    v.text("ab_ver", "v1.1.0", mut_st)
+                    v.text("ab_ver", if s.platform is .Windows { "v1.1.1" } else { "v1.1.0" }, mut_st)
                 }
             }
             v.text("ab_desc", "语音输入、翻译与朗读", sec_st)

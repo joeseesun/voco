@@ -1,0 +1,68 @@
+# [INPUT]: 从固定版本的发行包读取 Blood 和 Sherpa ONNX。
+# [OUTPUT]: 生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
+# [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+Set-Location "$PSScriptRoot/.."
+$build = Join-Path $PWD 'build/win'
+New-Item $build -ItemType Directory -Force | Out-Null
+function Get-VerifiedFile($url,$file,$sha) {
+    if (!(Test-Path $file)) { curl.exe -fsSL --retry 3 -o $file $url }
+    if ((Get-FileHash $file).Hash -ne $sha) { throw "Wrong SHA256 for $file" }
+}
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+Get-VerifiedFile 'https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip' "$build/blood.zip" 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
+tar -xf "$build/blood.zip" -C $build
+$blood = (Get-ChildItem $build -Filter blood.exe -Recurse | Select-Object -First 1).FullName
+& $blood --version
+$lib = 'sherpa-onnx-v1.13.3-win-x64-shared-MD-Release-no-tts-lib'
+Get-VerifiedFile "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/$lib.tar.bz2" "$build/sdk.tbz" '89dd130647641b3ff11c15f78e2d0f40a7fcbe67e65ec7c41c4a7a420e8e397d'
+tar -xf "$build/sdk.tbz" -C $build
+& $blood pkg fetch
+& $blood load --stage-only .
+& $blood check
+Copy-Item "$build/$lib/lib/*.lib" $build -Force
+Get-VerifiedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp" "$build/json.hpp" "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+cl.exe /nologo /c /O2 /utf-8 /EHsc /std:c++17 /MD "/I$build" Native/windows/voco.cpp "/Fo$build/voco.obj"
+lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj"
+Copy-Item "$build/$lib/lib/*.dll" $build -Force
+& $blood build voco.main -o "$build/Voco.exe"
+dumpbin /dependents "$build/Voco.exe"
+& $blood test
+& $blood lint
+editbin /subsystem:windows "$build/Voco.exe"
+$pack = "$build/staging"
+New-Item $pack -ItemType Directory -Force | Out-Null
+Copy-Item "$build/Voco.exe","$build/sherpa-onnx-c-api.dll","$build/onnxruntime*.dll","assets/*.ico",LICENSE $pack -Force
+$crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+if (!$crt) { throw 'Missing x64 Visual C++ redistributable' }
+Copy-Item "$($crt.FullName)/*.dll" $pack -Force
+Copy-Item Native/Notices $pack -Recurse -Force
+New-Item "$pack/assets" -ItemType Directory -Force | Out-Null
+Copy-Item assets/icons,assets/sounds "$pack/assets" -Recurse -Force
+Copy-Item assets/*-256.png "$pack/assets" -Force
+$archive = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
+Get-VerifiedFile "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive.tar.bz2" "$build/model.tbz" '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e'
+tar -xf "$build/model.tbz" -C $build "$archive/model.int8.onnx" "$archive/tokens.txt" "$archive/test_wavs"
+Copy-Item "$build/$archive/model.int8.onnx","$build/$archive/tokens.txt" $pack -Force
+if ((Get-FileHash "$pack/model.int8.onnx").Hash -ne 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51' -or
+    (Get-FileHash "$pack/tokens.txt").Hash -ne 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc') { throw 'Wrong SenseVoice model' }
+if ($env:GITHUB_ACTIONS) {
+    Copy-Item "$build/$lib/lib/*.dll" "$build/$archive" -Force
+    cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$build/$archive/check.exe" /link "/LIBPATH:$build" sherpa-onnx-c-api.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
+    & "$build/$archive/check.exe" "$build/$archive/test_wavs"
+    if (Test-Path "$pack/check.exe") { throw "Test executable in staging" }
+}
+$iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+    choco install innosetup --version=6.4.3 --yes --no-progress
+}
+if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
+& $iscc /Qp packaging/windows.iss
+$installer = Get-Item "$build/release/Voco-1.1.1-windows-x64.exe"
+$sha = (Get-FileHash $installer).Hash.ToLower()
+"$sha  $($installer.Name)" | Tee-Object -FilePath "$installer.sha256"
+if ($env:GITHUB_ACTIONS) { & ./tests/install-windows.ps1 $installer.FullName $build }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前键位、写作开关、听写去向和平台。
-// [OUTPUT]: 首启只放三项。完整教程从选中改写开始，包含最近输入多选导出、收纳篮移位与原位唤出。
+// [OUTPUT]: Windows 教程按托盘和实际支持的快捷键筛选。首启只放三项。完整教程从选中改写开始，包含最近输入多选导出、收纳篮移位与原位唤出。
 // [POS]: 示例只使用固定文案。真实录音、历史和密钥不进入教程。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -77,7 +77,7 @@ fn common_lessons(s: voco.AppState) -> Vec<Lesson> {
 // ==== 选文和指令只用于演示。使用普通听写键，区别于快捷键翻译预览 ====
 fn rewrite_lessons(s: voco.AppState) -> Vec<Lesson> {
     let trigger = voco.current_trigger(s.cfg.hotkey_trigger, s.platform)
-    let key = if !(trigger is .Off) { trigger.label(s.platform) }
+    let key = if s.platform is .Windows { if s.writing.edit { "Ctrl + Alt + E" } else { "先开启选中改写" } } else if !(trigger is .Off) { trigger.label(s.platform) }
         else if s.cfg.quick_button == "middle" { "鼠标中键" }
         else if s.cfg.quick_button == "side" { "鼠标侧键" }
         else if s.cfg.hold_preset_ms > 0 { "鼠标左键" }
@@ -98,6 +98,49 @@ fn writing_key(s: voco.AppState, key: str, enabled: bool) -> str {
 fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
     let mac = s.platform is .Mac
     let dictation = voco.current_trigger(s.cfg.hotkey_trigger, s.platform)
+    if !mac {
+        match group {
+            1 => return [
+                keyboard_lesson(s,false),mouse_lesson(s),mark_lesson(s),
+                lesson("临时收纳","先留下这一句",.Save,"Tab","听写中或等待点击时","在托盘打开收纳篮")
+            ]
+            3 => return [
+                mark_lesson(s),
+                lesson("移动","拖动标注到目标位置",.Menu,"按住标注","拖到空白处","松开定位"),
+                lesson("复制","右键点标注",.Menu,"标注文字","复制标注","按 Ctrl + V 粘贴"),
+                lesson("删除","移除一条标注",.Menu,"右键标注","删除标注","最近输入仍保留"),
+                lesson("清屏","清空全部标注",.Clear,"右键标注","清空所有标注","收纳篮仍保留")
+            ]
+            4 => return [
+                lesson("收纳篮","右键点系统托盘的 V",.Menu,"收纳篮","连续收纳","每句都存到本机"),
+                lesson("合并复制","按收纳顺序合成一段",.Copy,"复制全部","多条之间空一行","按 Ctrl + V 粘贴"),
+                lesson("移除","从收纳篮删除一句",.Menu,"收纳篮","选择条目","删除")
+            ]
+            5 => return [
+                lesson("开启快捷键","先选择 AI 服务",.Menu,"输入方式","写作快捷键","启用翻译或改写会发送文字给所选服务"),
+                lesson("翻译输入","按一次开始，再按一次翻译",.Change,"Ctrl + Alt + T","明天见。","See you tomorrow."),
+                lesson("重贴","按键后点击输入框",.Change,"Ctrl + Alt + V","上一句","明天见。")
+            ]
+            7 => return [
+                lesson("朗读","没有选文时读最近一句",.Speak,"Alt + R","选中一段文字","再按一次停止"),
+                lesson("语速","使用 Windows 默认音色",.Menu,"朗读","选择语速","试听")
+            ]
+            8 => return [
+                lesson("离线识别","SenseVoice 随安装包提供",.Menu,"语音识别","离线识别","不需要联网"),
+                lesson("云端识别","录音会发给所选服务",.Menu,"语音识别","云端识别","保存并启用"),
+                lesson("常用词","用逗号分隔",.Menu,"语音识别","GitHub, 维可=>Voco","保存常用词")
+            ]
+            9 => return [
+                lesson("添加服务","为翻译和改写选择 AI",.Menu,"AI 模型","添加服务","填写密钥和模型"),
+                lesson("测试连接","确认模型可用",.Menu,"AI 服务","获取模型列表，测试连接","保存并设为默认")
+            ]
+            11 => return [
+                lesson("系统托盘","关闭窗口后仍可听写",.Menu,"右键点托盘里的 V","暂停或启用听写","单击图标回到设置"),
+                lesson("开机启动","登录后自动准备听写",.Switch,"通用","开机时自动启动 Voco","打开开关")
+            ]
+            _ => ()
+        }
+    }
     match group {
         0 => rewrite_lessons(s)
         1 => common_lessons(s)
@@ -175,8 +218,8 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
             lesson("找回文字", "记录满四条后可以搜索", .Menu, "最近输入", "搜索输入记录…", "复制或存入收纳篮"),
             lesson("复制原文", "找回整理前的说法", .Menu, "最近输入", "复制识别原文", "原文有差异时出现"),
             lesson("再次处理", "对最近一句继续操作", .Menu, "最近输入", "润色、翻译或朗读", "有录音时可重新识别"),
-            lesson("识别失败", "不用再说一遍", .Menu, "最近输入", "重试最近一段", "成功后点输入框粘贴"),
-            lesson("逐段重试", "选择未识别的录音", .Menu, if mac { "菜单栏 · V" } else { "最近输入" },if mac { "待重识别" } else { "重试最近一段" },if mac { "按时间选择一段重试" } else { "点输入框粘贴" }),
+            lesson("识别失败", "不用再说一遍", .Menu, "最近输入", "重试最近一段", if mac { "成功后点输入框粘贴" } else { "成功后可复制终稿" }),
+            lesson("逐段重试", "选择未识别的录音", .Menu, if mac { "菜单栏 · V" } else { "最近输入" },if mac { "待重识别" } else { "重试最近一段" },if mac { "按时间选择一段重试" } else { "成功后可复制终稿" }),
             lesson("多选导出", "导出勾选的完整终稿", .Menu, "最近输入", "多选导出", "全选或勾选后导出 Markdown 或 PDF"),
             lesson("本地保存", "默认退出时清除最近输入", .Switch, "通用", "本地保存输入记录", "点「打开文件夹」查看记录和录音"),
             lesson("清空记录", "清除输入和待重试录音", .Menu, "最近输入", "清空", "确认清空，不影响收纳篮")

@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、配置、窗口资源和平台服务。
-// [OUTPUT]: 装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [OUTPUT]: 按 Windows 能力初始化快捷键和系统朗读。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -224,6 +224,34 @@ fn initial_theme_from_args(default_theme: str) -> str needs { std.sys.Env } {
     if default_theme == "dark" { "dark" } else { "light" }
 }
 
+fn windows_settings(mut cfg: voco.config.AppConfig) {
+    if cfg.hotkey_trigger == "right_option" { cfg.hotkey_trigger = "right_control" }
+    if cfg.annotation_hotkey == "left_option" { cfg.annotation_hotkey = "off" }
+    if cfg.read_hotkey != "off" { cfg.read_hotkey = "Alt + R" }
+    cfg.tts_engine = "windows"
+    cfg.tts_voice = "system"
+    cfg.tts_model = ""
+    cfg.tts_base_url = ""
+    cfg.local_asr_id = "sensevoice-builtin"
+    cfg.local_asr_engine = "sensevoice-onnx"
+    cfg.local_asr_path = ""
+    cfg.haptics_enabled = false
+    cfg.mute_during_record = false
+    cfg.auto_learn = false
+}
+
+test "Windows 首次默认右 Ctrl，保留自选按键和关闭朗读" {
+    let cfg = voco.config.default_config()
+    windows_settings(mut cfg)
+    assert(cfg.hotkey_trigger == "right_control" && cfg.annotation_hotkey == "off")
+    assert(cfg.tts_engine == "windows" && cfg.read_hotkey == "Alt + R")
+    cfg.hotkey_trigger = "off"
+    cfg.annotation_hotkey = "left_control"
+    cfg.read_hotkey = "off"
+    windows_settings(mut cfg)
+    assert(cfg.hotkey_trigger == "off" && cfg.annotation_hotkey == "left_control" && cfg.read_hotkey == "off")
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
         let cfg = voco.config.load()
@@ -243,11 +271,14 @@ pub fn main() -> u8 {
         defer sh.close()
         let res_dir = voco.bridge.resource_dir()
         let has_neutts = try { std.sys.Fs.exists("${res_dir}/../Frameworks/libneutts.dylib")? } catch { std.sys.IoError { .. } => false }
-        select_bundled_voice(mut cfg, has_neutts)
+        let windows = voco.bridge.VocoMac.ping() == 0
+        if windows { windows_settings(mut cfg) }
+        else { select_bundled_voice(mut cfg, has_neutts) }
         // 首次配置跟随包内引擎。启动参数不写回磁盘。
         if !existing {
             let defaults = voco.config.default_config()
-            select_bundled_voice(mut defaults, has_neutts)
+            if windows { windows_settings(mut defaults) }
+            else { select_bundled_voice(mut defaults, has_neutts) }
             let _ = voco.config.save(defaults)
         }
         let imgs = VocoImages {
@@ -268,10 +299,11 @@ pub fn main() -> u8 {
         let start_pv = initial_provider_view_from_args()
         let start_exp_ag = initial_expand_agent_from_args()
         let state = AppState {
+            platform: if windows { .Windows } else { .Mac }
             has_neutts
             guide
             tab: start_tab
-            model_tab: start_model_tab
+            model_tab: if windows { .Api } else { start_model_tab }
             provider_view_mode: start_pv
             expanded_agent_idx: start_exp_ag
             cfg: move cfg

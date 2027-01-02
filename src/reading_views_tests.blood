@@ -1,5 +1,5 @@
 // [INPUT]: 使用设置窗口、FakeShell 和 Tape。覆盖两种平台与主题。
-// [OUTPUT]: 检查密钥状态、移除确认、服务商菜单与音色布局。
+// [OUTPUT]: Windows 核验系统试听与关闭快捷键。检查密钥状态、移除确认、服务商菜单与音色布局。
 // [POS]: 只捕获界面消息。测试不读取钥匙串，不发起合成。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -73,7 +73,7 @@ test "朗读音色等宽、末行不拉伸，音色与语速点击命中" {
     let engines = voco.presets.tts_presets()
     for i in 0..engines.len() {
         s.selected_tts_idx = i
-        s.platform = if i % 2 == 0 { .Windows } else { .Mac }
+        s.platform = .Mac
         s.cfg.theme = if i % 2 == 0 { "dark" } else { "light" }
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, text, draw)
@@ -128,7 +128,7 @@ test "已保存密钥不显示空框，取消丢弃草稿，移除需确认，�
     let _ = click_reading(back).run_with(mut scene, mut s, mut shell, text, draw, reading_event)
     assert(s.tts_key_mode is .View && s.tts_key_source is .Saved)
     s.cfg.theme = "dark"
-    s.platform = .Windows
+    s.platform = .Mac
     s.edit_tts_voice = "tide"
     for i in 0..2u64 {
         s.tts_key_source = if i == 0 { .Model } else { .Recognition }
@@ -141,4 +141,16 @@ test "已保存密钥不显示空框，取消丢弃草稿，移除需确认，�
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, text, draw)
     assert(scene.rect_of(row) is .None && scene.rect_of(edit.child("tts_key")) is .Some(_))
+}
+
+test "Windows 朗读页只显示系统音色与按键" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
+    let s = voco.AppState { tab: .ReadAloud, platform: .Windows }
+    let row = ui.key("root").child("pane").child(tab_name(.ReadAloud)).child("body_inner").child("voice").child("windows_read")
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(row.child("preview")) is .Some(_))
+    assert(scene.rect_of(row.child("key").child("disable")) is .Some(_))
+    assert(scene.rect_of(reading_form()) is .None)
 }

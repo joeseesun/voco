@@ -1,0 +1,37 @@
+# [INPUT]: 读取锁定的 Blood 包和 Windows 构建脚本。
+# [OUTPUT]: 在 x64 SDK 下编译、测试和封装。
+# [POS]: 仅生成候选包，正式发布另行核对摘要。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feat/windows-*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BLOOD_CPU: x86-64
+      BLOOD_UI_FORCE_WARP: '1'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and verify
+        run: ./packaging/windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-evidence
+          path: build/win/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: build/win/release/*
+          if-no-files-found: error
+          compression-level: 0

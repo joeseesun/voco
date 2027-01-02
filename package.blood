@@ -1,5 +1,7 @@
 Package {
     name: "voco"
+    version: "1.1.1"
+    windows: Windows { icon: "assets/Voco.ico", product: "Voco", description: "Voco 语音输入", company: "Qiaomu" }
     src: "src"
     entry: "voco.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -10,6 +12,10 @@ Package {
     ]
     ffi: .Some { value: Ffi {
         symbols: ["voco_*"]
+        windows: Link {
+            libs: ["voco-win", "sherpa-onnx-c-api", "winmm", "shell32", "advapi32", "winhttp", "crypt32", "uiautomationcore", "comdlg32", "windowscodecs", "comctl32", "sapi", "uuid", "ole32", "oleaut32", "user32", "gdi32", "dwmapi"]
+            lib_dirs: ["build/win"]
+        }
         macos: Link {
             c_sources: ["Native/voco_mac.m", "Native/voco_asr.c", "Native/voco_shelf.m", "Native/voco_annotations.m"]
             include_dirs: ["native", "Native", "Native/tinyasr/include"]

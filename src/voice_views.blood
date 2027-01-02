@@ -1,11 +1,11 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: Windows 使用系统音色与 Alt + R。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
 
 fn read_shortcut_hint(s: voco.AppState) -> str {
-    if s.platform is .Windows { return "要朗读上次输入的文字，请到「最近输入」点「朗读」。" }
+    if s.platform is .Windows { return "按 Alt + R 朗读选中文字。没有选区时，朗读最近输入。" }
     if !s.read_key_status.is_empty() { return s.read_key_status.clone() }
     if s.read_recording { return "按下组合键或 F1–F20 即可保存。按 Esc 取消。" }
     if !s.has_ax { return "请在系统设置中允许 Voco 使用辅助功能，才能用快捷键朗读。" }
@@ -169,7 +169,24 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     toggle_row(p, mut v, "pf_cloud", "用 AI 调整标点", punctuation_hint, s.cfg.asr_proofread, .ToggleAsrProofread)
                 }
             }
-            draw_dictionary(p, s, mut v)
+            if s.platform is .Mac { draw_dictionary(p, s, mut v) }
+        } else if s.platform is .Windows {
+            v.col("windows_read", ui.Box { w: .Fill, gap: 12.0, style: card_st }) { mut v =>
+                v.text("system", "Windows 系统朗读", lbl_st)
+                v.text("local", "使用系统默认音色，文字留在本机。", sec_st)
+                divider(p, mut v, "key_line")
+                v.row("key", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("label", "朗读快捷键", lbl_st)
+                    v.spacer("gap", .Fill, .Fixed(1.0))
+                    if s.cfg.read_hotkey == "off" { ghost_btn(p, mut v, "enable", "开启 Alt + R", .ResetReadKey) }
+                    else { ghost_btn(p, mut v, "disable", "关闭 Alt + R", .DisableReadKey) }
+                }
+                if s.cfg.read_hotkey != "off" { v.text("hint", read_shortcut_hint(s), sec_st) }
+                tts_speed(p, mut v, s.cfg.tts_rate)
+                if s.speaking { quiet_btn(p, mut v, "stop", "停止", .StopReading) }
+                else { primary_btn(p, mut v, "preview", "试听", .PickTtsVoice(0)) }
+                if !s.tts_status.is_empty() { v.text("status", s.tts_status, mut_st) }
+            }
         } else {
             let engines = voco.presets.tts_presets()
             let cur = engines[s.selected_tts_idx]
@@ -378,7 +395,7 @@ fn draw_dictionary(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
 }
 
 fn apple_fallback(s: voco.AppState) -> bool {
-    !s.sv_ready && s.cfg.asr_mode == "local" && s.cfg.local_asr_id == "sensevoice-builtin"
+    s.platform is .Mac && !s.sv_ready && s.cfg.asr_mode == "local" && s.cfg.local_asr_id == "sensevoice-builtin"
 }
 
 fn draw_sensevoice_progress(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
