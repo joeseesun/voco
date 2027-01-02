@@ -1,5 +1,5 @@
 // [INPUT]: 读取识别草稿、生效服务和下载进度。调用 reading_views 绘制朗读选项。
-// [OUTPUT]: 提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
+// [OUTPUT]: 共用录音设置的终稿排版开关。提供纠错词对页入口。说明暂停学习保留手动词对。Windows 提供系统音色、云端服务和自定义快捷键。按包内库展示音色。折叠次要离线模型，保留当前听写与下载操作。按平台说明朗读快捷键。显示 SenseVoice 下载与临时听写状态。绘制自动学习、识别、可选 AI 精校和朗读页。密钥按来源显示，编辑时遮蔽输入。
 // [POS]: 依据 AppTab 选择识别或合成配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -44,9 +44,6 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
     let is_dark = s.cfg.theme == "dark"
     v.col("voice", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         if s.tab is .Voice {
-            let punctuation_hint = if s.cfg.default_provider.starts_with("cli-") {
-                "当前使用本机工具。请先到「AI 模型」选择 AI 服务。"
-            } else { "把较长的听写文字发给所选 AI 服务，自动断句、加标点" }
             let is_cloud = s.browsing_cloud || s.cfg.asr_mode == "cloud"
             v.row("asr_modes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                 mode_card(p, mut v, "am_loc", s.icons.hard_drive.pick(is_dark), "离线", "离线识别", "在这台电脑上识别语音", !is_cloud, .SetAsrModeCloud(false))
@@ -153,7 +150,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                             }
                         }
                         divider(p, mut v, "vd1")
-                        toggle_row(p, mut v, "pf_row", "用 AI 调整标点", punctuation_hint, s.cfg.asr_proofread, .ToggleAsrProofread)
+                        final_layout_toggle(p,s,mut v,"pf_row")
                         v.row("voc_act", ui.Box { w: .Fill, align: .Center }) { mut v =>
                             if !s.asr_status.is_empty() {
                                 let ast = st_status(p, mut v, s.asr_status)
@@ -167,7 +164,7 @@ fn draw_voice_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             } else {
                 cloud_asr_panel(p, s, mut v)
                 v.col("cloud_cleanup", ui.Box { w: .Fill, style: grp_st }) { mut v =>
-                    toggle_row(p, mut v, "pf_cloud", "用 AI 调整标点", punctuation_hint, s.cfg.asr_proofread, .ToggleAsrProofread)
+                    final_layout_toggle(p,s,mut v,"pf_cloud")
                 }
             }
             draw_dictionary(p, s, mut v)

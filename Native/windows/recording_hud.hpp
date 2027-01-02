@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前会话、WinMM 端点和窗口客户区。
-// [OUTPUT]: 录音时显示设备菜单与三行预览。主动展开时支持回看和继续跟随。
+// [OUTPUT]: 超过八行后自动跟随。滚轮和拖动共用首行位置。
 // [POS]: 仅录音阶段由 desktop.hpp 转发窗口消息。正文不进入窗口标题。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static int captionLines;
@@ -7,23 +7,38 @@ static bool choosingInput;
 static RECT deviceRect(RECT box) {
     return {box.right-193,box.top,box.right,box.top+28};
 }
-static RECT expandRect(RECT box) {
-    return {box.right-249,box.top,box.right-193,box.top+28};
-}
-static RECT followRect(RECT box) {
-    return {box.right-113,box.bottom-28,box.right,box.bottom};
-}
 static void followCaption(int count) {
     captionLines = count;
-    if (count <= 3) current.expanded = false;
-    int bottom = max(0,count-(current.expanded ? 8 : 3));
-    if (!current.expanded || current.firstLine >= bottom) current.reviewing = false;
+    int bottom = max(0,count-8);
+    if (current.firstLine>=bottom) current.reviewing = false;
     if (!current.reviewing) current.firstLine = bottom;
 }
+static RECT captionTrack(RECT box) {
+    if (captionLines<=8) return {};
+    return {box.right-3,box.top+33,box.right+10,box.bottom};
+}
+static RECT captionThumb(RECT box) {
+    auto track = captionTrack(box);
+    LONG height = track.bottom-track.top;
+    if (height<=0) return {};
+    LONG size = min(height,max(22L,height*8/captionLines));
+    LONG top = track.top+MulDiv(current.firstLine,height-size,captionLines-8);
+    return {track.left+5,top,track.left+9,top+size};
+}
 static bool hudHit(RECT box, POINT point) {
-    auto device = deviceRect(box), expand = expandRect(box);
-    return PtInRect(&device,point) || (captionLines>3 && PtInRect(&expand,point)) ||
-           (current.expanded && point.y >= device.bottom && PtInRect(&box,point));
+    auto device = deviceRect(box), track = captionTrack(box);
+    return PtInRect(&device,point) || PtInRect(&track,point) ||
+           (captionLines>8 && point.y>=device.bottom && PtInRect(&box,point));
+}
+static void dragCaption(RECT box, LONG y) {
+    auto track = captionTrack(box), thumb = captionThumb(box);
+    LONG travel = track.bottom-track.top-(thumb.bottom-thumb.top);
+    if (travel<=0) return;
+    LONG offset = clamp(y-track.top-current.thumbOffset,0L,travel);
+    current.firstLine = MulDiv(offset,captionLines-8,travel);
+    current.reviewing = true;
+    followCaption(captionLines);
+    if (hud) InvalidateRect(hud,nullptr,FALSE);
 }
 // ==== HTTRANSPARENT 只保证同线程穿透。跨应用时按命中区域切换分层窗口样式 ====
 static void refreshRecordingHit() {
@@ -36,7 +51,7 @@ static void refreshRecordingHit() {
         ScreenToClient(hud,&point);
         GetClientRect(hud,&box);
         InflateRect(&box,-12,-8);
-        pass = !hudHit(box,point);
+        pass = !current.draggingScroll && !hudHit(box,point);
     }
     auto style = GetWindowLongPtrW(hud,GWL_EXSTYLE);
     if (pass == bool(style & WS_EX_TRANSPARENT)) return;
@@ -60,16 +75,6 @@ static void inputPopup(HWND window, RECT device) {
     else if (command > inputBase && command-inputBase <= inputs.size())
         switchRecordingInput(inputs[command-inputBase-1],id);
 }
-static void recordingClick(HWND window, RECT box, POINT point) {
-    auto device = deviceRect(box), expand = expandRect(box), follow = followRect(box);
-    if (PtInRect(&device,point)) { inputPopup(window,device); return; }
-    if (captionLines>3 && PtInRect(&expand,point))
-        current.expanded = !current.expanded;
-    else if (!current.reviewing || !PtInRect(&follow,point)) return;
-    current.reviewing = false;
-    current.wheel = 0;
-    toast(current.recordingTitle,0);
-}
 static void recordingWheel(int amount) {
     current.wheel += amount;
     int lines = current.wheel / WHEEL_DELTA;
@@ -84,38 +89,33 @@ static int recordingText(HDC dc, RECT box, bool paint) {
     TEXTMETRICW metrics{};
     GetTextMetricsW(dc, &metrics);
     int line = max(1,int(metrics.tmHeight));
-    auto device = deviceRect(box), expand = expandRect(box);
+    auto device = deviceRect(box);
     auto body = livePreview ? wide(current.caption) : wstring{};
     RECT rect{box.left,device.bottom+5,box.right,device.bottom+5};
     int flags = DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL;
     int total = body.empty() ? 0 : DrawTextW(dc,body.c_str(),-1,&rect,flags|DT_CALCRECT);
     followCaption((total+line-1)/line);
-    int height = min(total,(current.expanded ? 8 : 3)*line);
+    int height = min(total,8*line);
     if (paint) {
         UINT label = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-        RECT title{box.left,box.top,captionLines>3 ? expand.left : device.left,device.bottom};
-        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音"
-                     : wide(current.recordingTitle.substr(0,captionLines>3 ? current.recordingTitle.find(" · ") : string::npos));
+        RECT title{box.left,box.top,device.left,device.bottom};
+        auto message = warming ? L"正在切换…" : current.inputErrorUntil ? L"未切换 · 继续录音" : wide(current.recordingTitle);
         DrawTextW(dc,message.c_str(),-1,&title,label);
         SetTextColor(dc,RGB(198,198,202));
-        if (captionLines>3)
-            DrawTextW(dc,current.expanded ? L"收起" : L"展开",-1,&expand,label|DT_CENTER);
+        if (captionLines>8) {
+            RECT thumb = captionThumb(box);
+            auto brush = CreateSolidBrush(current.reviewing ? RGB(176,176,180) : RGB(112,112,116));
+            FillRect(dc,&thumb,brush);
+            DeleteObject(brush);
+        }
         DrawTextW(dc,L"⌄",-1,&device,label|DT_RIGHT);
         device.right -= 21;
         DrawTextW(dc,wide(activeMic).c_str(),-1,&device,label|DT_RIGHT);
-        if (current.expanded) {
-            auto footer = followRect(box);
-            DrawTextW(dc,current.reviewing ? L"回到最新 ↓" : L"自动跟随",-1,&footer,label|DT_RIGHT);
-            footer.left = box.left;
-            auto range = to_wstring(current.firstLine+1)+L"–"+
-                to_wstring(min(captionLines,current.firstLine+8))+L" / "+to_wstring(captionLines)+L" 行";
-            DrawTextW(dc,range.c_str(),-1,&footer,label);
-        }
         rect.right = box.right;
         IntersectClipRect(dc,rect.left,rect.top,rect.right,rect.top+height);
         OffsetRect(&rect,0,-current.firstLine*line);
         SetTextColor(dc,RGB(250,250,250));
         DrawTextW(dc,body.c_str(),-1,&rect,flags);
     }
-    return height ? height+6+(current.expanded ? 31 : 0) : 0;
+    return height ? height+6 : 0;
 }

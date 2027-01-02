@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 验证列表符号、序号和原文校验。校验可保存的短词。验证删除最新记录后磁盘和重试队列。核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -37,6 +37,14 @@ static void testCleanup(void) {
     assert(!voco_safe_proofread(@"预算 500 元",@"预算 50 元"));
     assert(!voco_safe_proofread(@"我要去",@"我不要去"));
     assert(!voco_safe_proofread(@"改一个字",@"好的，我已经帮你改好了。"));
+    assert(voco_safe_proofread(@"要做两件事检查声音测试字幕",@"要做两件事：\n• 检查声音\n• 测试字幕"));
+    assert(voco_safe_proofread(@"先开机再录音",@"1. 先开机\n2. 再录音"));
+    assert(voco_safe_proofread(@"keep these words together",@"Keep these words together")==NO);
+    assert(voco_safe_proofread(@"one thing another thing",@"• one thing\n• another thing"));
+    assert(!voco_safe_proofread(@"不换行，下一条也保留",@"不\n• 也保留"));
+    assert(!voco_safe_proofread(@"先试试再决定",@"1. 先试试\n3. 再决定"));
+    assert(!voco_safe_proofread(@"保留 20 元，不要退款",@"• 保留 2 元\n• 不要退款"));
+    assert(!voco_safe_proofread(@"列表里有 1.0 和 2.0",@"列表里有 10 和 20"));
     puts("OK: corrections, repetition, lists, negation, quotation, amounts and version guards");
 }
 
@@ -83,6 +91,19 @@ static void testDraftBridge(void) {
     pump(4.15);
     checkDelivery(VOCO_EV_TRANSCRIPT,@"等不到模型也不能丢");
     assert(s.ready);
+    [s takeReadyText];
+    [s startOutputSession];
+    s.finishing = YES;
+    s.sessionId++;
+    NSString *spoken = @"本周的安排确认选题整理素材";
+    NSString *layout = @"本周的安排：\n• 确认选题\n• 整理素材";
+    [s finalizeTranscript:spoken fallback:nil];
+    checkDelivery(VOCO_EV_PREPARE,spoken);
+    assert(voco_accept_draft((int32_t)s.sessionId,spoken.UTF8String,1));
+    voco_complete_ai_for_session((int32_t)s.sessionId,layout.UTF8String,NULL);
+    pump(.05);
+    assert(voco_poll_event(final,512,original,512,&value)==VOCO_EV_TRANSCRIPT);
+    assert([s.pendingReadyText isEqual:layout] && [@(final) isEqual:layout] && [@(original) isEqual:spoken]);
     [s takeReadyText];
     g_native = nil;
     puts("OK: delivery matches history, unsafe AI rejected, stale response ignored, timeout fallback");

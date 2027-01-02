@@ -1,0 +1,68 @@
+// [INPUT]: 普通听写的本地稿与模型候选稿，均为 UTF-8。
+// [OUTPUT]: 仅放行标点、断行和新增列表标记。按原顺序核对正文。
+// [POS]: Mac 与 Windows 终稿共用。只比较，不修改交付文字。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+#pragma once
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+static inline int voco_ascii_word(unsigned char c) {
+    return (c>='0' && c<='9') || (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_';
+}
+
+// ==== 只在候选行首识别新增标记。原文里的数字和符号必须保留 ====
+static inline int voco_layout_key(const char *s, char *out, int lists) {
+    int lineStart=1, space=0, bullets=0, number=0;
+    size_t n=0;
+    while (*s) {
+        if (*s==' ' || *s=='\t' || *s=='\n' || *s=='\r') {
+            if (*s=='\n' || *s=='\r') lineStart=1;
+            space=1;
+            s++;
+            continue;
+        }
+        if (lineStart && lists) {
+            char marker[24];
+            int len=snprintf(marker,sizeof(marker),"%d. ",number+1);
+            if (!strncmp(s,"• ",4) || !strncmp(s,"- ",2)) {
+                bullets++;
+                s+=(*s=='-' ? 2 : 4);
+            } else if (len>0 && !strncmp(s,marker,(size_t)len)) {
+                number++;
+                s+=len;
+            }
+            if (!*s || *s=='\n' || *s=='\r') return 0;
+        }
+        lineStart=0;
+        if ((unsigned char)*s>=0x80 && s[1] && s[2]) {
+            const char *marks="，。！？、；：";
+            const char *m=marks;
+            while (*m && memcmp(s,m,3)) m+=3;
+            if (*m) { s+=3; continue; }
+        }
+        if (strchr(".,!?;:",*s) && (!s[1] || strchr(" \t\r\n",s[1])) &&
+            (!n || !strchr("0123456789",out[n-1]))) { s++; continue; }
+        if (space && n && voco_ascii_word(out[n-1]) && voco_ascii_word(*s)) out[n++]=' ';
+        space=0;
+        out[n++]=*s++;
+    }
+    out[n]=0;
+    return !lists || ((number==0 || number>=2) && (bullets==0 || bullets>=2) && number+bullets>=2);
+}
+
+static inline int voco_layout_matches(const char *local, const char *candidate) {
+    if (!local || !candidate || !*local || !*candidate || strstr(local,"://") ||
+        strchr(local,'`') || strstr(local,"--")) return 0;
+    size_t n=strlen(local), m=strlen(candidate);
+    if (n>65536 || m>n*2+32) return 0;
+    char *keys=(char *)malloc(n+m+2);
+    if (!keys) return 0;
+    char *other=keys+n+1;
+    voco_layout_key(local,keys,0);
+    voco_layout_key(candidate,other,0);
+    int ok=keys[0] && (!strcmp(keys,other) ||
+        (voco_layout_key(candidate,other,1) && !strcmp(keys,other)));
+    free(keys);
+    return ok;
+}

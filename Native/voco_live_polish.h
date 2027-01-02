@@ -1,5 +1,5 @@
 // [INPUT]: 录音条提供连续识别稿。Blood 只为当前片段组装文本请求。
-// [OUTPUT]: 拼接已润色前文、流式片段和新口述。取消或失败时保留原文。
+// [OUTPUT]: 相邻短片段共用上下文。稳定前文独立保留。拼接已润色前文、流式片段和新口述。取消或失败时保留原文。
 // [POS]: 主队列独占本句预览。与终稿、粘贴、历史和音频相互隔离。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -43,6 +43,7 @@ static NSString *voco_join_partial(NSString *raw, NSString *part) {
 @interface VocoLivePolish : VocoNoRedirect <NSURLSessionDataDelegate>
 @property(nonatomic,copy) void (^refresh)(void);
 @property(nonatomic,copy) NSString *raw,*source,*edited,*pending,*part;
+@property(nonatomic,copy) NSString *stableSource,*stableText;
 @property(nonatomic,strong) NSMutableData *wire;
 @property(nonatomic,strong) NSURLSession *connection;
 @property(nonatomic) int32_t ticket;
@@ -68,22 +69,37 @@ static NSString *voco_join_partial(NSString *raw, NSString *part) {
         self.changedAt = CACurrentMediaTime();
         self.raw = text;
         if (self.source.length && ![text hasPrefix:self.source]) {
-            self.source = self.edited = nil;
+            if (self.stableSource.length && ![text hasPrefix:self.stableSource]) {
+                self.stableSource = self.stableText = nil;
+            }
+            self.source = self.stableSource;
+            self.edited = self.stableText;
             [self cancel];
         }
-        if (self.ticket && ![[text substringFromIndex:self.source.length] hasPrefix:self.pending]) [self cancel];
+        if (self.ticket && ![[text substringFromIndex:self.stableSource.length] hasPrefix:self.pending]) [self cancel];
     }
-    if (!self.source.length && !self.part.length) return text;
-    NSString *tail = [text substringFromIndex:self.source.length+self.pending.length];
+    // 同一段重排期间保留旧排版和新口述，避免先退回原文再逐字重画。
+    if (!self.part.length || self.source.length>self.stableSource.length) {
+        if (!self.edited.length) return text;
+        return [self.edited stringByAppendingString:[text substringFromIndex:self.source.length]];
+    }
+    NSString *tail = [text substringFromIndex:self.stableSource.length+self.pending.length];
     NSString *live = voco_join_partial(self.pending,self.part);
     if ([self.pending hasPrefix:@" "] && ![live hasPrefix:@" "]) live = [@" " stringByAppendingString:live];
-    return [NSString stringWithFormat:@"%@%@%@",self.edited ?: @"",live ?: @"",tail];
+    return [NSString stringWithFormat:@"%@%@%@",self.stableText ?: @"",live ?: @"",tail];
 }
 - (void)tick:(double)now bundle:(NSString *)bid {
     if (self.ticket && now-self.startedAt > 9) [self fallback];
     if (self.unavailable || self.ticket || now<self.nextAt || self.raw.length<=self.source.length) return;
     NSString *tail = [self.raw substringFromIndex:self.source.length];
-    if (tail.length<6) return;
+    if (tail.length<6 && (!self.source.length || tail.length<2 || now-self.changedAt<0.8)) return;
+    // 保留短片段的上下文，下一次可一起判断是否成段、成列。长录音不反复回传全文。
+    NSUInteger overlap = self.source.length-self.stableSource.length;
+    if (overlap>=96 || tail.length+overlap>240) {
+        self.stableSource = self.source;
+        self.stableText = self.edited;
+        overlap = 0;
+    }
     // 停顿半秒后发送。连续说话时留出仍在变化的末尾，单次最多约 240 字。
     NSUInteger end = tail.length;
     if (now-self.changedAt<0.55) {
@@ -104,7 +120,7 @@ static NSString *voco_join_partial(NSString *raw, NSString *part) {
     static int32_t serial;
     serial = serial==INT32_MAX ? 1 : serial+1;
     self.ticket = serial;
-    self.pending = [tail substringToIndex:end];
+    self.pending = [self.raw substringWithRange:NSMakeRange(self.stableSource.length,overlap+end)];
     self.startedAt = now;
     self.nextAt = now+2.5;
     voco_push_event(VOCO_EV_LIVE_POLISH,self.pending.UTF8String,bid.UTF8String,self.ticket);
@@ -142,10 +158,10 @@ didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSe
         return;
     }
     NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    NSString *gap = self.edited.length && ([space characterIsMember:[self.pending characterAtIndex:0]] ||
-        [space characterIsMember:[self.source characterAtIndex:self.source.length-1]]) ? @" " : @"";
-    self.edited = [NSString stringWithFormat:@"%@%@%@",self.edited ?: @"",gap,value];
-    self.source = [self.raw substringToIndex:self.source.length+self.pending.length];
+    NSString *gap = self.stableText.length && ([space characterIsMember:[self.pending characterAtIndex:0]] ||
+        [space characterIsMember:[self.stableSource characterAtIndex:self.stableSource.length-1]]) ? @" " : @"";
+    self.edited = [NSString stringWithFormat:@"%@%@%@",self.stableText ?: @"",gap,value];
+    self.source = [self.raw substringToIndex:self.stableSource.length+self.pending.length];
     [self cancel];
     if (self.refresh) self.refresh();
 }

@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的修饰键和写作组合键、托盘和计时器。
-// [OUTPUT]: 按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
+// [OUTPUT]: 超过八行时转发滚轮和滑块拖动事件。按录音条命中区域转发设备选择和回看。设置与托盘复用设备菜单。录音浮窗分行绘制设备和字幕。按配置分发单按、长按、双击与标注截图。托盘提供重启更新。连接收纳篮、标注和播放控制。改写只接受当前选文，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
@@ -92,6 +92,7 @@ static bool paste(const string& text) {
 #include "annotations.hpp"
 #include "recording_hud.hpp"
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (w == hud && msg==WM_CAPTURECHANGED) current.draggingScroll=false;
     if (w == hud && current.phase == Session::Recording) {
         RECT box{};
         GetClientRect(w,&box);
@@ -101,8 +102,31 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             ScreenToClient(w,&p);
             return hudHit(box,p) ? HTCLIENT : HTTRANSPARENT;
         }
-        if (msg == WM_LBUTTONUP) { recordingClick(w,box,p); return 0; }
-        if (msg == WM_MOUSEWHEEL && current.expanded) {
+        if (msg==WM_LBUTTONDOWN) {
+            auto track=captionTrack(box);
+            if (PtInRect(&track,p)) {
+                auto thumb=captionThumb(box);
+                current.draggingScroll=true;
+                current.wheel=0;
+                current.thumbOffset=p.y>=thumb.top && p.y<thumb.bottom ? p.y-thumb.top : (thumb.bottom-thumb.top)/2;
+                SetCapture(w);
+                dragCaption(box,p.y);
+                return 0;
+            }
+        }
+        if (msg==WM_MOUSEMOVE && current.draggingScroll) {
+            dragCaption(box,p.y);
+            return 0;
+        }
+        if (msg==WM_LBUTTONUP) {
+            auto device=deviceRect(box);
+            if (current.draggingScroll) {
+                current.draggingScroll=false;
+                if (GetCapture()==w) ReleaseCapture();
+            } else if (PtInRect(&device,p)) inputPopup(w,device);
+            return 0;
+        }
+        if (msg==WM_MOUSEWHEEL && captionLines>8) {
             recordingWheel(GET_WHEEL_DELTA_WPARAM(wp));
             return 0;
         }

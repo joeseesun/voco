@@ -1,5 +1,5 @@
 // [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
-// [OUTPUT]: 拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、三行字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [OUTPUT]: 核对八行跟随、换行与拖动回看。拆分中文流，验证追加、回改、回看与降级。校验引擎聚合设备的输入成员。离屏验证上翻暂停、回到底部和三种采样率接续。离屏核对麦克风菜单、重复名称、断开、短字幕和隐藏预览。验证纠错提取和暂停学习。覆盖右 Option 听写浮窗与本机字幕。验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
 // [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void skipFront(id window, SEL cmd) {}
@@ -60,28 +60,35 @@ static void testCaptionReview(VocoNative *s) {
     NSPoint body=NSMakePoint(50,47);
     assert(![view interactiveAt:body]);
     [view clickRecordingAt:body];
-    assert(!view.expanded && !picks);
+    assert(!view.canScroll && !picks);
     [view clickRecordingAt:captionCenter(view.microphoneRect)];
-    assert(picks==1 && !view.expanded);
+    assert(picks==1 && !view.canScroll);
     s.liveText=@"下周六我们早点出门，九点前到湖边。先沿着东岸慢慢走，路过木桥时停一停，看看水里的倒影。上次去的时候，岸边的樱花还没开，这次应该刚好。记得带上相机和那本新书。中午去南门外的面馆吃饭，下午如果下雨，就去街角的咖啡店坐一会儿。我已经订好了靠窗的位置，那里正对着一排梧桐树。傍晚如果天晴，再绕到西边的小山上看日落。回来时我们坐地铁，出站后走十分钟就能到家。周日早上我们可以把拍到的照片都整理一下，挑几张好看的洗出来，给朋友们寄明信片。要是天气好，下午再一起去打球。";
     [s showRecordingStatus];
-    [view clickRecordingAt:captionCenter(view.expandRect)];
-    assert(view.expanded && [view interactiveAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
-    [view scrollLines:30];
+    assert([view interactiveAt:body] && view.captionLines.count==8 && view.allLines.count>8 && !view.reviewing);
+    assert(NSHeight(view.bounds)==42+8*21 && !NSIsEmptyRect(view.scrollThumb));
+    assert(!NSIntersectsRect(view.microphoneRect,view.scrollTrack));
+    assert(![view interactiveAt:NSMakePoint(20,NSHeight(view.bounds)-18)]);
+    assert(![view interactiveAt:NSMakePoint(184,NSHeight(view.bounds)-18)]);
+    assert(NSMinY(view.scrollThumb)==NSMinY(view.scrollTrack));
+    [view clickRecordingAt:captionCenter(view.scrollThumb)];
+    assert(view.draggingScroll);
+    [view dragScrollTo:NSMaxY(view.scrollTrack)];
+    view.draggingScroll=NO;
     assert(view.reviewing && view.firstLine==0);
     NSArray *frozen=view.captionLines;
     s.liveText=[s.liveText stringByAppendingString:@"还有一件事，别忘了给相机充电，顺手把备用电池也放进包里。"];
     [s showRecordingStatus];
     assert([view.captionLines isEqual:frozen] && view.reviewing);
     saveCaption(view,@"review.png");
-    [view clickRecordingAt:captionCenter(view.latestRect)];
+    [view clickRecordingAt:NSMakePoint(NSMidX(view.scrollTrack),NSMinY(view.scrollTrack)+1)];
+    view.draggingScroll=NO;
     assert(!view.reviewing && [view.captionLines.lastObject hasSuffix:@"包里。"]);
     g_dark_theme=NO;
     saveCaption(view,@"follow.png");
     [view scrollLines:3]; [view scrollLines:-20];
     assert(!view.reviewing);
-    [view clickRecordingAt:captionCenter(view.expandRect)];
-    assert(!view.expanded && view.captionLines.count==3 && ![view interactiveAt:body]);
+    assert(view.captionLines.count==8 && [view interactiveAt:body]);
     view.pickMicrophone=nil;
     VocoMicMenu *menu=voco_input_menu(@[],0);
     s.recordingMenu=menu;
@@ -94,7 +101,7 @@ static void testCaptionReview(VocoNative *s) {
     [s inputUnavailable];
     assert(view.inputNotice.length && s.capturing && !s.finishing && !s.warmingEngine);
     view.inputNotice=nil;
-    puts("OK: microphone hit area, click through, scroll lock, resume, collapse");
+    puts("OK: microphone hit area, click through, scroll lock, drag, resume");
 }
 
 static void testCaptionLayout(VocoNative *s) {
@@ -109,17 +116,28 @@ static void testCaptionLayout(VocoNative *s) {
           @"这是一句比三行更长的测试，用来验证开头会自动移出视野，最末一行始终可见。前面的内容已经说完了。我们可以先沿着湖边散步，再从南门出发，去街角的咖啡店坐一会儿。对了，记得带上昨天刚收到的那本书。";
         if (i==2) voco_sync_input("","",0);
         [s showRecordingStatus];
-        assert(view.captionLines.count == (i==0 ? 1 : i==1 ? 3 : 0));
-        assert(view.bounds.size.height == (i==0 ? 63 : i==1 ? 105 : 36));
+        assert(view.captionLines.count == (i==0 ? 1 : i==1 ? view.allLines.count : 0));
+        assert(view.bounds.size.height == (i==0 ? 63 : i==1 ? 42+21*view.allLines.count : 36));
         assert(NSEqualSizes(view.bounds.size,s.hud.panel.frame.size));
         if (i==1) {
             assert([view.captionLines.lastObject hasSuffix:@"书。"]);
-            assert(![view.captionLines.firstObject hasPrefix:@"这是一句"]);
+            assert(!view.canScroll && [view.captionLines.firstObject hasPrefix:@"这是一句"]);
         }
         if (i==2) assert(!view.bodyText.length && s.liveText.length);
         saveCaption(view,@[@"light.png",@"dark.png",@"compact.png"][i]);
-        if (i==1) testCaptionReview(s);
+        if (i==1) {
+            testCaptionReview(s);
+            g_dark_theme=NO;
+            view.microphone=@"MacBook Pro 麦克风";
+            s.liveText=@"这是一个什么样的天气情况下发生的事情啊？我不知道未来会发生什么，但是我现在觉得我有点想用 Claude 做一个新的好玩的工具。今天早晨我们去散步，然后去看书。";
+            [s showRecordingStatus];
+            assert(view.captionLines.count==4 && NSHeight(view.bounds)==126 && NSIsEmptyRect(view.scrollTrack));
+            assert(![view interactiveAt:NSMakePoint(20,30)]);
+            saveCaption(view,@"four.png");
+        }
     }
+    [s.hud resetRecording];
+    assert(!view.draggingScroll && !view.reviewing);
     voco_sync_input("","",1);
     g_dark_theme = dark;
 }
@@ -330,6 +348,8 @@ static NSURLSessionConfiguration *fakeConfig(id cls, SEL cmd) {
 }
 
 static void testLivePolish(void) {
+    NSArray *paragraphs = voco_caption_lines(@"换行是正文。\r\n• 下一条是例子\n• 保留原话",338);
+    assert(paragraphs.count==3 && [paragraphs[0] isEqual:@"换行是正文。"] && [paragraphs[1] isEqual:@"• 下一条是例子"]);
     assert([voco_stream_content(@{@"delta":@{@"type":@"text_delta",@"text":@"正文"}}) isEqual:@"正文"]);
     assert(!voco_stream_content(@{@"delta":@{@"type":@"thinking_delta",@"thinking":@"内部"}}));
     assert([voco_join_partial(@"今天去哪里",@"明天") isEqual:@"今天去哪里"]);
@@ -375,13 +395,21 @@ static void testLivePolish(void) {
     [s.polish tick:now+2 bundle:@"app"];
     assert(!voco_events_pending());
     [s.polish tick:now+5 bundle:@"app"];
-    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"然后去看书然后回家"));
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"今天早晨我们去散步然后去看书然后回家"));
+    assert([[s.polish display:s.liveText] isEqual:@"今天早晨，我们去散步。然后去看书然后回家"]);
+    s.polish.part = @"今天早晨，我们去散步。\n• 然后去看书\n• 然后回家";
+    [s.polish complete];
+    assert(s.hud.bubble.allLines.count==3 && [s.hud.bubble.allLines[2] isEqual:@"• 然后回家"]);
+    s.liveText = [s.liveText stringByAppendingString:@"接着我们一起去吃饭"];
+    [s showRecordingStatus];
+    [s.polish tick:now+8 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH);
     s.liveText = @"识别器回改前文后原片段失效";
     [s showRecordingStatus];
     assert(!s.polish.ticket && [s.hud.bubble.bodyText isEqual:s.liveText]);
     voco_preview_http(ticket,"https://voco.invalid/live","","{}");
     assert(!s.polish.connection);
-    [s.polish tick:now+9 bundle:@"app"];
+    [s.polish tick:now+12 bundle:@"app"];
     assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH);
     voco_preview_http(ticket,"","","");
     assert(s.polish.unavailable && [s.hud.bubble.bodyText isEqual:s.liveText]);
@@ -389,20 +417,42 @@ static void testLivePolish(void) {
     assert(!s.polish && !vocoLivePolish);
     s.polish = [VocoLivePolish new];
     s.hud.bubble.resumePreview = ^{ [ws showRecordingStatus]; };
+    s.liveText = @"这周先把录音体验打磨好。\n1. 显示实际使用的麦克风。\n2. 长段落自动换行，列举时分点。\n3. 上翻时保留阅读位置。\n周五给大家试用，收集反馈。";
+    s.polish.source = s.liveText;
+    s.polish.edited = s.liveText;
+    [s showRecordingStatus];
+    assert(s.hud.bubble.captionLines.count==5);
+    saveCaption(s.hud.bubble,@"layout.png");
+    [s.hud.bubble clickRecordingAt:NSMakePoint(20,NSHeight(s.hud.bubble.bounds)-18)];
+    assert(s.hud.bubble.captionLines.count==5 && !s.hud.bubble.canScroll);
     s.liveText = [@"早上我们在公园里走了很久，下午准备去咖啡店。" stringByPaddingToLength:360
         withString:@"这是用来检查回看位置的长句。" startingAtIndex:0];
     [s showRecordingStatus];
     VocoBubbleView *view = s.hud.bubble;
-    [view clickRecordingAt:captionCenter(view.expandRect)];
+    assert(view.captionLines.count==8);
     [view scrollLines:10];
     assert(view.reviewing);
     NSArray *frozen = view.captionLines;
     s.liveText = [@"回改了开头。" stringByAppendingString:[s.liveText stringByAppendingString:@"继续录音。"]];
     [s showRecordingStatus];
     assert([view.captionLines isEqual:frozen]);
-    [view clickRecordingAt:captionCenter(view.latestRect)];
+    [view clickRecordingAt:NSMakePoint(NSMidX(view.scrollTrack),NSMinY(view.scrollTrack)+1)];
+    view.draggingScroll=NO;
     assert(!view.reviewing && [view.bodyText isEqual:s.liveText]);
     [s endPolish];
+    VocoLivePolish *longForm = [VocoLivePolish new];
+    NSString *prefix = [@"这是一段开始" stringByPaddingToLength:112 withString:@"连续口述" startingAtIndex:0];
+    [longForm display:prefix];
+    [longForm tick:now+20 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && [@(a) isEqual:prefix]);
+    longForm.part = [prefix stringByAppendingString:@"。"];
+    [longForm complete];
+    NSString *more = [prefix stringByAppendingString:@"下一条这个词是正文"];
+    [longForm display:more];
+    [longForm tick:now+25 bundle:@"app"];
+    assert(voco_poll_event(a,512,b,128,&ticket)==VOCO_EV_LIVE_POLISH && !strcmp(a,"下一条这个词是正文"));
+    assert([[longForm display:more] hasSuffix:@"。下一条这个词是正文"]);
+    [longForm cancel];
     [s.hud hide];
     g_native = oldNative;
     puts("OK: split UTF-8 SSE, hidden reasoning, incremental polish, appended speech, stale replies, fallback");

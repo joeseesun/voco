@@ -1,5 +1,5 @@
 // [INPUT]: Blood 提供录音偏好。WinMM 提供端点标识和本次设备编号。
-// [OUTPUT]: 可为当前流和候选流分别打开端点。设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
+// [OUTPUT]: 切换预览时重置滚轮和回看状态。可为当前流和候选流分别打开端点。设置与托盘共用设备菜单。打开前按端点重查，打开后核对实际编号。
 // [POS]: 不改系统路由。固定设备不在线时不自动更换。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include <mmddk.h>
@@ -23,7 +23,8 @@ void voco_sync_input(const char* uid, const char* name, int preview) {
         current.captionPrefix.clear();
         current.captionOffset = audio.size();
         current.nextCaption = audio.size()+16000;
-        current.expanded = current.reviewing = false;
+        current.reviewing = false;
+        current.wheel = 0;
         toast(current.recordingTitle, 0);
     }
 }

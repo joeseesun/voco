@@ -1,5 +1,5 @@
 // [INPUT]: 主线程提供听写阶段、实时文字和音量。AppKit 提供屏幕和窗口状态。
-// [OUTPUT]: 结束回看时通知录音条刷新最新预览。录音条固定位置。三行跟随，展开至八行后支持滚动与回到最新。录音时显示设备与最近三行文字。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
+// [OUTPUT]: 保留段落与列表换行。超过八行才显示可拖动的滚动条。结束回看时通知录音条刷新最新预览。录音条固定位置。按内容增高，音量刷新复用排版。在当前屏幕显示非激活浮窗。录音时检查遮挡并恢复显示。
 // [POS]: 与朗读和翻译共用面板。文字只用于展示，不写入诊断。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -24,15 +24,16 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
 @interface VocoBubbleView : NSView
 @property (nonatomic, copy) void (^pickMicrophone)(void);
 @property (nonatomic, copy) void (^resumePreview)(void);
-@property (nonatomic, copy) void (^resizeRecording)(void);
-@property (nonatomic) BOOL expanded;
+@property (nonatomic) BOOL draggingScroll;
+@property (nonatomic) CGFloat thumbOffset;
 @property (nonatomic) BOOL reviewing;
 @property (nonatomic) NSInteger firstLine;
 @property (nonatomic) CGFloat wheel;
 @property (nonatomic, copy) NSArray<NSString *> *allLines;
 @property (nonatomic, copy) NSString *inputNotice;
 - (NSRect)microphoneRect;
-- (NSRect)expandRect;
+- (NSRect)scrollTrack;
+- (NSRect)scrollThumb;
 - (void)layoutCaptions;
 - (BOOL)interactiveAt:(NSPoint)point;
 @property (nonatomic) VocoBubbleMode mode;
@@ -50,19 +51,25 @@ static CGFloat voco_hint_width(VocoBubbleMode mode) {
 // ==== 每次文字更新只排版一次，音量重绘复用结果 ====
 static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     if (!text.length) return @[];
-    NSString *flat = [[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
-                      stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
-    NSAttributedString *value = [[NSAttributedString alloc] initWithString:flat
-        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15]}];
-    CTTypesetterRef layout = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)value);
     NSMutableArray *lines = [NSMutableArray array];
-    for (NSUInteger i = 0; i < flat.length;) {
-        CFIndex n = CTTypesetterSuggestLineBreak(layout,i,width);
-        if (n <= 0) n = [flat rangeOfComposedCharacterSequenceAtIndex:i].length;
-        [lines addObject:[flat substringWithRange:NSMakeRange(i,n)]];
-        i += n;
-    }
-    CFRelease(layout);
+    // 保留模型的段落和列表边界。硬换行与自动折行共用八行上限。
+    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:15]};
+    [text enumerateLinesUsingBlock:^(NSString *row, BOOL *stop) {
+        if (!row.length) {
+            if ([lines.lastObject length]) [lines addObject:@""];
+            return;
+        }
+        NSAttributedString *value = [[NSAttributedString alloc] initWithString:row attributes:attrs];
+        CTTypesetterRef layout = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)value);
+        for (NSUInteger i=0; i<row.length;) {
+            CFIndex n = CTTypesetterSuggestLineBreak(layout,i,width);
+            if (n<=0) n = [row rangeOfComposedCharacterSequenceAtIndex:i].length;
+            [lines addObject:[row substringWithRange:NSMakeRange(i,n)]];
+            i += n;
+        }
+        CFRelease(layout);
+    }];
+    if (lines.count && ![lines.lastObject length]) [lines removeLastObject];
     return lines;
 }
 
@@ -75,67 +82,86 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     }
     return self;
 }
-// ==== 录音条只响应设备、展开按钮和主动打开的回看区域 ====
+// ==== 短句允许点击下方应用。超过八行时正文接收回看手势 ====
+- (BOOL)canScroll { return self.mode==VocoBubbleRecord && self.allLines.count>8; }
 - (NSRect)microphoneRect {
     if (self.mode != VocoBubbleRecord || !self.microphone.length) return NSZeroRect;
     return NSMakeRect(NSWidth(self.bounds)-164,NSHeight(self.bounds)-31,156,26);
 }
-- (NSRect)expandRect {
-    if (self.mode != VocoBubbleRecord || self.allLines.count<=3) return NSZeroRect;
-    return NSMakeRect(NSWidth(self.bounds)-210,NSHeight(self.bounds)-31,44,26);
+- (NSRect)scrollTrack {
+    return self.canScroll ? NSMakeRect(NSWidth(self.bounds)-14,10,14,NSHeight(self.bounds)-46) : NSZeroRect;
 }
-- (NSRect)latestRect {
-    return self.reviewing ? NSMakeRect(NSWidth(self.bounds)-97,4,88,24) : NSZeroRect;
+- (NSRect)scrollThumb {
+    if (!self.canScroll) return NSZeroRect;
+    NSRect track = self.scrollTrack;
+    CGFloat h = MAX(22,NSHeight(track)*8/self.allLines.count);
+    CGFloat progress = self.firstLine/(CGFloat)(self.allLines.count-8);
+    return NSMakeRect(NSMidX(track)-2,NSMinY(track)+(1-progress)*(NSHeight(track)-h),4,h);
 }
 - (BOOL)interactiveAt:(NSPoint)p {
-    return NSPointInRect(p,self.microphoneRect) || NSPointInRect(p,self.expandRect) ||
-        (self.expanded && NSPointInRect(p,self.bounds) && p.y < NSHeight(self.bounds)-33);
+    return self.draggingScroll || NSPointInRect(p,self.microphoneRect) ||
+        (self.canScroll && NSPointInRect(p,self.bounds) && p.y < NSHeight(self.bounds)-33);
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
-    for (NSValue *value in @[[NSValue valueWithRect:self.microphoneRect],
-          [NSValue valueWithRect:self.expandRect],[NSValue valueWithRect:self.latestRect]]) {
+    for (NSValue *value in @[[NSValue valueWithRect:self.microphoneRect],[NSValue valueWithRect:self.scrollTrack]]) {
         if (!NSIsEmptyRect(value.rectValue)) [self addCursorRect:value.rectValue cursor:NSCursor.pointingHandCursor];
     }
 }
 - (void)layoutCaptions {
-    NSInteger count = self.allLines.count;
-    if (count <= 3) self.expanded = NO;
-    NSInteger rows = MIN(count,self.expanded ? 8 : 3);
-    if (!self.expanded || self.firstLine >= count-rows) self.reviewing = NO;
+    NSInteger count = self.allLines.count, rows = MIN(count,8);
+    if (self.firstLine >= count-rows) self.reviewing = NO;
     if (!self.reviewing) self.firstLine = count-rows;
+    if (!self.canScroll) self.draggingScroll = NO;
     self.captionLines = [self.allLines subarrayWithRange:NSMakeRange(self.firstLine,rows)];
-    CGFloat height = self.expanded ? 66+rows*21 : (rows ? 42+21*rows : 36);
-    self.frame = NSMakeRect(0,0,368,height);
+    self.frame = NSMakeRect(0,0,368,rows ? 42+21*rows : 36);
     [self.window invalidateCursorRectsForView:self];
     self.needsDisplay = YES;
+}
+- (void)scrollToLine:(NSInteger)line {
+    if (!self.canScroll) return;
+    BOOL paused = self.reviewing;
+    self.firstLine = MAX(0,line);
+    self.reviewing = YES;
+    [self layoutCaptions];
+    if (paused && !self.reviewing && self.resumePreview) self.resumePreview();
+}
+- (void)dragScrollTo:(CGFloat)y {
+    if (!self.draggingScroll || !self.canScroll) return;
+    NSRect track = self.scrollTrack;
+    CGFloat travel = NSHeight(track)-NSHeight(self.scrollThumb);
+    CGFloat progress = 1-(y-self.thumbOffset-NSMinY(track))/travel;
+    [self scrollToLine:lround(MAX(0,MIN(1,progress))*(self.allLines.count-8))];
 }
 - (void)clickRecordingAt:(NSPoint)p {
     if (NSPointInRect(p,self.microphoneRect)) {
         if (self.pickMicrophone) self.pickMicrophone();
-        return;
+    } else if (NSPointInRect(p,self.scrollTrack)) {
+        NSRect thumb = self.scrollThumb;
+        self.wheel = 0;
+        self.draggingScroll = YES;
+        self.thumbOffset = p.y>=NSMinY(thumb) && p.y<=NSMaxY(thumb) ? p.y-NSMinY(thumb) : NSHeight(thumb)/2;
+        [self dragScrollTo:p.y];
     }
-    if (NSPointInRect(p,self.expandRect)) self.expanded = !self.expanded;
-    else if (!NSPointInRect(p,self.latestRect)) return;
-    self.wheel = 0;
-    self.reviewing = NO;
-    [self layoutCaptions];
-    if (self.resizeRecording) self.resizeRecording();
-    if (self.resumePreview) self.resumePreview();
 }
 - (void)mouseDown:(NSEvent *)event {
     if (self.mode != VocoBubbleRecord) { [super mouseDown:event]; return; }
     [self clickRecordingAt:[self convertPoint:event.locationInWindow fromView:nil]];
 }
+- (void)mouseDragged:(NSEvent *)event {
+    if (!self.draggingScroll) { [super mouseDragged:event]; return; }
+    [self dragScrollTo:[self convertPoint:event.locationInWindow fromView:nil].y];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!self.draggingScroll) { [super mouseUp:event]; return; }
+    self.draggingScroll = NO;
+    self.needsDisplay = YES;
+}
 - (void)scrollLines:(NSInteger)delta {
-    if (!self.expanded || !delta) return;
-    self.firstLine = MAX(0,self.firstLine-delta);
-    self.reviewing = YES;
-    [self layoutCaptions];
-    if (!self.reviewing && self.resumePreview) self.resumePreview();
+    if (delta) [self scrollToLine:self.firstLine-delta];
 }
 - (void)scrollWheel:(NSEvent *)event {
-    if (!self.expanded) { [super scrollWheel:event]; return; }
+    if (!self.canScroll) { [super scrollWheel:event]; return; }
     self.wheel += event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 21.0 : 1.0);
     NSInteger lines = (NSInteger)self.wheel;
     self.wheel -= lines;
@@ -182,6 +208,7 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
     NSColor *ind = (self.accent && (self.mode == VocoBubbleRecord || voco_processing_bubble(self.mode))) ? self.accent : fg;
     [ind setFill];
     if (self.mode == VocoBubbleRecord) {
+        NSRect mic = self.microphoneRect;
         for (NSUInteger i = 0; i < 7; i++) {
             CGFloat p = self.levels[i].doubleValue;
             CGFloat h = 2.5 + 15.0 * p;
@@ -193,16 +220,13 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
         style.lineBreakMode = NSLineBreakByTruncatingTail;
         NSDictionary *heading = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
             NSForegroundColorAttributeName:fg, NSParagraphStyleAttributeName:style};
-        NSRect mic = self.microphoneRect, expand = self.expandRect;
-        CGFloat right = !NSIsEmptyRect(expand) ? NSMinX(expand) : self.microphone.length ? NSMinX(mic) : NSMaxX(r)-8;
-        NSString *headingText = self.inputNotice ?: self.titleText;
-        if (!NSIsEmptyRect(expand) && !self.inputNotice) headingText = [headingText componentsSeparatedByString:@" · "].firstObject;
-        [headingText drawInRect:NSMakeRect(41,cy-9,right-42,17) withAttributes:heading];
         NSColor *secondary = [fg colorWithAlphaComponent:0.70];
-        NSDictionary *control = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
-                                  NSForegroundColorAttributeName:secondary};
-        if (!NSIsEmptyRect(expand)) {
-            [(self.expanded ? @"收起" : @"展开") drawAtPoint:NSMakePoint(NSMinX(expand)+7,cy-8) withAttributes:control];
+        NSString *headingText = self.inputNotice ?: self.titleText;
+        CGFloat right = self.microphone.length ? NSMinX(mic) : NSMaxX(r)-8;
+        [headingText drawInRect:NSMakeRect(41,cy-9,right-42,17) withAttributes:heading];
+        if (self.canScroll) {
+            [[fg colorWithAlphaComponent:self.draggingScroll ? 0.60 : self.reviewing ? 0.43 : 0.25] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:self.scrollThumb xRadius:2 yRadius:2] fill];
         }
         if (self.microphone.length) {
             style.alignment = NSTextAlignmentRight;
@@ -219,12 +243,6 @@ static NSArray<NSString *> *voco_caption_lines(NSString *text, CGFloat width) {
             arrow.lineWidth=1.4;
             arrow.lineCapStyle=NSLineCapStyleRound;
             [arrow stroke];
-        }
-        if (self.expanded) {
-            NSString *range = [NSString stringWithFormat:@"%ld–%lu / %lu 行",self.firstLine+1,
-                self.firstLine+self.captionLines.count,self.allLines.count];
-            [range drawAtPoint:NSMakePoint(14,10) withAttributes:control];
-            [(self.reviewing ? @"回到最新 ↓" : @"自动跟随") drawAtPoint:NSMakePoint(NSWidth(r)-80,10) withAttributes:control];
         }
         for (NSUInteger i=0; i<self.captionLines.count; i++) {
             [self.captionLines[i] drawAtPoint:NSMakePoint(14,cy-34-i*21)
@@ -313,8 +331,6 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
         _bubble = [[VocoBubbleView alloc] initWithFrame:NSMakeRect(0, 0, 120, 36)];
         _bubble.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         _panel.contentView = _bubble;
-        __weak VocoHUD *owner = self;
-        _bubble.resizeRecording = ^{ [owner moveNearCursor]; };
     }
     return self;
 }
@@ -414,7 +430,7 @@ static NSRect voco_bubble_rect(NSPoint p, NSRect box, NSSize sz, NSRect anchor) 
     self.bubble.needsDisplay = YES;
 }
 - (void)resetRecording {
-    self.bubble.expanded = self.bubble.reviewing = NO;
+    self.bubble.draggingScroll = self.bubble.reviewing = NO;
     self.bubble.wheel = 0;
     self.bubble.inputNotice = self.bubble.microphone = nil;
     self.bubble.bodyText = @"";
