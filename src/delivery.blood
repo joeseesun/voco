@@ -1,5 +1,5 @@
 // [INPUT]: 场景解析器区分手动绑定和自动匹配。读取已保存的应用场景。读取项目词典、配置、普通听写草稿与可选的本地快照。
-// [OUTPUT]: 聊天保留语气词，代码保留口述原句。返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
+// [OUTPUT]: 遵守仅本机处理偏好。聊天保留语气词，代码保留口述原句。返回唯一交付稿，精校失败时由运行时回退到本地稿。按用户选择恢复历史与待重试录音。
 // [POS]: 词表和场景只执行一次。原生层决定粘贴位置与超时回退。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -7,7 +7,7 @@ namespace voco
 fn configure_recovery(s: AppState) needs { voco.bridge.VocoMac, std.sys.Env } {
     let path = "${voco.config.config_dir()}/Recovery"
     voco.bridge.with_cstr(path) { pc =>
-        voco.bridge.VocoMac.configure_recovery(pc, if s.cfg.keep_recent { 1 } else { 0 })
+        voco.bridge.VocoMac.configure_recovery(pc, if !s.cfg.keep_recent { 0 } else if s.cfg.checkpoint_audio { 2 } else { 1 })
     }
 }
 
@@ -44,7 +44,7 @@ fn prepare_delivery(mut s: AppState, sid: i32, text: str, bid: str) needs { voco
     let base = local_draft(s.cfg, corrected, ctx)
     let draft = voco.core.apply_local_spelling(base,voco.core.parse_vocabulary(project))
     // 自动精校只调用文本接口，不把听写内容交给能执行命令的工具。
-    let ai = s.cfg.asr_proofread && !s.cfg.default_provider.starts_with("cli-") && draft.len() >= 48 && ctx != "code"
+    let ai = !s.cfg.local_only && s.cfg.asr_proofread && !s.cfg.default_provider.starts_with("cli-") && draft.len() >= 48 && ctx != "code"
     let request = false
     voco.bridge.with_cstr(draft) { cs =>
         let flags = draft_flags(ai,ctx)
@@ -69,4 +69,31 @@ test "词库、口癖和聊天标点在交付前处理，原文另存" {
     assert(h.entries.len() == 2 && h.originals[0] == raw)
     h.clear()
     assert(h.entries.is_empty() && h.originals.is_empty())
+}
+
+// ==== 转写事件低 16 位是耗时，高位记录处理路径。请求不等于服务端已保存 ====
+fn input_route(flags: i32) -> str {
+    let label = match flags & 15 {
+        1 => "SenseVoice · 仅本机"
+        2 => "SenseVoice"
+        3 => if (flags & 64)!=0 { "云端转写请求" } else { "指定模型" }
+        4 => "Apple 听写"
+        _ => ""
+    }
+    if (flags & 16)!=0 && (flags & 15)!=4 { label.push(" · Apple 听写") }
+    if (flags & 32)!=0 { label.push(" · 文本 API 请求") }
+    if (flags & 128)!=0 { label.push(" · 命令行工具") }
+    label
+}
+
+test "逐句保留识别来源，旧历史没有来源时不猜测" {
+    assert(input_route(1)=="SenseVoice · 仅本机")
+    assert(input_route(99)=="云端转写请求 · 文本 API 请求")
+    let h = voco.core.TranscriptHistory {}
+    h.save("第一句")
+    h.routes[0]=input_route(1)
+    h.save("第二句")
+    assert(h.routes[1]==input_route(1))
+    h.clear()
+    assert(h.routes.is_empty())
 }

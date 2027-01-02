@@ -2,8 +2,14 @@
 // [OUTPUT]: 复用文件面板导入导出词库。验证并打开配置目录。依据可见窗口和 App Paths 核对本机程序。从本机 EXE 提取图标。应用选择器和录音条按文件名缓存像素。为离线识别选择 GGUF 或测试 WAV。提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
-static fs::path recovery;
 static bool diskError = false;
+static fs::path recovery, checkpointFile;
+static bool protectLong;
+static void discardCheckpoint() {
+    if (checkpointFile.empty()) return;
+    if (!DeleteFileW(checkpointFile.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND) diskError=true;
+    checkpointFile.clear();
+}
 static vector<string> basket;
 static vector<fs::path> failed;
 static fs::path retryPath;
@@ -346,6 +352,8 @@ int voco_clipboard_get(char* out, int cap) {
 }
 void voco_configure_recovery(const char* path, int enabled) {
     diskError = false;
+    protectLong=enabled==2;
+    if (!protectLong) discardCheckpoint();
     recovery.clear();
     retryPath.clear();
     transientFailure.clear();
@@ -365,6 +373,7 @@ void voco_configure_recovery(const char* path, int enabled) {
         return;
     for (fs::directory_iterator i(dir, ec), end; i != end && !ec; i.increment(ec)) {
         auto p = i->path();
+        if (p==checkpointFile) continue;
         if (p.filename().wstring().rfind(L"failed-", 0) == 0 && p.extension() == L".wav") {
             if (enabled)
                 failed.push_back(p);

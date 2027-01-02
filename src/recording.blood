@@ -1,12 +1,12 @@
 // [INPUT]: 读取原生麦克风列表、录音条切换事件与字幕偏好。
-// [OUTPUT]: 核对设备标识。区分设置页选麦和录音条已完成的切换。计算平台预览模式。
+// [OUTPUT]: 遵守仅本机处理偏好。核对设备标识。区分设置页选麦和录音条已完成的切换。计算平台预览模式。
 // [POS]: 由设置页和运行时调用。录音仍由原生层执行。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
 fn preview_mode(s: AppState) -> i32 {
     if !s.cfg.live_preview { return 0 }
-    if s.platform is .Mac && s.cfg.live_polish && !s.cfg.default_provider.is_empty() && !s.cfg.default_provider.starts_with("cli-") { return 2 }
+    if !s.cfg.local_only && s.platform is .Mac && s.cfg.live_polish && !s.cfg.default_provider.is_empty() && !s.cfg.default_provider.starts_with("cli-") { return 2 }
     1
 }
 
@@ -16,6 +16,9 @@ test "AI 预览必须主动启用，关闭字幕和选择命令行工具时不�
     assert(preview_mode(s) == 1)
     s.cfg.live_polish = true
     assert(preview_mode(s) == 2)
+    s.cfg.local_only = true
+    assert(preview_mode(s)==1)
+    s.cfg.local_only = false
     s.platform = .Windows
     assert(preview_mode(s) == 1)
     s.platform = .Mac

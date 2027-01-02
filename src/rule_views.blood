@@ -9,6 +9,8 @@ fn scene_name(scene: str) -> str {
 }
 
 fn scene_label(r: voco.WritingRule) -> str {
+    if r.paused { return "已暂停" }
+    if r.verbatim { return "忠实原话" }
     let name = scene_name(voco.rule_scene(r))
     if r.scene.is_empty() { "自动 · ${name}" } else { name }
 }
@@ -344,6 +346,8 @@ fn draw_rules(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
         rule_row(p,s,mut v,"asr",s.icons.audio_lines.muted(dark),"转写模型",model_label(s,r.asr))
         divider(p,mut v,"line")
         rule_row(p,s,mut v,"translation",s.icons.cpu.muted(dark),"翻译模型",model_label(s,r.translation))
+        divider(p,mut v,"pause_line")
+        toggle_row(p,mut v,"pause_app","在此应用中暂停语音输入","只阻止新录音，已开始的听写仍可结束",r.paused,.Write(.PauseApp))
         divider(p,mut v,"rawline")
         toggle_row(p,mut v,"raw","忠实原话","普通听写直接使用转写原文，跳过词典、整理和自动翻译",r.verbatim,.Write(.Verbatim))
     }

@@ -338,14 +338,23 @@ static void installTray() {
     wcscpy_s(tray.szTip, L"Voco · 语音输入");
     trayVisible = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
 }
+static bool appPaused(const string& bundle) {
+    if (bundle.empty() || !cfg.writing.contains("rules")) return false;
+    for (const auto& r:cfg.writing["rules"])
+        if (r.contains("kind") && r["kind"]==1 && r.contains("paused") && r["paused"]==true &&
+            !_wcsicmp(wide(field(r,"value")).c_str(),wide(bundle).c_str())) return true;
+    return false;
+}
 static void beginRecording(bool mark, bool locked, bool rewrite = false, bool translation = false) {
     if (!cfg.enabled || current.phase != Session::Idle)
         return;
+    if (cfg.localOnly && (rewrite || translation)) { toast("仅本机处理，未调用文本服务"); return; }
     Session start;
     start.id = ++generation;
     start.target = GetForegroundWindow();
     start.focus = focusOf(start.target);
     start.bundle = utf(executable(start.target).filename());
+    if (appPaused(start.bundle)) return;
     if (rewrite) {
         start.selection = selected();
         if (start.selection.empty()) {
@@ -381,6 +390,7 @@ static void beginRecording(bool mark, bool locked, bool rewrite = false, bool tr
     toast(current.recordingTitle, 0);
 }
 static void translateSelection() {
+    if (cfg.localOnly) { toast("仅本机处理，未翻译"); return; }
     if (current.phase != Session::Idle)
         return;
     Session s;
@@ -502,6 +512,7 @@ static void tick() {
                 emit(VOCO_EV_SHELF_ADD, lastFinal);
                 current = Session{};
             } else {
+                discardCheckpoint();
                 current.collect = true;
                 current.selection.clear();
                 if (current.phase == Session::Recording)

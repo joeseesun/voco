@@ -1,5 +1,5 @@
 // [INPUT]: 由当前请求编号决定忙碌状态。使用最近输入、重试状态、搜索词和临时选择。
-// [OUTPUT]: 单条记录可打开纠错选词。单条与多选删除均需确认。绘制固定工具栏、最新一条和可勾选的记录列表。
+// [OUTPUT]: 按记录显示识别路径与请求类型。单条记录可打开纠错选词。单条与多选删除均需确认。绘制固定工具栏、最新一条和可勾选的记录列表。
 // [POS]: 浏览时单列最新一条。搜索与导出时按同一结果绘制全部记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -52,6 +52,9 @@ fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 v.spacer("space", .Fill, .Fixed(1.0))
                 if s.last_latency_ms > 0 { v.text("speed", "识别用时 ${s.last_latency_ms} 毫秒", mut_st) }
                 delete_record(p, s, mut v, 0)
+            }
+            if !s.history.routes.is_empty() && !s.history.routes[0].is_empty() {
+                v.text("route",s.history.routes[0],mut_st)
             }
             v.text("text", s.last_text, body_st)
             if !s.dictate_status.is_empty() {
@@ -194,7 +197,12 @@ fn history_list(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, first: u
                 let copied = s.copied_history_idx == idx
                 let title = voco.core.history_title(s.history.entries[idx])
                 v.row("record_${idx}", ui.Box { w: .Fill, style: row, gap: 4.0, align: .Center }) { mut v =>
-                    v.col("body", ui.Box { w: .Fill }) { mut v => v.text("title", title, body) }
+                    v.col("body", ui.Box { w: .Fill }) { mut v =>
+                        v.text("title",title,body)
+                        if idx < s.history.routes.len() && !s.history.routes[idx].is_empty() {
+                            caption(p,mut v,"route",s.history.routes[idx])
+                        }
+                    }
                     v.on_click(.CopyHistoryAt(idx))
                     if idx < s.history.originals.len() && s.history.originals[idx] != s.history.entries[idx] {
                         quiet_btn(p, mut v, "raw", if s.copied_original == idx { "已复制" } else { "复制原文" }, .CopyOriginal(idx))

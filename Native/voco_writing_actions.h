@@ -1,5 +1,5 @@
 // [INPUT]: 接收快捷键、听写草稿、朗读选区和带会话编号的模型响应。
-// [OUTPUT]: 选中翻译按原选区进程解析模型。翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
+// [OUTPUT]: 仅本机时禁止选文翻译。选中翻译按原选区进程解析模型。翻译切换区仅覆盖标题左侧。触发翻译和重贴。译文先预览，原文核验后才能替换。
 // [POS]: 由 VocoNative 引入。复用原有录音、终稿交付与播放器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -160,6 +160,7 @@
 }
 
 - (void)translateSelection:(NSString *)selected pid:(pid_t)pid {
+    if (vocoLocalOnly) { [self.hud toast:@"仅本机处理，未翻译"]; return; }
     if (![selected stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length || selected.length>12000) {
         [self.hud toast:selected.length>12000 ? @"选文过长，请分段翻译" : @"请先选中文字"];
         return;

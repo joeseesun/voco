@@ -1,5 +1,5 @@
 // [INPUT]: 读取本句模型快照和全局服务凭据。使用已发现的本机引擎。
-// [OUTPUT]: 只为指定会话提交转写和翻译。模型失效时停止，不切换服务。
+// [OUTPUT]: 遵守仅本机处理偏好。只为指定会话提交转写和翻译。模型失效时停止，不切换服务。
 // [POS]: 只保存模型标识。地址、密钥和程序路径仍由模型设置提供。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -35,6 +35,7 @@ fn allowed_translation(cfg: voco.config.AppConfig, m: RuleModel) -> bool {
 }
 
 fn dispatch_translation(mut s: AppState, sid: i32, text: str, instruction: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.cfg.local_only { voco.bridge.complete_ai_for_session(sid,"","仅本机处理，未翻译"); return }
     let .Some(choice) = session_model(sid,true) else {
         voco.bridge.complete_ai_for_session(sid,"","无法读取本次翻译模型")
         return
@@ -56,6 +57,7 @@ fn dispatch_translation(mut s: AppState, sid: i32, text: str, instruction: str) 
 }
 
 fn dispatch_asr(s: AppState, sid: i32, fallback: str) needs { voco.bridge.VocoMac } {
+    if s.cfg.local_only { voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"仅本机处理，未发出录音"); return }
     let .Some(choice) = session_model(sid,false) else {
         voco.bridge.VocoMac.complete_cloud_asr(sid,c"",c"无法读取本次转写模型")
         return

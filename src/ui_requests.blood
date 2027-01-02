@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务商草稿、最近输入和原生 HTTP 或工具回执。
-// [OUTPUT]: 测试和模型列表只更新当前草稿。润色与翻译只交付给发起请求的记录。
+// [OUTPUT]: 遵守仅本机处理偏好。测试和模型列表只更新当前草稿。润色与翻译只交付给发起请求的记录。
 // [POS]: 共用工具探测编号。与听写分开取消，互不覆盖结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -112,6 +112,7 @@ fn start_probe(mut s: AppState, list: bool) needs { voco.bridge.VocoMac } {
 }
 
 fn start_history_request(mut s: AppState, translate: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.cfg.local_only { s.dictate_status="仅本机处理期间无法润色或翻译"; return }
     if s.last_text.is_empty() || s.manual.ticket != 0 { return }
     let action = if translate { voco.services.AiAction.Translate } else { voco.services.AiAction.Polish }
     let ctx = if !translate && s.cfg.app_aware { s.last_app_ctx.clone() } else { "" }

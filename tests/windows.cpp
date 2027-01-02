@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证模型返回截断状态时拒收残句。验证本机应用候选的文件存在。检查收纳篮键注册冲突与浮窗切换。验证截图范围、智能裁剪和标注留白。验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
+// [OUTPUT]: 验证应用暂停和严格模式。验证模型返回截断状态时拒收残句。验证本机应用候选的文件存在。检查收纳篮键注册冲突与浮窗切换。验证截图范围、智能裁剪和标注留白。验证录音条按应用切换场景、过期点击和模型快照。验证应用图标读取、风格与聊天标点。对照原始和规范化的 Windows 路径。验证本机模型扫描、词表参数、临时录音清理和非零退出。验证录音条拖动和屏幕边界。验证八行上限、滑块拖动和内容校验。检查回看、命中区域与切麦失败保留。核对录音端点和过期字幕隔离。验证左右修饰键扫描码、词对空格与标点容错。删除最新记录保留失败录音。
 // 验证更新签名和安装路径。验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程选区和改词学习。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -259,6 +259,8 @@ int wmain(int argc, wchar_t** argv) {
         check(!ruleCache(app).empty() && !field(item,"name").empty() && fs::is_regular_file(registeredApp(app)), "installed apps only");
     }
     check(voco_application_icon("Editor.exe", pixels, 4) == 0, "icon buffer limit");
+    cfg.writing = parse(R"({"rules":[{"kind":1,"value":"Editor.exe","paused":true}]})");
+    check(appPaused("editor.EXE") && !appPaused("other.exe"),"per-app pause");
     check(voco_chat_period("马上到。") && !voco_chat_period("可以吗？马上到。"), "chat punctuation");
     cfg.writing = parse(R"({"target":"日语","rules":[{"kind":1,"value":"Editor.exe","style":"简洁",
         "scene":"writing","asr":{"provider":"local","model":"tinyasr-zh"},

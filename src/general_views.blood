@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
+// [OUTPUT]: 遵守仅本机处理偏好。配置不可读时提供修复说明和目录入口。说明自动匹配与手动场景的优先级。绘制通用、关于、文字整理和隐私页。按动作试听各音色。分平台提供录音反馈、恢复目录、教程和更新入口。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -287,7 +287,13 @@ fn draw_preferences(p:Palette,s:voco.AppState,mut v:ui.View<voco.Msg>) {
     } else if s.tab is .Privacy {
         group_label(p,mut v,"title","本机存储")
         v.col("storage",ui.Box { w:.Fill,style:group }) { mut v =>
+            toggle_row(p,mut v,"local_only","仅本机处理","听写固定用 SenseVoice，停用联网润色、翻译、云朗读和 AI 访问",s.cfg.local_only,.ToggleLocalOnly)
+            divider(p,mut v,"local_line")
             recovery_row(p,s,mut v)
+            if s.cfg.keep_recent {
+                divider(p,mut v,"checkpoint_line")
+                toggle_row(p,mut v,"checkpoint","保护长听写","每 30 秒在恢复目录暂存普通听写 WAV，成功或取消后清除",s.cfg.checkpoint_audio,.ToggleCheckpoint)
+            }
             divider(p,mut v,"line")
             caption(p,mut v,"hint","主动收纳的内容和词典单独保存。")
             ghost_btn(p,mut v,"shelf","查看收纳篮",.SelectTab(.Shelf))

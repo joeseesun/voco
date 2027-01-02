@@ -97,6 +97,7 @@ static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
     int key = 4, mark = 7, clearKey = 7, shotKey = 7, shotScope = VOCO_SHOT_SMART, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
+    bool localOnly = false;
     bool learn = false, mute = false, hide = true, offlineModel = false;
     string lang, proxy;
     Json writing, dictionary;
@@ -159,6 +160,8 @@ struct Session {
     HWND markWindow = nullptr;
     ULONGLONG began = 0, deadline = 0;
     string raw, draft, selection, bundle;
+    size_t nextCheckpoint = 30*16000;
+    int route = 0;
     string recordingTitle, caption, captionPrefix;
     string health = "正在连接麦克风…";
     double frameAt = 0, nonzeroAt = 0;
@@ -257,6 +260,7 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.sound = sound;
     cfg.soundStyle = clamp(style, 0, 4);
     cfg.volume = clamp(volume, 0, 2);
+    cfg.localOnly = backend == 4;
     cfg.cloud = backend == 2;
     cfg.offlineModel = backend == 3;
     if (!enabled || !learn)

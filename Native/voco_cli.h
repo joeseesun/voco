@@ -1,5 +1,5 @@
 // [INPUT]: 接收 Blood 生成的程序路径、参数、超时和编号。
-// [OUTPUT]: 限制输出缓存。启动前后核对听写任务身份。探测结果、运行失败和待核实的警告进入事件队列。
+// [OUTPUT]: 仅本机时禁止传递听写文字。限制输出缓存。启动前后核对听写任务身份。探测结果、运行失败和待核实的警告进入事件队列。
 // [POS]: 在 voco_mac.m 内复用两个管道。仅听写任务占用取消槽。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // ==== 持续排空管道。超限后丢弃余量，禁止交付截断的正文 ====
@@ -31,6 +31,8 @@ void voco_ai_cli_async(
     int32_t timeout_sec,
     int32_t probe
 ) {
+    if (!probe && vocoLocalOnly) return;
+    if (!probe && (int32_t)g_native.sessionId==session_id) g_native.route |= 128;
     NSString *exe = exe_path ? [NSString stringWithUTF8String:exe_path] : @"";
     NSString *aj = args_json ? [NSString stringWithUTF8String:args_json] : @"[]";
     NSString *fb = fallback_text ? [NSString stringWithUTF8String:fallback_text] : @"";

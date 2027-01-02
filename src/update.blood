@@ -1,5 +1,5 @@
 // [INPUT]: 读取界面消息和运行时服务。
-// [OUTPUT]: 保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
+// [OUTPUT]: 遵守仅本机处理偏好。保留应用场景和快捷键录入。按 Msg 分派设置、听写、模型和历史操作。统一调度轮询和复制反馈。
 // [POS]: 分发写作设置、词典开关、忘记、原文复制、录音恢复、打开恢复目录、朗读键录入、密钥更换与移除确认、服务商选择、朗读消息、设置写入、听写去向和平台同步。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -242,6 +242,8 @@ fn on_msg(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
                 voco.bridge.VocoMac.hud_toast(c"无法打开保存文件夹，请检查目录和访问权限")
             }
         }
+        .ToggleLocalOnly => toggle_local_only(mut s)
+        .ToggleCheckpoint => toggle_checkpoint(mut s)
         .ToggleKeepRecent => toggle_recovery(mut s)
         .ToggleFillerScrub => {
             s.cfg.filler_scrub = !s.cfg.filler_scrub

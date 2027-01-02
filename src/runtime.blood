@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
+// [OUTPUT]: 遵守仅本机处理偏好。保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -56,7 +56,7 @@ fn sync_native(s: AppState) needs { voco.bridge.VocoMac } {
     let sound = if s.cfg.sound_enabled { 1i32 } else { 0i32 }
     let mute_rec = if s.cfg.mute_during_record { 1i32 } else { 0i32 }
     let enabled = if s.cfg.enabled { 1i32 } else { 0i32 }
-    let asr_mode = if s.cfg.asr_mode == "cloud" && cloud_ready(s.cfg.asr_provider) {
+    let asr_mode = if s.cfg.local_only { 4i32 } else if s.cfg.asr_mode == "cloud" && cloud_ready(s.cfg.asr_provider) {
         2i32
     } else if s.cfg.local_asr_id == "apple" {
         1i32
@@ -337,7 +337,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                 prepare_delivery(mut s, int_v, text, extra)
                 continue
             }
-            s.last_latency_ms = int_v
+            s.last_latency_ms = int_v & 65535
             s.dictate_status = ""
             if !text.is_empty() {
                 s.manual = UiRequest {}
@@ -348,6 +348,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                     s.dictionary_sample = if extra.is_empty() { text.clone() } else { extra.clone() }
                 }
                 record_history(mut s, text, extra)
+                if !s.history.routes.is_empty() && !text.trim().is_empty() { s.history.routes[0]=input_route(int_v >> 16) }
                 sync_history(s)
                 let unlocked = s.cfg.comic_unlocked
                 if voco.config.record_dictation_complete(mut s.cfg) {

@@ -1,5 +1,5 @@
 // [INPUT]: 使用隔离的录音替身、假模型响应、局部文本与私有剪贴板。
-// [OUTPUT]: 验证会话模型在切换应用后不变。验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
+// [OUTPUT]: 检查应用暂停和原话模式。验证会话模型在切换应用后不变。验证组合键、规则、翻译重试、预览、重贴、旧键放行与译文替换校验。
 // [POS]: 通过 shelf.m 运行。不启动录音，不调用外部服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 @interface WritingTestNative : TestDelivery
@@ -33,6 +33,11 @@ static void checkRender(NSString *text, NSString *lang, int32_t sid) {
     assert([@(a) isEqual:text] && [@(b) containsString:lang] && actual==sid);
 }
 static void testWriting(void) {
+    voco_writing_sync("{\"rules\":[{\"kind\":1,\"value\":\"demo\",\"paused\":true,\"verbatim\":true}]}");
+    assert([vocoPausedApps containsObject:@"demo"] && voco_output_plan(@"demo",NO).verbatim);
+    assert(!voco_output_plan(@"demo",YES).verbatim);
+    voco_writing_sync("{}");
+    assert(!vocoPausedApps.count);
     if (getenv("VOCO_WRITE_SHOTS")) setenv("VOCO_SNAPSHOTS",getenv("VOCO_WRITE_SHOTS"),1);
     voco_tts_hotkey("⌥ R");
     g_enabled=YES;

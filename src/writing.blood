@@ -13,6 +13,7 @@ pub struct WritingRule {
     pub style: str = ""
     pub scene: str = ""
     pub verbatim: bool = false
+    pub paused: bool = false
     pub asr: RuleModel = RuleModel {}
     pub translation: RuleModel = RuleModel {}
     pub project: str = ""
@@ -60,6 +61,7 @@ pub enum WritingAction {
     ChooseApp(str,str)
     Panel(str)
     Model(str,str,str)
+    PauseApp
     Verbatim
     Scene(str)
     AppLanguage(str)
@@ -95,7 +97,7 @@ fn load_writing(mut s: AppState) needs { std.sys.Env, std.sys.Fs, voco.bridge.Vo
 }
 
 fn copy_rule(r: WritingRule) -> WritingRule {
-    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), verbatim:r.verbatim, asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
+    WritingRule { kind: r.kind, name: r.name.clone(), value: r.value.clone(), target: r.target.clone(), style: r.style.clone(), scene: r.scene.clone(), verbatim:r.verbatim, paused:r.paused, asr: copy_model(r.asr), translation: copy_model(r.translation), project: r.project.clone() }
 }
 
 fn copy_writing(w: Writing) -> Writing {
@@ -252,6 +254,7 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
             }
             return
         }
+        .PauseApp => { s.tools.draft.paused = !s.tools.draft.paused; return }
         .Verbatim => { s.tools.draft.verbatim = !s.tools.draft.verbatim; return }
         .Scene(v) => { s.tools.draft.scene = move v; return }
         .Panel(id) => {
@@ -439,4 +442,12 @@ test "词典允许单独纠错或设置大小写，拒绝半组、跨行和空�
     words.value = "术语"
     assert(!project_value(mut words,[],"").is_empty())
     assert(project_value(mut words,[],"术语").is_empty())
+}
+
+test "暂停和忠实原话独立保存，修改场景时保留两个选项" {
+    let w=Writing { rules:[WritingRule { kind:1,value:"X.exe",name:"编辑器",paused:true,verbatim:true }] }
+    let next=copy_writing(w)
+    let _=bind_scene(mut next,"x.EXE","编辑器","chat")
+    let restored=std.json.decode<Writing>(std.json.encode(next))?
+    assert(restored.rules.len()==1 && restored.rules[0].paused && restored.rules[0].verbatim)
 }

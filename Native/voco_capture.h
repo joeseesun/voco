@@ -1,5 +1,5 @@
 // [INPUT]: 录音引擎提供输入格式和每批音频。系统听写请求可为空。
-// [OUTPUT]: 每个输入源独立转换至 16 kHz。切麦时转交整句录音和识别请求。按偏移取最多六秒预览。返回电平与单声道 PCM。
+// [OUTPUT]: 短锁截取当前整段音频用于恢复。每个输入源独立转换至 16 kHz。切麦时转交整句录音和识别请求。按偏移取最多六秒预览。返回电平与单声道 PCM。
 // [POS]: 每个输入节点单独持有。关闭时隔离晚到的音频，后续录音不共享转换器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -18,6 +18,7 @@
 - (BOOL)takeOver:(VocoCaptureBuffer *)previous;
 - (NSData *)previewFrom:(NSUInteger)offset;
 - (NSUInteger)byteCount;
+- (NSData *)checkpoint;
 - (NSData *)close;
 @end
 
@@ -93,6 +94,10 @@
         if (offset >= _pcm.length || _pcm.length-offset < 32000) return nil;
         return [_pcm subdataWithRange:NSMakeRange(offset,MIN(_pcm.length-offset,6*32000))];
     } @finally { [_lock unlock]; }
+}
+- (NSData *)checkpoint {
+    if (![_lock tryLock]) return nil;
+    @try { return _pcm.copy; } @finally { [_lock unlock]; }
 }
 - (NSData *)close {
     [_lock lock];

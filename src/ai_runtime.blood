@@ -1,5 +1,5 @@
 // [INPUT]: 读取已保存的模型、凭据、应用上下文和会话号。
-// [OUTPUT]: 为润色、翻译和改写组装 HTTP 或命令行参数。仅自动精校允许本地稿回退。
+// [OUTPUT]: 遵守仅本机处理偏好。为润色、翻译和改写组装 HTTP 或命令行参数。仅自动精校允许本地稿回退。
 // [POS]: 听写会话和设置请求共用协议。历史操作由 ui_requests 核验票据。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -54,6 +54,7 @@ fn prompt_args(cfg: voco.config.AppConfig, action: voco.services.AiAction, text:
 }
 
 fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.cfg.local_only { voco.bridge.complete_ai_for_session(session_id,"","仅本机处理，未调用文本服务"); return }
     // 只有自动精校失败时交付本地稿。翻译和改写保留原输入框。
     let fallback_text = if action is .Proofread { transcript.clone() } else { "" }
     let pid = s.cfg.default_provider

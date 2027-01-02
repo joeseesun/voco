@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: 拒绝输出超限的 AI 回复。Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: 记录文字和录音请求，严格模式拒绝外发。拒绝输出超限的 AI 回复。Windows 不发送录音中的预览文字。用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -124,6 +124,8 @@ static string reply(const Response& r, const string& proto) {
 void voco_preview_http(int, const char*, const char*, const char*) {}
 void voco_ai_http_async(int id, const char* url, const char* headers, const char* body, const char* proto,
                         const char* fallback, int timeout) {
+    if (cfg.localOnly) return;
+    if (current.id==id) current.route |= 32;
     background([=, u = string(url), h = string(headers), b = string(body), p = string(proto),
                 f = string(fallback), proxy = cfg.proxy] {
         auto text = reply(request("POST", u, h, b, timeout, proxy), p);
@@ -144,10 +146,11 @@ static string wav();
 void voco_cloud_asr_async(int id, const char* url, const char* proto, const char* secret, const char* model) {
     if (current.id != id || current.phase != Session::Decoding)
         return;
-    if (!current.cloud || current.offlineModel) {
+    if (cfg.localOnly || !current.cloud || current.offlineModel) {
         fail("识别方式已更改，录音未上传");
         return;
     }
+    current.route |= 64;
     background([id, u = string(url), p = string(proto), key = string(secret), m = string(model), data = wav(),
                 proxy = cfg.proxy] {
         string h = key.empty() ? "" : "Authorization: Bearer " + key + "\n";

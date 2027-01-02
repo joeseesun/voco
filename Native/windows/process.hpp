@@ -1,5 +1,5 @@
 // [INPUT]: 接收绝对 EXE 路径和 Blood 的参数数组。
-// [OUTPUT]: 允许更新器取消下载。限时返回 UTF-8 标准输出。失败时销毁作业及子进程。
+// [OUTPUT]: 仅本机时拒绝转交听写正文。允许更新器取消下载。限时返回 UTF-8 标准输出。失败时销毁作业及子进程。
 // [POS]: 本机 AI 和模型解包共用。参数不经过命令解释器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Handle {
@@ -105,6 +105,8 @@ static bool runExe(fs::path file, const vector<wstring>& args, string& out, int 
 }
 void voco_ai_cli_async(int id, const char* file, const char* json, const char* fallback, int timeout,
                        int probe) {
+    if (!probe && cfg.localOnly) return;
+    if (!probe && current.id==id) current.route |= 128;
     background([=, exe = wide(file), args = parse(json), fb = string(fallback)] {
         vector<wstring> argv;
         bool ok = args.is_array() && !args.empty();

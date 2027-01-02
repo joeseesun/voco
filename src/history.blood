@@ -1,5 +1,5 @@
 // [INPUT]: 读取配对历史、当前搜索词和临时勾选。
-// [OUTPUT]: 按选择删除原文与终稿。按显示顺序提取完整终稿。向本机保存面板提交快照。
+// [OUTPUT]: 删除时同步移动处理来源。按选择删除原文与终稿。按显示顺序提取完整终稿。向本机保存面板提交快照。
 // [POS]: 选择只驻留内存。新增听写时按原文和终稿保留勾选。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -113,6 +113,7 @@ fn remove_selected(mut s: AppState) -> bool {
         if s.selection.has(i) { continue }
         kept.entries.push(s.history.entries[i].clone())
         kept.originals.push(s.history.originals[i].clone())
+        kept.routes.push(if i<s.history.routes.len() { s.history.routes[i].clone() } else { "" })
     }
     if s.selection.has(0) {
         s.last_text = if kept.entries.is_empty() { "" } else { kept.entries[0].clone() }

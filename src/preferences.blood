@@ -1,5 +1,5 @@
 // [INPUT]: 读取当前会话的配置来源和设置草稿。
-// [OUTPUT]: 区分临时偏好和持久设置。提交成功才切换代理、启动项和恢复策略。
+// [OUTPUT]: 遵守仅本机处理偏好。区分临时偏好和持久设置。提交成功才切换代理、启动项和恢复策略。
 // [POS]: 供设置消息和原生事件共用。磁盘读写留给 config。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -37,6 +37,23 @@ test "代理保存失败保留生效值和草稿，成功才切换" {
     }
 }
 
+fn toggle_local_only(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if (voco.bridge.VocoMac.get_status_code() & 40) != 0 || s.manual.ticket != 0 || s.speaking {
+        voco.bridge.VocoMac.hud_toast(c"请在听写、文字处理或朗读结束后切换")
+        return
+    }
+    let next = s.cfg.clone()
+    next.local_only = !next.local_only
+    if !commit_config(mut s,move next) {
+        voco.bridge.VocoMac.hud_toast(c"保存失败，模式未改变")
+        return
+    }
+    if s.cfg.agent_access {
+        let _ = voco.bridge.VocoMac.agent_enable(if s.cfg.local_only { 0 } else { 1 })
+    }
+    sync_native(s)
+}
+
 fn toggle_learning(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     s.cfg.auto_learn = !s.cfg.auto_learn
     if voco.config.save(s.cfg, s.config_source) { sync_native(s) }
@@ -46,13 +63,24 @@ fn toggle_learning(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, st
     }
 }
 
+fn toggle_checkpoint(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if !s.cfg.keep_recent { return }
+    let next = s.cfg.clone()
+    next.checkpoint_audio = !next.checkpoint_audio
+    if commit_config(mut s,move next) { configure_recovery(s) }
+    else { voco.bridge.VocoMac.hud_toast(c"未能保存长听写保护设置") }
+}
+
 fn toggle_recovery(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    let old = s.cfg.checkpoint_audio
     s.cfg.keep_recent = !s.cfg.keep_recent
+    if !s.cfg.keep_recent { s.cfg.checkpoint_audio=false }
     if voco.config.save(s.cfg, s.config_source) {
         s.recovery_error = false
         configure_recovery(s)
         sync_history(s)
     } else {
+        s.cfg.checkpoint_audio=old
         s.cfg.keep_recent = !s.cfg.keep_recent
         voco.bridge.VocoMac.hud_toast(c"未能保存「本地保存输入记录」的设置")
     }

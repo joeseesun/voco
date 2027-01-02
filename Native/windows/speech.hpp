@@ -128,6 +128,7 @@ static void checkNewInput() {
     emit(VOCO_EV_INPUT,requestedInput.uid,requestedInput.name);
     toast(current.recordingTitle,0);
 }
+static void saveCheckpoint();
 static void audioTick() {
     checkNewInput();
     if (current.inputErrorUntil && GetTickCount64() >= current.inputErrorUntil) {
@@ -163,6 +164,12 @@ static void audioTick() {
     }
     if (mic) {
         string status = voco_input_status(GetTickCount64()/1000.0,current.began/1000.0,current.frameAt,current.nonzeroAt);
+        if (status.empty() && audio.size()>=270*16000)
+            status=to_string(300-audio.size()/16000)+" 秒后自动结束";
+        if (protectLong && audio.size()>=current.nextCheckpoint) {
+            current.nextCheckpoint=audio.size()+30*16000;
+            saveCheckpoint();
+        }
         if (status != current.health) {
             current.health = status;
             if (hud) InvalidateRect(hud,nullptr,FALSE);
@@ -216,12 +223,24 @@ static string wav() {
         bytes.append((char*)audio.data(), len);
     return bytes;
 }
+static void saveCheckpoint() {
+    if (!protectLong || recovery.empty() || current.mark || current.translation ||
+        !current.selection.empty() || current.collect || !current.nonzeroAt) return;
+    if (checkpointFile.empty()) {
+        FILETIME t;
+        GetSystemTimeAsFileTime(&t);
+        auto stamp=(uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;
+        checkpointFile=recovery/(L"failed-"+to_wstring(stamp)+L".wav");
+    }
+    if (!saveFile(checkpointFile,wav())) diskError=true;
+}
 int voco_has_last_wav() {
     return !audio.empty() && !mic;
 }
 void voco_clear_audio() {
     if (mic)
         return;
+    discardCheckpoint();
     audio.clear();
     lastFinal.clear();
     transientFailure.clear();
@@ -455,6 +474,7 @@ void voco_retry_failed(int index) {
     voco_retry_last_audio();
 }
 static void cancel() {
+    discardCheckpoint();
     if (current.externalCancel) *current.externalCancel = true;
     endMic();
     if (current.phase != Session::Ready && !current.preview)
@@ -465,8 +485,14 @@ static void cancel() {
 }
 static void fail(const string& msg) {
     if (current.externalCancel) *current.externalCancel = true;
-    if (!current.preview)
+    if (!current.preview) {
         saveFailed();
+        if (!retryPath.empty() || recovery.empty()) discardCheckpoint();
+        else if (!checkpointFile.empty()) {
+            failed.push_back(checkpointFile);
+            checkpointFile.clear();
+        }
+    }
     current = Session{};
     toast(msg);
 }
@@ -480,9 +506,13 @@ static void submit(bool markLocated) {
     endMic();
     voco_preview_sound(1);
     if (!voco_has_samples(audio.data(),audio.size())) {
+        discardCheckpoint();
         current = Session{};
         toast("未检测到语音");
         return;
+    }
+    if (!checkpointFile.empty()) {
+        if (current.collect) discardCheckpoint(); else saveCheckpoint();
     }
     recognize();
 }
@@ -541,7 +571,9 @@ static void finish(string text) {
     }
     lastFinal = text;
     removeRetried();
-    emit(VOCO_EV_TRANSCRIPT, text, current.raw, int(GetTickCount64() - current.began));
+    discardCheckpoint();
+    int route=current.route | (cfg.localOnly ? 1 : (current.cloud || current.offlineModel) ? 3 : 2);
+    emit(VOCO_EV_TRANSCRIPT, text, current.raw, int(min<ULONGLONG>(60000,GetTickCount64()-current.began)) | (route<<16));
     if (current.mark) {
         annotate(text);
         ShowWindow(hud, SW_HIDE);
@@ -614,7 +646,7 @@ static void bindAppRule(Session& s) {
         s.rule=row;
         auto scene=field(row,"scene");
         s.scene=scene=="chat" ? 1 : scene=="writing" ? 2 : scene=="code" ? 3 : 0;
-        if (row.contains("asr")) {
+        if (!cfg.localOnly && row.contains("asr")) {
             const auto& asr=row["asr"];
             auto provider=field(asr,"provider");
             if (!provider.empty()) {
@@ -633,7 +665,7 @@ int voco_session_model(int id, int translation, char* out, int cap) {
     return n ? n : -1;
 }
 static string renderInstruction(bool* styleOnly = nullptr) {
-    if (current.mark || current.collect || !current.target)
+    if (cfg.localOnly || current.mark || current.collect || !current.target)
         return {};
     string target = current.translation ? field(cfg.writing, "target") : "", style;
     if (!current.translation) target=field(current.rule,"target");

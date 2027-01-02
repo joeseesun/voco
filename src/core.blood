@@ -19,6 +19,7 @@ pub enum DictationPhase {
 
 @derive(std.Json)
 pub struct TranscriptHistory {
+    pub routes: Vec<str> = []
     pub originals: Vec<str> = []
     pub entries: Vec<str> = []
 }
@@ -32,6 +33,7 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
     if trimmed.is_empty() { return }
     let source = if raw.is_empty() { trimmed.clone() } else { raw.clone() }
     let originals: Vec<str> = [source.clone()]
+    let routes: Vec<str> = [""]
     let kept: Vec<str> = []
     kept.push(trimmed.clone())
     for i in 0..h.entries.len() {
@@ -39,9 +41,11 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
         let original = if i < h.originals.len() { h.originals[i].clone() } else { h.entries[i].clone() }
         if h.entries[i] != trimmed || original != source {
             originals.push(move original)
+            routes.push(if i<h.routes.len() { h.routes[i].clone() } else { "" })
             kept.push(h.entries[i].clone())
         }
     }
+    h.routes = move routes
     h.originals = move originals
     h.entries = move kept
 }
@@ -49,6 +53,7 @@ pub fn TranscriptHistory.save_pair(mut h: TranscriptHistory, text: str, raw: str
 pub fn TranscriptHistory.clear(mut h: TranscriptHistory) {
     h.entries.clear()
     h.originals.clear()
+    h.routes.clear()
 }
 
 pub fn history_title(text: str) -> str {

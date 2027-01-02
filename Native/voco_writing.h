@@ -5,6 +5,10 @@
 #pragma once
 
 static NSDictionary *g_writing;
+static NSSet<NSString *> *vocoPausedApps;
+static BOOL voco_input_paused(void) {
+    return vocoPausedApps.count && [vocoPausedApps containsObject:NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @""];
+}
 static NSArray *voco_languages(void) {
     return @[@"英语",@"日语",@"韩语",@"法语",@"德语",@"西班牙语",@"简体中文",@"繁體中文",@"意大利语",@"葡萄牙语",@"俄语",@"泰语"];
 }
@@ -13,7 +17,14 @@ static NSString *voco_language(NSString *name) {
 }
 void voco_writing_sync(const char *json) {
     id data=[NSJSONSerialization JSONObjectWithData:[@(json ?: "") dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-    if ([data isKindOfClass:NSDictionary.class]) g_writing=data;
+    if (![data isKindOfClass:NSDictionary.class]) return;
+    g_writing=data;
+    NSMutableSet *names=[NSMutableSet set];
+    for (NSDictionary *rule in g_writing[@"rules"]) {
+        if ([rule[@"kind"] intValue]==1 && [rule[@"paused"] boolValue] && [rule[@"value"] length])
+            [names addObject:rule[@"value"]];
+    }
+    vocoPausedApps=names.copy;
 }
 // ==== 仅查询本机应用注册信息。排除后台进程，不启动应用 ====
 int32_t voco_rule_apps(char *out, int32_t cap) {

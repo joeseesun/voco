@@ -209,6 +209,7 @@ static CGEventFlags g_read_mods;
 static BOOL g_dark_theme = NO;
 static BOOL g_haptics_enabled = YES;
 static BOOL g_mute_during_record = NO;
+static BOOL vocoLocalOnly;
 static int32_t g_asr_backend_mode = 0; // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood
 static NSString *g_lang_code = @"zh";
 static NSString *g_proxy_url = @"";
@@ -1135,7 +1136,9 @@ static void voco_cancel_active_ai(void) {
 @property (nonatomic) BOOL locked;
 @property (nonatomic) BOOL hotkeyDown;
 @property (nonatomic) BOOL heardSignal;
-@property (nonatomic) double lastFrame, lastNonzero;
+@property (nonatomic) int route;
+@property (nonatomic) double lastFrame, lastNonzero, nextCheckpoint;
+@property (nonatomic) int remainingSeconds;
 @property (nonatomic, copy) NSString *inputHealth;
 @property (nonatomic) double captureStart;
 @property (nonatomic) double holdBegan;
@@ -1365,8 +1368,19 @@ static void voco_restore_output_mute(VocoNative *s) {
             [self finishListening];
             return;
         }
-        if (now - self.captureStart >= 590) {
-            [self.hud showMode:VocoBubbleRecord title:@"即将自动结束" body:self.hud.bubble.bodyText accent:nil];
+        if (self.collectSession || self.annotationSession || self.pendingSelection.length || self.plan.translating) {
+            if (vocoCheckpointKey) voco_clear_checkpoint();
+        } else if (vocoProtectLong && now>=self.nextCheckpoint) {
+            NSData *snapshot=[self.captureBuffer checkpoint];
+            if (snapshot) {
+                self.nextCheckpoint=now+30;
+                if (voco_has_samples(snapshot.bytes,snapshot.length/2)) voco_checkpoint(voco_make_wav(snapshot));
+            }
+        }
+        int remaining=(int)ceil(600-(now-self.captureStart));
+        if (remaining<=30 && self.remainingSeconds!=remaining) {
+            self.remainingSeconds=remaining;
+            [self showRecordingStatus];
         }
         if (self.activeTrigger == 2 && !self.locked && voco_hotkey_is_modifier_mode() && now - self.captureStart > 0.8) {
             if (voco_hotkey_hardware_down()) {
@@ -1722,6 +1736,14 @@ static void voco_restore_output_mute(VocoNative *s) {
         }
         return YES;
     }
+    if (!self.capturing && !self.finishing && !self.ready &&
+        (type==kCGEventFlagsChanged || type==kCGEventOtherMouseDown || type==kCGEventLeftMouseDown) &&
+        voco_input_paused()) {
+        [self markHotkeyChorded];
+        [self disarmHold];
+        self.hotkeyDown=self.modifierHeld=self.translationArmed=self.rightOptionDown=NO;
+        return YES;
+    }
     if (type == kCGEventFlagsChanged) {
         if (!g_enabled) return YES;
         CGKeyCode code = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
@@ -1986,7 +2008,7 @@ static void voco_restore_output_mute(VocoNative *s) {
             if (g_enabled && !self.voiceAnnotationActive) {
                 BOOL matchCombo = (g_hotkey_mode == 5 && code == 49 && mods == kCGEventFlagMaskAlternate) ||
                                   (g_hotkey_mode == 6 && code == 49 && mods == kCGEventFlagMaskControl);
-                if (matchCombo) {
+                if (matchCombo && (self.capturing || !voco_input_paused())) {
                     if (isRepeat) return NO;
                     if (self.capturing && !self.finishing && self.activeTrigger == 2 && self.locked) {
                         [self finishListening];
@@ -2231,6 +2253,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 
 // ==== 启动时确定本句去向。异步识别完成时不重读设置 ====
 - (void)startOutputSession {
+    self.route=0;
     [self resetAnnotationTap];
     [self.reader finish:nil];
     [VocoAnnotationBoard.shared cancel];
@@ -2308,7 +2331,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [self endPolish];
     __weak VocoNative *ws=self;
     NSUInteger sid=self.sessionId;
-    if (!self.plan.verbatim && self.plan.scene!=3 && vocoLivePolish && !self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
+    if (!vocoLocalOnly && !self.plan.verbatim && self.plan.scene!=3 && vocoLivePolish && !self.annotationSession && !self.collectSession && !self.pendingSelection.length &&
         !self.plan.translating && !self.plan.literal && !IsSecureEventInputEnabled() &&
         !voco_is_protected_ax((__bridge AXUIElementRef)self.sourceField)) {
         self.polish = [VocoLivePolish new];
@@ -2377,6 +2400,7 @@ static void voco_restore_output_mute(VocoNative *s) {
         else if (self.polish.ticket || self.polish.edited.length)
             title = self.locked ? @"AI 润色 · 再按结束" : @"AI 润色 · 松开结束";
     }
+    if (self.remainingSeconds>0) title=[NSString stringWithFormat:@"%d 秒后自动结束",self.remainingSeconds];
     if (self.inputHealth.length) title = self.inputHealth;
     [self.hud showMode:VocoBubbleRecord title:title body:caption accent:accent];
     if (self.plan.translating) [self showLanguage];
@@ -2403,6 +2427,8 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.holdMissCount = 0;
     self.captureStart = CACurrentMediaTime();
     self.lastFrame = self.lastNonzero = 0;
+    self.nextCheckpoint = self.captureStart+30;
+    self.remainingSeconds=0;
     self.inputHealth = @"正在连接麦克风…";
     self.paletteStart=paletteSelected ? paletteClock() : 0;
     self.lastVoiceAt = self.captureStart;
@@ -2427,7 +2453,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 
 // ---- Capture & Recognition ----
 - (void)beginCaptureWithTrigger:(int32_t)trigger btn:(uint32_t)btn locked:(BOOL)locked allowCopy:(BOOL)allowCopy {
-    if (self.finishing || self.capturing) return;
+    if (self.finishing || self.capturing || voco_input_paused()) return;
     if (!voco_has_mic_permission()) {
         [self.hud toast:@"请在设置中允许麦克风权限"];
         return;
@@ -2435,6 +2461,12 @@ static void voco_restore_output_mute(VocoNative *s) {
     NSRunningApplication *frontApp = NSWorkspace.sharedWorkspace.frontmostApplication;
     NSString *bid = frontApp.processIdentifier != getpid() ? (frontApp.bundleIdentifier ?: @"") : @"";
     VocoOutputPlan *plan=voco_output_plan(self.voiceAnnotationActive ? nil : bid,trigger==VocoTriggerTranslate);
+    if (vocoLocalOnly) {
+        if (trigger==VocoTriggerTranslate) { [self.hud toast:@"仅本机处理，未翻译"]; return; }
+        plan.backend=0;
+        plan.asr=@{@"provider":@"local",@"model":@"sensevoice-builtin"};
+        plan.target=plan.style=nil;
+    }
     BOOL useSV=plan.backend==0 && voco_sv_available();
     BOOL local=[plan.asr[@"provider"] isEqual:@"local"] && plan.backend!=1;
     if (local && plan.backend==0 && !useSV) {
@@ -2477,7 +2509,7 @@ static void voco_restore_output_mute(VocoNative *s) {
                 self.sourceField = CFBridgingRelease(field);
                 self.sourceWindow = CFBridgingRelease(voco_ax_element_attr(field,CFSTR("AXWindow")));
             }
-            BOOL inspect = trigger < VocoTriggerTranslate && !voco_is_protected_ax(field);
+            BOOL inspect = !vocoLocalOnly && trigger < VocoTriggerTranslate && !voco_is_protected_ax(field);
             NSString *selection = inspect && field ? voco_ax_string_attr(field, kAXSelectedTextAttribute) : nil;
             NSString *sel = [selection stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (sel.length > 0 && sel.length <= 8000) {
@@ -2522,12 +2554,15 @@ static void voco_restore_output_mute(VocoNative *s) {
     NSLocale *loc = [NSLocale localeWithLocaleIdentifier:voco_lang_locale(g_lang_code)];
     self.waitingForApple = NO;
     self.appleFinished = NO;
-    self.recognizer = [[SFSpeechRecognizer alloc] initWithLocale:loc];
+    self.recognizer = vocoLocalOnly ? nil : [[SFSpeechRecognizer alloc] initWithLocale:loc];
     if (!self.recognizer.isAvailable && plan.backend != 2 && !useSV) {
         [self cancelSessionWithToast:@"Apple 听写暂不可用，请稍后重试"];
         return;
     }
     self.speechReq = self.recognizer.isAvailable && (!local || self.recognizer.supportsOnDeviceRecognition) ? [SFSpeechAudioBufferRecognitionRequest new] : nil;
+    // 低四位记录起录路径，高位记录实际调用过的服务。
+    self.route = vocoLocalOnly ? 1 : plan.backend==2 ? 3 : useSV ? 2 : 4;
+    if (self.speechReq) self.route |= 16;
     self.speechReq.shouldReportPartialResults = YES;
     if (self.recognizer.supportsOnDeviceRecognition) {
         self.speechReq.requiresOnDeviceRecognition = YES;
@@ -2654,6 +2689,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     [g_wav_lock unlock];
     if (!self.annotationSession && !self.collectSession && !self.pendingSelection.length)
         self.audioKey = voco_stage_recording(g_last_wav);
+    else voco_clear_checkpoint();
 
     [self showProcessing:self.collectSession ? @"收纳中…" : @"识别中…"];
     [self armRecognitionTimeout:sid];
@@ -2740,6 +2776,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     self.finishing = YES;
     [self startOutputSession];
     self.retrying = YES;
+    self.route = vocoLocalOnly ? 1 : g_asr_backend_mode==2 ? 3 : 2;
     self.audioKey = key;
     self.lastFrontBundleId = @"";
     self.collectSession = self.annotationSession = NO;
@@ -2891,7 +2928,7 @@ static void voco_restore_output_mute(VocoNative *s) {
     }
     NSString *original = [raw isEqual:clean] ? @"" : raw;
     void (^record)(void) = ^{
-        voco_push_event(VOCO_EV_TRANSCRIPT, clean.UTF8String, original.UTF8String, elapsedMs);
+        voco_push_event(VOCO_EV_TRANSCRIPT, clean.UTF8String, original.UTF8String, elapsedMs | (self.route<<16));
     };
 
     if (annotation) {
@@ -2941,6 +2978,7 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)cancelSessionWithToast:(NSString *)msg {
     [self hideLanguage];
     self.plan=nil; self.translationSpan=nil; self.translationArmed=NO;
+    voco_clear_checkpoint();
     if (!self.retrying) voco_drop_recording(self.audioKey);
     self.audioKey = self.rawDraft = self.localDraft = nil;
     [self.externalASR cancel];
@@ -3051,6 +3089,8 @@ void voco_install_close_to_hide(void) {
 void voco_preview_http(int32_t ticket, const char *url, const char *headers, const char *body) {
     VocoNative *s = g_native;
     if (!s.capturing || s.finishing || !vocoLivePolish || IsSecureEventInputEnabled()) return;
+    if (vocoLocalOnly) return;
+    if (url && *url) s.route |= 32;
     [s.polish start:ticket url:@(url ?: "") headers:@(headers ?: "") body:@(body ?: "")];
 }
 
@@ -3218,7 +3258,8 @@ void voco_sync_config(
     g_haptics_enabled = (haptics_enabled != 0);
     voco_set_sounds(sound_enabled != 0, sound_style, sound_level);
     g_mute_during_record = (mute_during_record != 0);
-    g_asr_backend_mode = asr_backend_mode;
+    vocoLocalOnly = asr_backend_mode == 4;
+    g_asr_backend_mode = vocoLocalOnly ? 0 : asr_backend_mode;
     g_organize = organize != 0;
     if (lang_code && lang_code[0]) g_lang_code = [NSString stringWithUTF8String:lang_code];
     g_proxy_url = (proxy_url && proxy_url[0]) ? [NSString stringWithUTF8String:proxy_url] : @"";
@@ -3300,6 +3341,7 @@ void voco_discard_latest(const char *next) {
 }
 
 void voco_clear_audio(void) {
+    voco_clear_checkpoint();
     if (g_native.finishing || g_native.capturing) return;
     for (NSString *key in voco_recording_keys()) voco_drop_recording(key);
     voco_discard_latest(NULL);
@@ -3529,6 +3571,8 @@ void voco_ai_http_async(
     int32_t timeout_sec
 ) {
     if (!g_native.finishing || (int32_t)g_native.sessionId != session_id) return;
+    if (vocoLocalOnly) return;
+    g_native.route |= 32;
     NSString *urlStr = url ? [NSString stringWithUTF8String:url] : @"";
     NSString *hdrStr = headers_nl ? [NSString stringWithUTF8String:headers_nl] : @"";
     NSString *bodyStr = body ? [NSString stringWithUTF8String:body] : @"";
@@ -3772,6 +3816,8 @@ int32_t voco_copy_result(const char *text, int32_t revision) {
 
 void voco_cloud_asr_async(int32_t session_id, const char *url, const char *protocol,
                           const char *api_key, const char *model) {
+    if (vocoLocalOnly) return;
+    if ((int32_t)g_native.sessionId==session_id) g_native.route |= 64;
     NSString *proto = @(protocol ?: ""), *key = @(api_key ?: ""), *modelName = @(model ?: "");
     NSURL *endpoint = [NSURL URLWithString:@(url ?: "")];
     dispatch_async(dispatch_get_main_queue(), ^{
