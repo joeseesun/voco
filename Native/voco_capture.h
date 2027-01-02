@@ -1,5 +1,5 @@
 // [INPUT]: 录音引擎提供输入格式和每批音频。系统听写请求可为空。
-// [OUTPUT]: 复用本句的转换缓冲，返回电平和单声道 16 kHz PCM。
+// [OUTPUT]: 录音中按需复制最近六秒供本地字幕使用。复用本句的转换缓冲，返回电平和单声道 16 kHz PCM。
 // [POS]: 每次录音单独持有。关闭时隔离晚到的音频，后续录音不共享转换器。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -15,6 +15,7 @@
 }
 - (instancetype)initWithInput:(AVAudioFormat *)input speech:(SFSpeechAudioBufferRecognitionRequest *)speech;
 - (double)consume:(AVAudioPCMBuffer *)buffer;
+- (NSData *)previewPCM;
 - (NSData *)close;
 @end
 
@@ -59,6 +60,14 @@
             sum += v*v;
         }
         return sqrt(sum/count);
+    } @finally { [_lock unlock]; }
+}
+- (NSData *)previewPCM {
+    if (![_lock tryLock]) return nil;
+    @try {
+        NSUInteger length = MIN(_pcm.length, 6 * 16000 * sizeof(int16_t));
+        if (length < 16000 * sizeof(int16_t)) return nil;
+        return [_pcm subdataWithRange:NSMakeRange(_pcm.length-length,length)];
     } @finally { [_lock unlock]; }
 }
 - (NSData *)close {

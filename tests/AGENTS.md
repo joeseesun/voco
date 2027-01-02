@@ -12,7 +12,7 @@
 - writing.m 用合成事件检查完整口令、应用覆盖、切换语言、重试、复制和失效范围。
 - export_notice.m 实写两种文件。验证打开、定位、关闭与失效提示。
 - history_export.m 验证 Markdown 换行。用 PDFKit 核对跨页行序。
-- runtime.m 测试录音缓冲和外部进程。模拟 HTTP 并发。验证进度合并、剪贴板版本和离屏交互。
+- runtime.m 验证右 Option 字幕、离屏恢复、双屏坐标与预览隔离。测试录音缓冲和外部进程。模拟 HTTP 并发。验证进度合并、剪贴板版本和离屏交互。
 - shelf.sh VOCO_CLICK_OFFSCREEN=1 仅测单击。VOCO_RUNTIME_OFFSCREEN=1 运行离屏集成测试。 在临时目录链接 ScreenCaptureKit 和 PDFKit。支持单独运行离屏截图测试。分进程运行设置窗口、写作和收纳测试。VOCO_SHELF_OFFSCREEN=1 只测离屏入口与收纳列表。
 - shelf.m 在设置测试中执行终稿导出检查。隔离收纳位置偏好。拦截单条与整篮拖放载荷，核对剪贴板不变。检查音频资源、音量和静音。验证工具测试不取消听写，拒绝非零退出时的残缺输出。核对设置窗口启闭和浮窗隔离。提供私有粘贴板，验证倒排、合并、拖出和开合动效。分发朗读和标注编辑测试。
 - shelf_list.m 用私有粘贴板核对千条倒排、滚动复用、长句、置顶、旧操作失效和连续开合。VOCO_SHELF_RENDER 指定离屏明暗截图目录。
