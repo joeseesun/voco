@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、密钥来源、朗读预设、试听草稿、播放状态和生效配置。
-// [OUTPUT]: 绘制密钥状态与操作、服务商菜单、等宽音色按钮和语速分段控件。
+// [OUTPUT]: 显示 Windows 系统音色提示。绘制密钥状态与操作、服务商菜单、等宽音色按钮和语速分段控件。
 // [POS]: 供 voice_views 调用。菜单移动只改变高亮。确认后才切换草稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -84,7 +84,9 @@ fn tts_source(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>, engines: V
             }
         }
     }
-    if local {
+    if cur.id == "windows" {
+        caption(p, mut v, "local_hint", "可在 Windows 语音设置中安装对应语言的音色。")
+    } else if local {
         let size = if cur.id == "neutts" { "95" } else { "142" }
         caption(p, mut v, "local_hint", "首次朗读时，如果本机没有这个模型，会下载约 ${size} MB。")
     }

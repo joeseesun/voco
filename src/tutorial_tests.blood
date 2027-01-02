@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实教程视图、FakeShell 和 Tape，模拟首启、选片和回看。
-// [OUTPUT]: 验证两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
+// [OUTPUT]: 验证 Windows 更新操作与布局。验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
 // [POS]: 只执行播放状态更新，不向系统发送按键、权限或录音请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -13,6 +13,13 @@ fn guide_click(r: ui.Rect) -> ui.Tape {
     let x = r.x + r.w*0.5
     let y = r.y + r.h*0.5
     ui.Tape { steps: [ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+}
+
+test "后台启动只隐藏已有配置的设置窗口" {
+    assert(voco.start_hidden(true, ["Voco","--background"]))
+    assert(!voco.start_hidden(false, ["Voco","--background"]))
+    assert(!voco.start_hidden(true, ["Voco"]))
+    assert(!voco.start_hidden(true, ["Voco","--background=false"]))
 }
 
 test "新配置连播三段，末帧停留，已有配置不打扰" {
@@ -72,6 +79,27 @@ test "演示与生效键位一致，默认不启用鼠标录音" {
     assert(mark_lesson(s).a == "右 Ctrl")
     assert(keyboard_lesson(s,false).demo is .Menu)
     assert(!guide_lessons(s,3)[4].a.contains("Option"))
+}
+
+test "Windows 关于页随更新状态切换操作，Mac 隐藏" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<voco.Msg>(704.0,520.0)
+    let s = voco.AppState { tab: .About }
+    let panel = ui.key("root").child("pane").child(tab_name(.About)).child("body_inner").child("about").child("win_update")
+    let _ = scene.step_with(s,mut shell,text,draw)
+    assert(scene.rect_of(panel) is .None)
+    s.platform = .Windows
+    s.update_status = "1.1.3 已就绪，退出时安装"
+    for id in ["check","cancel","download","cancel","restart","manual"] {
+        scene.invalidate()
+        let _ = scene.step_with(s,mut shell,text,draw)
+        let row = panel.child("actions")
+        let .Some(btn) = scene.rect_of(row.child(id)) else { assert(false); return }
+        assert(btn.x + btn.w <= 704.0)
+        assert((scene.rect_of(row.child("skip")) is .Some(_)) == (s.update_phase == 2 || s.update_phase == 4))
+        s.update_phase = s.update_phase + 1
+    }
 }
 
 test "关于页的两个入口能选片、暂停、重播和返回" {

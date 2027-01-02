@@ -1,4 +1,4 @@
-# [INPUT]: 从固定版本的发行包读取 Blood 和 Sherpa ONNX。
+# [INPUT]: 校验 Blood、Sherpa ONNX 和 zlib。通过 Rust 构建 TinyASR。将更新公钥嵌入程序。
 # [OUTPUT]: 生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -26,8 +26,26 @@ tar -xf "$build/sdk.tbz" -C $build
 & $blood check
 Copy-Item "$build/$lib/lib/*.lib" $build -Force
 Get-VerifiedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp" "$build/json.hpp" "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+Get-VerifiedFile 'https://github.com/madler/zlib/archive/refs/tags/v1.3.1.zip' "$build/zlib.zip" '50b24b47bf19e1f35d2a21ff36d2a366638cdf958219a66f30ce0861201760e6'
+tar -xf "$build/zlib.zip" -C $build
+$z = "$build/zlib-1.3.1"
+Push-Location $z
+try {
+    cl.exe /nologo /c /O2 /MD adler32.c crc32.c inffast.c inflate.c inftrees.c zutil.c
+} finally { Pop-Location }
+Copy-Item "$z/zlib.h","$z/zconf.h" $build -Force
+cargo rustc --manifest-path Native/tinyasr/Cargo.toml --target-dir "$build/rust" --target x86_64-pc-windows-msvc --locked --release --features std,c-api --lib --crate-type cdylib
+$rust = "$build/rust/x86_64-pc-windows-msvc/release"
+Copy-Item "$rust/tinyasr.dll.lib" "$build/tinyasr.lib" -Force
+Copy-Item "$rust/tinyasr.dll" "$build/tinyasr.dll" -Force
+$vad = [IO.Compression.GzipStream]::new([IO.File]::OpenRead("$PWD/assets/tinyasr/silero_vad.onnx.gz"),[IO.Compression.CompressionMode]::Decompress)
+$target = [IO.File]::Create("$build/silero_vad.onnx")
+try { $vad.CopyTo($target) } finally { $target.Dispose(); $vad.Dispose() }
+$pub = ((Get-Content packaging/windows-public.pem) | Where-Object { $_ -notmatch '^-----' }) -join ''
+if ([Convert]::FromBase64String($pub).Length -ne 422) { throw 'Missing Windows update public key' }
+[IO.File]::WriteAllText("$build/update-key.h", "static const char* updatePublicKey = ""$pub"";")
 cl.exe /nologo /c /O2 /utf-8 /EHsc /std:c++17 /MD "/I$build" Native/windows/voco.cpp "/Fo$build/voco.obj"
-lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj"
+lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj" "$z/adler32.obj" "$z/crc32.obj" "$z/inffast.obj" "$z/inflate.obj" "$z/inftrees.obj" "$z/zutil.obj"
 Copy-Item "$build/$lib/lib/*.dll" $build -Force
 & $blood build voco.main -o "$build/Voco.exe"
 dumpbin /dependents "$build/Voco.exe"
@@ -41,6 +59,8 @@ $crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter 'Microsoft.V
 if (!$crt) { throw 'Missing x64 Visual C++ redistributable' }
 Copy-Item "$($crt.FullName)/*.dll" $pack -Force
 Copy-Item Native/Notices $pack -Recurse -Force
+Copy-Item "$z/LICENSE" "$pack/Notices/zlib.txt" -Force
+Copy-Item "$build/silero_vad.onnx","$build/tinyasr.dll" $pack -Force
 New-Item "$pack/assets" -ItemType Directory -Force | Out-Null
 Copy-Item assets/icons,assets/sounds "$pack/assets" -Recurse -Force
 Copy-Item assets/*-256.png "$pack/assets" -Force
@@ -52,7 +72,24 @@ if ((Get-FileHash "$pack/model.int8.onnx").Hash -ne 'c71f0ce00bec95b07744e116345
     (Get-FileHash "$pack/tokens.txt").Hash -ne 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc') { throw 'Wrong SenseVoice model' }
 if ($env:GITHUB_ACTIONS) {
     Copy-Item "$build/$lib/lib/*.dll" "$build/$archive" -Force
-    cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$build/$archive/check.exe" /link "/LIBPATH:$build" sherpa-onnx-c-api.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
+    Copy-Item "$build/silero_vad.onnx","$build/tinyasr.dll" "$build/$archive" -Force
+    cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MD "/I$build" tests/windows.cpp "/Fo$build/test.obj" "/Fe$build/$archive/check.exe" /link "/LIBPATH:$build" voco-win.lib tinyasr.lib sherpa-onnx-c-api.lib bcrypt.lib winmm.lib shell32.lib advapi32.lib winhttp.lib crypt32.lib comdlg32.lib windowscodecs.lib comctl32.lib sapi.lib uuid.lib ole32.lib oleaut32.lib user32.lib gdi32.lib dwmapi.lib uiautomationcore.lib
+    $testKey = [Security.Cryptography.RSA]::Create(3072)
+    try {
+        $body = @{
+            product='voco';platform='windows-x64';version='9.9.9'
+            full=@{bytes=160000000;sha256=('a'*64)}
+            patch=@{bytes=30000000;sha256=('b'*64);base='sensevoice-20240717'}
+        } | ConvertTo-Json -Compress
+        $raw = [Text.Encoding]::UTF8.GetBytes($body)
+        $signature = $testKey.SignData($raw,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $fixture = @{
+            pub=[Convert]::ToBase64String($testKey.ExportSubjectPublicKeyInfo())
+            payload=[Convert]::ToBase64String($raw)
+            signature=[Convert]::ToBase64String($signature)
+        } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText("$build/$archive/test_wavs/updates.json",$fixture)
+    } finally { $testKey.Dispose() }
     & "$build/$archive/check.exe" "$build/$archive/test_wavs"
     if (Test-Path "$pack/check.exe") { throw "Test executable in staging" }
 }
@@ -62,7 +99,16 @@ if (!(Test-Path $iscc) -and $env:GITHUB_ACTIONS -and !(Get-Command iscc.exe -Err
 }
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 & $iscc /Qp packaging/windows.iss
-$installer = Get-Item "$build/release/Voco-1.1.1-windows-x64.exe"
-$sha = (Get-FileHash $installer).Hash.ToLower()
-"$sha  $($installer.Name)" | Tee-Object -FilePath "$installer.sha256"
-if ($env:GITHUB_ACTIONS) { & ./tests/install-windows.ps1 $installer.FullName $build }
+& $iscc /Qp /DPatch packaging/windows.iss
+$installer = Get-Item "$build/release/Voco-1.1.2-windows-x64.exe"
+$patch = Get-Item "$build/release/Voco-1.1.2-windows-x64-patch.exe"
+if ($patch.Length -gt $installer.Length * 0.9) { throw 'Insufficient patch savings' }
+foreach ($file in @($installer,$patch)) {
+    $sha = (Get-FileHash $file).Hash.ToLower()
+    [IO.File]::WriteAllText("$file.sha256","$sha  $($file.Name)`n")
+    Write-Host "$sha  $($file.Name)"
+}
+if ($env:GITHUB_ACTIONS) {
+    Get-VerifiedFile 'https://github.com/joeseesun/voco/releases/download/v1.1.1/Voco-1.1.1-windows-x64.exe' "$build/base.exe" 'e2329d6a649be55a923b46aeba7df4e1178429ece8bb46f8ae0fe95b550227aa'
+    & ./tests/install-windows.ps1 $installer.FullName $build $patch.FullName "$build/$archive/check.exe"
+}

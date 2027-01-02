@@ -1,5 +1,5 @@
 // [INPUT]: 用独立窗口、合成鼠标坐标和真实 NSMenu 驱动收纳篮。
-// [OUTPUT]: 校验点击展开、跨屏拖动、位置恢复、原位唤出和显隐偏好回传。
+// [OUTPUT]: 拦截离屏菜单。校验点击展开、跨屏拖动、位置恢复、双屏接缝内侧唤出、跨屏收起、按钮复用和按下期间的延后刷新、移开折返和显隐偏好回传。
 // [POS]: shelf.m 调用。测试不移动用户的鼠标。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void chooseVisibility(VocoShelfPanel *s, NSString *label) {
@@ -90,7 +90,40 @@ static void testShelfMove(VocoShelfPanel *s, NSArray *items) {
     printf("OK: basket drag across %lu displays, click, header drag, restore\n", NSScreen.screens.count);
 }
 
+// ==== 右侧 Dock、相邻显示器、移动到屏幕内部 ====
+static void testShelfRevealZone(void) {
+    NSRect screen = NSMakeRect(-1440,0,1440,900);
+    NSRect visible = NSMakeRect(-1440,0,1360,870);
+    NSRect strip = shelfRightStrip(screen);
+    for (NSInteger y = 0; y < 900; ++y) {
+        assert(NSPointInRect(NSMakePoint(-36,y),strip));
+        assert(NSPointInRect(NSMakePoint(-0.5,y),strip));
+        assert(!NSPointInRect(NSMakePoint(-36.5,y),strip));
+        assert(!NSPointInRect(NSMakePoint(0,y),strip));
+    }
+    NSRect button = shelfFit(shelfCenter(nil,visible),NSMakeSize(46,60),visible);
+    NSRect zone = shelfRevealZone(button,visible,screen);
+    NSPoint near = NSMakePoint(-1,NSMidY(button)+95);
+    NSPoint home = NSMakePoint(NSMidX(button),NSMidY(button));
+    assert(NSPointInRect(near,zone) && NSPointInRect(home,zone));
+    assert(!NSPointInRect(NSMakePoint(1,home.y),zone));
+    assert(!NSPointInRect(NSMakePoint(-1,home.y+160),zone));
+    VocoShelfEdgeState state = {0};
+    assert(!voco_shelf_track_edge(&state,near,ShelfRightEdge,NO,1));
+    assert(voco_shelf_track_edge(&state,near,ShelfRightEdge,NO,1.1) && state.revealed);
+    NSPoint away = NSMakePoint(-300,home.y);
+    assert(!voco_shelf_track_edge(&state,away,ShelfOutside,NO,2));
+    assert(!voco_shelf_track_edge(&state,home,ShelfNearButton,NO,2.35));
+    assert(!voco_shelf_track_edge(&state,home,ShelfNearButton,NO,3) && state.revealed);
+    button.origin.x = -700;
+    zone = shelfRevealZone(button,visible,screen);
+    assert(!NSPointInRect(near,zone) && !NSPointInRect(home,zone));
+    assert(NSPointInRect(NSMakePoint(-716,home.y),zone));
+    assert(!NSPointInRect(NSMakePoint(-716,home.y+95),zone));
+}
+
 static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
+    testShelfRevealZone();
     NSInteger before = testBoard.changeCount;
     __block int changes = 0;
     s.onEdit = ^(int32_t kind, int32_t value) {
@@ -122,7 +155,9 @@ static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
 
     // 隐藏后先移开。旧位置、按住经过和快速划过均不唤出。
     NSPoint home = NSMakePoint(NSMidX(saved),NSMidY(saved));
-    NSPoint away = NSMakePoint(NSMidX(original),NSMidY(original));
+    // 旧位置中心已在全高触发区内。取原按钮内侧且不落入右侧触发区的点。
+    NSPoint away = NSMakePoint(NSMinX(original)+4,NSMidY(original));
+    [s resetEdgeAt:home];
     [s trackPointer:home dragging:NO now:1];
     [s trackPointer:home dragging:NO now:1.2];
     assert(!s.edge.isVisible && s.edgeState.waitForExit);
@@ -143,6 +178,8 @@ static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
     assert(!s.expanded && NSPointInRect(home,s.edge.frame));
     [s trackPointer:away dragging:NO now:7];
     [s trackPointer:away dragging:NO now:7.3];
+    assert(s.edge.isVisible && !s.expanded);
+    [s trackPointer:away dragging:NO now:7.5];
     assert(!s.edge.isVisible && ![s containsWindow:s.edge.windowNumber]);
     [s trackPointer:home dragging:NO now:8];
     [s trackPointer:home dragging:NO now:8.1];
@@ -171,4 +208,180 @@ static void testShelfEdge(VocoShelfPanel *s, NSArray *items) {
     assert(changes==6 && !s.autoHide && !s.edge.isVisible && testBoard.changeCount==before);
     s.onEdit = nil;
     puts("OK: hide via menu, original position, mouse exit, drag guard, restored mode, dictation unaffected");
+}
+
+// ==== 离屏模式仅在独立测试进程运行。窗口不提交给桌面，菜单保留真实动作 ====
+@interface TestShelfSurface : VocoFloatingPanel
+@property(nonatomic) BOOL shown;
+@end
+@implementation TestShelfSurface
+- (BOOL)isVisible { return self.shown; }
+- (void)orderFrontRegardless { self.shown = YES; }
+- (void)orderOut:(id)sender { self.shown = NO; }
+@end
+
+static NSMenu *capturedShelfMenu;
+static void captureShelfMenu(id cls, SEL cmd, NSMenu *menu, NSEvent *event, NSView *view) {
+    assert([(VocoFloatingPanel *)view.window showingMenu]);
+    capturedShelfMenu = menu;
+}
+
+static void testShelfOffscreen(void) {
+    testShelfRevealZone();
+    StaticShelf *s = [StaticShelf new];
+    s.edge = [TestShelfSurface new];
+    s.panel = [TestShelfSurface new];
+    s.edge.shelf = s.panel.shelf = s;
+    s.position = nil;
+    s.screen = NSScreen.screens.firstObject;
+    method_setImplementation(class_getClassMethod(NSMenu.class,@selector(popUpContextMenu:withEvent:forView:)),(IMP)captureShelfMenu);
+    [s apply:@[@"测试条目"] change:0 saved:YES];
+    NSRect original = s.edge.frame;
+    NSPoint away = NSMakePoint(NSMidX(s.screen.frame),NSMidY(s.screen.frame));
+    NSPoint near = NSMakePoint(NSMaxX(s.screen.frame)-36,NSMidY(original)+150);
+    NSPoint home = NSMakePoint(NSMidX(original),NSMidY(original));
+    NSPoint click = NSMakePoint(20,20);
+    // 常显和自动隐藏都要沿边重新定位。两次停靠之间不离开右侧。
+    for (int mode = 0; mode <= 1; ++mode) {
+        s.autoHide = mode;
+        [s resetEdgeAt:away];
+        CFTimeInterval time = 10;
+        for (NSScreen *screen in NSScreen.screens) {
+            NSRect area = screen.visibleFrame;
+            NSPoint edge = NSMakePoint(NSMaxX(screen.frame)-30,NSMidY(area)-140);
+            for (int step = 0; step < 5; ++step) {
+                NSView *previous = s.edge.isVisible ? s.edge.contentView : nil;
+                edge.y += 36;
+                [s trackPointer:edge dragging:NO now:time];
+                [s trackPointer:edge dragging:NO now:time+0.12];
+                assert(s.edge.isVisible && !s.expanded && NSContainsRect(area,s.edge.frame));
+                assert(fabs(NSMidY(s.edge.frame)-edge.y)<=1);
+                if (previous) assert(s.edge.contentView == previous);
+                time += 0.3;
+            }
+            // 移到按钮上或停留在菜单时不能跟着跑。
+            NSRect parked = s.edge.frame;
+            NSPoint onButton = NSMakePoint(NSMidX(parked),NSMidY(parked)+19);
+            VocoShelfHandle *handle = s.entryHandle;
+            [s trackPointer:onButton dragging:NO now:time];
+            [s trackPointer:onButton dragging:NO now:time+0.2];
+            assert(NSEqualRects(parked,s.edge.frame) && s.entryHandle == handle);
+            edge.y += 60;
+            s.edge.showingMenu = YES;
+            [s trackPointer:edge dragging:NO now:time+0.3];
+            [s trackPointer:edge dragging:NO now:time+0.5];
+            s.edge.showingMenu = NO;
+            [s trackPointer:edge dragging:YES now:time+0.6];
+            [s trackPointer:edge dragging:YES now:time+0.8];
+            assert(NSEqualRects(parked,s.edge.frame));
+            time += 1;
+        }
+        if (!mode) {
+            NSRect temporary = s.edge.frame;
+            [s open];
+            assert(s.expanded && NSContainsRect(s.activeScreen.visibleFrame,s.panel.frame));
+            [s collapse];
+            assert(NSEqualRects(temporary,s.edge.frame));
+        }
+        [s trackPointer:away dragging:NO now:time];
+        [s trackPointer:away dragging:NO now:time+0.6];
+        assert(mode ? !s.edge.isVisible : NSEqualRects(original,s.edge.frame));
+    }
+    printf("OK: continuous edge retargeting in both modes on %lu screens\n",NSScreen.screens.count);
+    s.autoHide = NO;
+    [s screensChanged:nil];
+    assert(s.rightStrips == nil);
+    assert([s atRightEdge:near]);
+    // 刚按下还没拖动时收到新快照。松手前保留原按钮，取消点击后才显示新数量。
+    VocoShelfHandle *pressed = s.entryHandle;
+    [pressed mouseDown:pointerEvent(NSEventTypeLeftMouseDown,s.edge,click)];
+    [s apply:@[@"临时条目",@"新增"] change:0 saved:YES];
+    assert(s.pendingEntry && s.entryHandle==pressed && pressed.trackingPress);
+    [pressed mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.edge,NSMakePoint(-2,-2))];
+    assert(!s.pendingEntry && !s.expanded && [s.entryHandle.title isEqual:@"2"]);
+    [s apply:@[@"测试条目"] change:0 saved:YES];
+    [s.edge sendEvent:pointerEvent(NSEventTypeRightMouseDown,s.edge,click)];
+    assert(!s.expanded && !s.edge.showingMenu && [capturedShelfMenu itemWithTitle:@"隐藏收纳篮"]);
+    [capturedShelfMenu performActionForItemAtIndex:0];
+    assert(s.autoHide && !s.edge.isVisible);
+    [s resetEdgeAt:home];
+    [s trackPointer:home dragging:NO now:1];
+    [s trackPointer:home dragging:NO now:1.2];
+    assert(!s.edge.isVisible);
+    // 收起后沿边换一个高度，无须先往屏幕内部绕一圈。
+    [s resetEdgeAt:near];
+    NSPoint above = NSMakePoint(near.x,near.y+40);
+    [s trackPointer:above dragging:NO now:1.21];
+    [s trackPointer:above dragging:NO now:1.32];
+    assert(s.edge.isVisible && fabs(NSMidY(s.edge.frame)-above.y)<=1);
+    [s trackPointer:away dragging:NO now:1.4];
+    [s trackPointer:away dragging:NO now:1.9];
+    assert(!s.edge.isVisible);
+    // 沿边快速上下移动不触发。靠近两端时，入口不能超出可用区。
+    NSPoint top = NSMakePoint(near.x,NSMaxY(s.screen.frame)-1);
+    NSPoint bottom = NSMakePoint(near.x,NSMinY(s.screen.frame));
+    [s trackPointer:top dragging:NO now:2.01];
+    [s trackPointer:bottom dragging:NO now:2.12];
+    assert(!s.edge.isVisible);
+    [s trackPointer:bottom dragging:NO now:2.23];
+    assert(s.edge.isVisible && NSContainsRect(s.screen.visibleFrame,s.edge.frame));
+    assert(fabs(NSMinY(s.edge.frame)-NSMinY(s.screen.visibleFrame)-shelfMarginY)<=1);
+    [s trackPointer:away dragging:NO now:2.3];
+    [s trackPointer:away dragging:NO now:2.8];
+    assert(!s.edge.isVisible && !s.revealPoint && !s.position);
+    [s trackPointer:top dragging:NO now:2.9];
+    [s trackPointer:top dragging:NO now:3.0];
+    assert(s.edge.isVisible && NSContainsRect(s.screen.visibleFrame,s.edge.frame));
+    assert(fabs(NSMaxY(s.edge.frame)-NSMaxY(s.screen.visibleFrame)+shelfMarginY)<=1);
+    [s trackPointer:away dragging:NO now:3.1];
+    [s trackPointer:away dragging:NO now:3.6];
+    assert(!s.edge.isVisible);
+    [s trackPointer:near dragging:NO now:3.61];
+    [s trackPointer:away dragging:NO now:3.66];
+    assert(!s.edge.isVisible);
+    [s trackPointer:near dragging:YES now:3.7];
+    [s trackPointer:near dragging:NO now:3.8];
+    [s trackPointer:near dragging:NO now:3.95];
+    assert(!s.edge.isVisible);
+    [s trackPointer:away dragging:NO now:4];
+    [s trackPointer:near dragging:NO now:4.1];
+    [s trackPointer:near dragging:NO now:4.2];
+    NSRect revealed = s.edge.frame;
+    assert(s.edge.isVisible && fabs(NSMidY(revealed)-near.y)<=1 && !s.position);
+    [s trackPointer:NSMakePoint(near.x,near.y+26) dragging:NO now:4.4];
+    assert(NSEqualRects(revealed,s.edge.frame));
+    [s.entryHandle mouseEntered:[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:click
+        modifierFlags:0 timestamp:0 windowNumber:s.edge.windowNumber context:nil eventNumber:1 trackingNumber:1 userData:NULL]];
+    pump(.35);
+    [s trackPointer:NSMakePoint(NSMidX(revealed),NSMidY(revealed)) dragging:NO now:5];
+    assert(!s.expanded && NSEqualRects(revealed,s.edge.frame));
+    [s.edge sendEvent:pointerEvent(NSEventTypeRightMouseDown,s.edge,click)];
+    assert([capturedShelfMenu itemWithTitle:@"取消自动隐藏"] && !s.expanded);
+    capturedShelfMenu = nil;
+    [s.edge sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:click
+        modifierFlags:NSEventModifierFlagControl timestamp:0 windowNumber:s.edge.windowNumber
+        context:nil eventNumber:2 clickCount:1 pressure:1]];
+    [s.entryHandle mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.edge,click)];
+    assert([capturedShelfMenu itemWithTitle:@"取消自动隐藏"] && !s.expanded);
+    [capturedShelfMenu performActionForItemAtIndex:0];
+    assert(!s.autoHide && s.edge.isVisible && NSEqualRects(original,s.edge.frame));
+    [s.entryHandle mouseDown:pointerEvent(NSEventTypeLeftMouseDown,s.edge,click)];
+    [s.entryHandle mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.edge,click)];
+    assert(s.expanded && !s.edge.isVisible);
+    [s.panel sendEvent:pointerEvent(NSEventTypeRightMouseDown,s.panel,click)];
+    assert([capturedShelfMenu itemWithTitle:@"隐藏收纳篮"]);
+    [capturedShelfMenu performActionForItemAtIndex:0];
+    assert(s.autoHide && !s.expanded && !s.edge.isVisible && s.count == 1);
+    // 中间拖放保存的位置不受临时唤出和展开影响。
+    s.position = shelfPosition(shelfFit(away,s.entrySize,s.screen.visibleFrame),s.screen);
+    NSRect saved = [s frameFor:s.entrySize];
+    [s resetEdgeAt:home];
+    [s trackPointer:near dragging:NO now:6];
+    [s trackPointer:near dragging:NO now:6.1];
+    [s.entryHandle mouseDown:pointerEvent(NSEventTypeLeftMouseDown,s.edge,click)];
+    [s.entryHandle mouseUp:pointerEvent(NSEventTypeLeftMouseUp,s.edge,click)];
+    assert(s.expanded && NSPointInRect(NSMakePoint(NSMidX(revealed),near.y),s.panel.frame));
+    [s collapse];
+    assert(!s.revealPoint && NSEqualRects(saved,[s frameFor:s.entrySize]));
+    puts("OK: full-height 36pt strip, cursor position, bounds, restore, dwell, drag, hover, right/Control click, open and hide");
 }

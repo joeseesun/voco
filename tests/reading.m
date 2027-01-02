@@ -1,5 +1,5 @@
 // [INPUT]: 使用独立的 VocoNative、私有剪贴板与合成 WAV。
-// [OUTPUT]: 检查录入、按键拦截、取消、最近终稿、选区优先、播控、分句与云协议。
+// [OUTPUT]: 验证暂停按钮的辅助功能名称和过期按钮。检查录入、按键拦截、取消、最近终稿、选区优先、播控、分句与云协议。
 // [POS]: 复用 shelf.m 图形会话。不发全局事件，不连接付费服务。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static void testCloudVoice(void) {
@@ -119,6 +119,7 @@ static void testReading(void) {
     assert(![s handleEventType:kCGEventKeyUp event:ev]);
     voco_tts_hotkey("⌥ R");
     CFRelease(ev);
+    NSButton *oldStop = nil;
     for (int i=0;i<2;i++) {
         r.epoch++; r.active=YES;
         g_dark_theme=i;
@@ -129,7 +130,9 @@ static void testReading(void) {
         [r begin:@"最近一次输入。第二句。" config:@{@"engine":@"custom",@"rate":@1} key:@"" preview:NO];
         assert([r.lines.firstObject isEqual:i ? @"最近一次输入。" : @"我选中的文字。"]);
         assert(!s.hud.panel.ignoresMouseEvents && !s.hud.panel.canBecomeKeyWindow && r.controls.superview==s.hud.bubble);
-        [r press:r.buttons[1]]; assert(r.paused);
+        if (oldStop) { [r press:oldStop]; assert(r.active); }
+        oldStop = r.buttons[4];
+        [r press:r.buttons[1]]; assert(r.paused && [r.buttons[1].accessibilityLabel isEqual:@"继续"]);
         [r press:r.buttons[3]]; assert(r.rate==1.25);
         [r press:r.buttons[2]]; assert(r.index==1);
         [r press:r.buttons[0]]; assert(!r.index);

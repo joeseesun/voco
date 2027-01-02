@@ -1,6 +1,6 @@
 // [INPUT]: 读取 SenseVoice 就绪状态、本机模型目录、文件名、运行库和音频。
-// [OUTPUT]: Windows 只枚举随包提供的 SenseVoice。按架构筛选引擎。提供离线模型列表与转写结果。拒绝截断的 JSON 和无效 UTF-8。将已移除的模型选择迁回 SenseVoice。
-// [POS]: 为语音识别页查找可用模型，按引擎调用本机程序。
+// [OUTPUT]: Windows 列出 SenseVoice、TinyASR 与 Whisper。提供离线模型列表与转写结果。拒绝截断的 JSON 和无效 UTF-8。将已移除的模型选择迁回 SenseVoice。
+// [POS]: 为语音识别页查找可用模型，原生层调用本机程序。本层解析全部转写段。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.local_asr
 
@@ -214,7 +214,33 @@ pub fn scan_local_asr_models(sv_ready: bool) -> Vec<LocalAsrModel> needs { voco.
         ready: sv_ready
     })
 
-    if voco.bridge.VocoMac.ping() == 0 { return move out }
+    if voco.bridge.VocoMac.ping() == 0 {
+        let home = voco.config.config_dir()
+        let specs = catalog_specs()
+        for i in 0..specs.len() {
+            let sp = specs[i]
+            if sp.engine != "tinyasr" { continue }
+            let path = "${home}/Models/${sp.file}"
+            let ready = voco.bridge.file_magic_ok(path, "tinyasr")
+            out.push(LocalAsrModel {
+                id: sp.id.clone(), name: sp.name.clone(), engine: "tinyasr"
+                path, runner_path: "builtin", size_mb: sp.size_mb
+                source: "Voco", note: sp.note.clone()
+                installed: ready, downloadable: !ready, ready
+            })
+        }
+        for size in ["tiny", "small"] {
+            let dir = "${home}/Models/${size}"
+            let ready = voco.bridge.file_magic_ok(dir, size)
+            out.push(LocalAsrModel {
+                id: "whisper-${size}", name: "Whisper ${size}", engine: "whisper-onnx"
+                path: dir, runner_path: "builtin", size_mb: if size == "tiny" { 111 } else { 610 }
+                source: "Voco", note: "多语言听写，首次下载后可离线使用"
+                installed: ready, downloadable: !ready, ready
+            })
+        }
+        return move out
+    }
     let arm = voco.bridge.VocoMac.apple_silicon() != 0
     let crispasr = find_crispasr(arm)
     let cohere_rt = if arm { find_cohere_runtime() } else { "" }
@@ -362,7 +388,7 @@ pub fn parse_crispasr_json(raw_json: str) -> Result<str, str> {
     if !(arr.kind() is .Array) { return .Err(invalid) }
     let joined = ""
     let items = arr.elems()
-    for _ in 0..128u64 {
+    while (true) {
         let item = items.next(arr) ?? break
         let field = item.get("text") ?? continue
         let seg = field.as_str() ?? continue
@@ -373,62 +399,6 @@ pub fn parse_crispasr_json(raw_json: str) -> Result<str, str> {
         .Err("未识别到文字")
     } else {
         .Ok(clean)
-    }
-}
-
-pub fn transcribe_local_external(engine: str, model_path: str, runner_path: str, wav_bytes: [u8], lang: str, hotwords: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
-    if runner_path.is_empty() || model_path.is_empty() {
-        return .Err("找不到识别程序或模型，请到「语音识别」重新选择")
-    }
-    let wav_path = "/tmp/voco-local-asr.wav"
-    let out_base = "/tmp/voco-local-asr-out"
-    let json_path = "/tmp/voco-local-asr-out.json"
-    try {
-        std.sys.Fs.write_atomic(wav_path, wav_bytes)?
-    } catch { std.sys.IoError { .. } => return .Err("写入临时音频失败") }
-
-    if engine == "whisper" {
-        let cmd = std.sys.command(runner_path)
-        std.sys.arg(mut cmd, "-m")
-        std.sys.arg(mut cmd, model_path)
-        std.sys.arg(mut cmd, "-f")
-        std.sys.arg(mut cmd, wav_path)
-        std.sys.arg(mut cmd, "-l")
-        std.sys.arg(mut cmd, if lang.is_empty() { "zh" } else { lang })
-        std.sys.arg(mut cmd, "-nt")
-        std.sys.arg(mut cmd, "-np")
-        std.sys.timeout(mut cmd, 30_000_000_000u64)
-        let out = std.sys.run_bytes(cmd, 131_072u64) catch { _ => return .Err("Whisper 识别失败，请检查模型") }
-        let text = (out.stdout.to_str() catch { std.Malformed { .. } => return .Err("无法读取 Whisper 的识别结果，请检查 UTF-8 编码") }).trim().clone()
-        if text.is_empty() { .Err("未识别到文字") } else { .Ok(text) }
-    } else {
-        let cmd = std.sys.command(runner_path)
-        if engine == "sensevoice-gguf" {
-            std.sys.arg(mut cmd, "--backend")
-            std.sys.arg(mut cmd, "sensevoice")
-        }
-        std.sys.arg(mut cmd, "-m")
-        std.sys.arg(mut cmd, model_path)
-        std.sys.arg(mut cmd, "-f")
-        std.sys.arg(mut cmd, wav_path)
-        std.sys.arg(mut cmd, "-oj")
-        std.sys.arg(mut cmd, "-np")
-        std.sys.arg(mut cmd, "-of")
-        std.sys.arg(mut cmd, out_base)
-        std.sys.arg(mut cmd, "-t")
-        std.sys.arg(mut cmd, "4")
-        if !lang.is_empty() {
-            std.sys.arg(mut cmd, "-l")
-            std.sys.arg(mut cmd, lang)
-        }
-        if engine == "qwen3" && !hotwords.trim().is_empty() {
-            std.sys.arg(mut cmd, "--context")
-            std.sys.arg(mut cmd, hotwords.trim())
-        }
-        std.sys.timeout(mut cmd, 30_000_000_000u64)
-        let _ = std.sys.run_bytes(cmd, 65_536u64) catch { _ => return .Err("CrispASR 识别失败，请检查模型") }
-        let raw = std.sys.Fs.read_text(json_path) catch { _ => return .Err("未生成识别结果") }
-        parse_crispasr_json(raw)
     }
 }
 
@@ -482,4 +452,14 @@ test "识别结果区分空白、缺失字段和截断数据" {
     assert(parse_crispasr_json("{\"transcription\":[]}") is .Err("未识别到文字"))
     assert(parse_crispasr_json("{\"transcription\":[{}, {\"text\":\" 测试 \"}]}") is .Ok("测试"))
     assert(parse_crispasr_json("{\"transcription\":[{\"text\":\"半句\"}") is .Err("无法读取识别结果，请重新识别"))
+}
+
+test "长录音保留第 128 段以后的转写" {
+    let raw = "{\"transcription\":["
+    for _ in 0..160u64 { raw.push("{\"text\":\"一\"},") }
+    raw.push("{\"text\":\"最后一段\"}]}")
+    match parse_crispasr_json(raw) {
+        .Ok(text) => assert(text.ends_with("最后一段") && text.len() == 492)
+        .Err(_) => assert(false)
+    }
 }

@@ -143,14 +143,19 @@ test "已保存密钥不显示空框，取消丢弃草稿，移除需确认，�
     assert(scene.rect_of(row) is .None && scene.rect_of(edit.child("tts_key")) is .Some(_))
 }
 
-test "Windows 朗读页只显示系统音色与按键" {
+test "Windows 默认本机朗读，可选云端和自定义按键" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
     let scene = ui.Scene.new<voco.Msg>(704.0, 520.0)
-    let s = voco.AppState { tab: .ReadAloud, platform: .Windows }
-    let row = ui.key("root").child("pane").child(tab_name(.ReadAloud)).child("body_inner").child("voice").child("windows_read")
+    let s = voco.AppState { tab: .ReadAloud, platform: .Windows, has_ax: true, selected_tts_idx: 1 }
+    s.cfg.tts_engine = "windows"
+    s.cfg.read_hotkey = "Alt + R"
+    let row = ui.key("root").child("pane").child(tab_name(.ReadAloud)).child("body_inner").child("voice").child("tts_sec")
     let _ = scene.step_with(s, mut shell, text, draw)
-    assert(scene.rect_of(row.child("preview")) is .Some(_))
-    assert(scene.rect_of(row.child("key").child("disable")) is .Some(_))
-    assert(scene.rect_of(reading_form()) is .None)
+    assert(scene.rect_of(row.child("read_keys").child("read_row").child("read_record")) is .Some(_))
+    assert(scene.rect_of(reading_form().child("local_hint")) is .Some(_))
+    s.selected_tts_idx = 2
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, text, draw)
+    assert(scene.rect_of(reading_form().child("source").child("picker")) is .Some(_))
 }

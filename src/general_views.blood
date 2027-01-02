@@ -1,5 +1,5 @@
 // [INPUT]: 读取系统偏好、图标和共用字标。
-// [OUTPUT]: 按平台显示版本和录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
+// [OUTPUT]: Windows 关于页提供自动下载与安装操作。按平台显示版本和录音选项。关于页直接绑定作者链接。关于页提供快速上手与完整教程。提供音色、音量和分步试听。绘制输入记录保存开关、恢复目录入口、听写整理、通用设置和关于页。
 // [POS]: 开关与图标选择通过消息写入配置。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -52,10 +52,8 @@ fn draw_basic_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                 }
                 toggle_row(p, mut v, "snd_row", "听写提示音", "", s.cfg.sound_enabled, .ToggleSound)
                 if s.cfg.sound_enabled { sound_options(p, s, mut v) }
-                if s.platform is .Mac {
-                    divider(p, mut v, "sd4")
-                    toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
-                }
+                divider(p, mut v, "sd4")
+                toggle_row(p, mut v, "mute_row", "录音时让电脑静音", "录音结束后恢复原来的声音设置", s.cfg.mute_during_record, .ToggleMuteDuringRecord)
             }
         }
 
@@ -206,13 +204,38 @@ fn draw_about_tab(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
             v.row("ab_trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 draw_wordmark(p, s, mut v, "ab_name", 25.0)
                 v.row("ab_ver_b", ui.Box { w: .Hug, h: .Hug, style: ver_pill }) { mut v =>
-                    v.text("ab_ver", if s.platform is .Windows { "v1.1.1" } else { "v1.1.0" }, mut_st)
+                    v.text("ab_ver", if s.platform is .Windows { "v1.1.2" } else { "v1.1.0" }, mut_st)
                 }
             }
             v.text("ab_desc", "语音输入、翻译与朗读", sec_st)
             v.row("tutorials", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 ghost_btn(p, mut v, "quick", "快速上手", .Tutorial(.Open(.Quick)))
                 primary_btn(p, mut v, "library", "完整教程", .Tutorial(.Open(.Library)))
+            }
+        }
+
+        if s.platform is .Windows {
+            v.col("win_update", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+                toggle_row(p, mut v, "auto", "自动下载更新", "启动时和每 6 小时检查，退出时安装", s.update_auto, .WindowsUpdate(1))
+                divider(p, mut v, "line")
+                v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("status", s.update_status, sec_st)
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    if s.update_phase == 1 || s.update_phase == 3 {
+                        ghost_btn(p, mut v, "cancel", "取消", .WindowsUpdate(3))
+                    } else if s.update_phase == 2 || s.update_phase == 4 {
+                        quiet_btn(p, mut v, "skip", "跳过此版", .WindowsUpdate(4))
+                        if s.update_phase == 4 {
+                            primary_btn(p, mut v, "restart", "重启并更新", .WindowsUpdate(5))
+                        } else {
+                            primary_btn(p, mut v, "download", "下载", .WindowsUpdate(2))
+                        }
+                    } else if s.update_phase == 5 {
+                        ghost_btn(p, mut v, "manual", "官网下载", .OpenUrl("https://voco.qiaomu.ai/#download"))
+                    } else {
+                        ghost_btn(p, mut v, "check", "检查更新", .WindowsUpdate(0))
+                    }
+                }
             }
         }
 

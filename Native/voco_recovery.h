@@ -1,8 +1,9 @@
-// [INPUT]: 依赖 AppKit。接收停录后的 WAV、最近输入快照和用户指定的本地目录。
+// [INPUT]: 复用私有文件原子写入。依赖 AppKit。接收停录后的 WAV、最近输入快照和用户指定的本地目录。
 // [OUTPUT]: 在主线程按录音编号重试。仅显式开启后写本地恢复文件并允许打开目录。
 // [POS]: 正常识别完成后移除对应录音。新录音不替换待重试项。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import <AppKit/AppKit.h>
+#import "voco_private.h"
 
 static NSMutableDictionary<NSString *,NSData *> *g_recordings;
 static NSMutableDictionary<NSString *,NSString *> *g_waiting_history;
@@ -10,11 +11,16 @@ static NSString *g_recovery_dir;
 static BOOL g_recovery_error;
 static NSString *const kHistoryFile = @"recent.json";
 
+static BOOL voco_recovery_available(void) {
+    struct stat st;
+    return g_recovery_dir.length && !lstat(g_recovery_dir.fileSystemRepresentation,&st) &&
+        S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 0077);
+}
+
 static BOOL voco_private_write(NSString *name, NSData *data) {
     if (!g_recovery_dir) return YES;
     NSString *path = [g_recovery_dir stringByAppendingPathComponent:name];
-    if (![data writeToFile:path options:NSDataWritingAtomic error:nil] ||
-        chmod(path.fileSystemRepresentation,0600) != 0) {
+    if (!voco_recovery_available() || !voco_save_private(path,data)) {
         g_recovery_error = YES;
         return NO;
     }
@@ -23,6 +29,7 @@ static BOOL voco_private_write(NSString *name, NSData *data) {
 
 static void voco_remove_file(NSString *name) {
     if (!g_recovery_dir || !name) return;
+    if (!voco_recovery_available()) { g_recovery_error = YES; return; }
     NSString *path = [g_recovery_dir stringByAppendingPathComponent:name];
     if (unlink(path.fileSystemRepresentation) && errno != ENOENT) g_recovery_error = YES;
 }
@@ -82,16 +89,17 @@ void voco_configure_recovery(const char *directory, int32_t enabled) {
         else g_recovery_error = YES;
     }
     if (!enabled) g_recovery_dir = nil;
-    else for (NSString *key in g_recordings) {
-        if (![files containsObject:key]) voco_private_write(key,g_recordings[key]);
+    else {
+        NSSet *existing = [NSSet setWithArray:files ?: @[]];
+        for (NSString *key in g_recordings) {
+            if (![existing containsObject:key]) voco_private_write(key,g_recordings[key]);
+        }
     }
 }
 
 // ==== 只打开当前保留目录。目录被移走或换成链接时不跟随。 ====
 static NSURL *voco_recovery_folder_url(void) {
-    struct stat st;
-    if (!g_recovery_dir.length || lstat(g_recovery_dir.fileSystemRepresentation, &st) ||
-        !S_ISDIR(st.st_mode) || st.st_uid != getuid()) return nil;
+    if (!voco_recovery_available()) return nil;
     return [NSURL fileURLWithPath:g_recovery_dir isDirectory:YES];
 }
 

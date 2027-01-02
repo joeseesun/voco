@@ -1,7 +1,7 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 实现 voco_bridge.h 的 Windows 入口和有序事件队列。
-// [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
-// [PROTOCOL]: Update this header on change, then check AGENTS.md
+// [OUTPUT]: 明确退出时安装已验证的更新。用状态位 18 报告队列。实现 voco_bridge.h 的 Windows
+// 入口和有序事件队列。 [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。 [PROTOCOL]: Update this
+// header on change, then check AGENTS.md
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX
@@ -15,16 +15,22 @@
 #include <dwmapi.h>
 #include <wincred.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <wincrypt.h>
 #include <mmsystem.h>
 #include <wincodec.h>
 #include <sapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <shlobj.h>
 #include <wrl/client.h>
 #include <UIAutomation.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <mutex>
+#include <map>
+#include <cmath>
 #include <deque>
 #include <future>
 #include <atomic>
@@ -91,6 +97,7 @@ static NOTIFYICONDATAW tray{sizeof(tray)};
 struct Options {
     int key = 4, mark = 7, hold = 0, mouse = 2, soundStyle = 0, volume = 1;
     bool enabled = false, single = true, automatic = true, collect = false, sound = true, cloud = false;
+    bool learn = false, mute = false, hide = true, offlineModel = false;
     string lang, proxy;
     Json writing, dictionary;
 };
@@ -120,9 +127,11 @@ static void submit();
 static void cancel();
 static void recognize();
 static void showShelf();
+static void refreshShelf();
 static void finish(const string& text);
 static void fail(const string& reason);
 static void annotate(const string& text);
+static void previewTranslation(const string& text);
 static void audioTick();
 static string selected();
 static bool paste(const string& text);
@@ -140,6 +149,7 @@ struct Session {
     int id = 0;
     enum Phase { Idle, Recording, Decoding, Draft, Waiting, Ready } phase = Idle;
     bool locked = false, mark = false, collect = false, cloud = false, translation = false;
+    bool continuation = false, preview = false, offlineModel = false;
     HWND target = nullptr, focus = nullptr;
     POINT point{};
     ULONGLONG began = 0, deadline = 0;
@@ -150,8 +160,12 @@ static int generation = 0;
 static string lastFinal;
 static const int RECOGNIZED = 100, ANSWER = 101, CLOUD = 102;
 #include "system.hpp"
+#include "process.hpp"
+#include "models.hpp"
 #include "services.hpp"
+#include "reading.hpp"
 #include "speech.hpp"
+#include "updater.hpp"
 #include "desktop.hpp"
 
 int voco_poll_event(char* a, int ca, char* b, int cb, int* value) {
@@ -168,7 +182,17 @@ int voco_poll_event(char* a, int ca, char* b, int cb, int* value) {
             events.pop_front();
         }
         if (e.kind >= 100) {
-            onResult(move(e));
+            if (e.kind == PLAY_END) {
+                if (e.id == speechID) {
+                    speaking = false;
+                    if (hud)
+                        ShowWindow(hud, SW_HIDE);
+                    if (!e.a.empty())
+                        toast(e.a);
+                    emit(VOCO_EV_TTS_DONE, e.a);
+                }
+            } else
+                onResult(move(e));
             continue;
         }
         put(a, ca, e.a);
@@ -183,13 +207,19 @@ int voco_mac_ping() {
 int voco_apple_silicon() {
     return 0;
 }
-void voco_sync_config(int enabled, const char* lang, int output, int collect, int, int key, int single,
-                      int mark, int hold, int mouse, int, int sound, int style, int volume, int, int backend,
-                      int, int, const char* learned, const char* proxy) {
+void voco_sync_config(int enabled, const char* lang, int output, int collect, int hide, int key, int single,
+                      int mark, int hold, int mouse, int, int sound, int style, int volume, int mute,
+                      int backend, int, int learn, const char* learned, const char* proxy) {
+    bool changed = cfg.hide != bool(hide) || cfg.collect != bool(collect);
+    cfg.hide = hide;
+    cfg.learn = learn;
+    cfg.mute = mute;
     cfg.enabled = enabled;
     cfg.lang = lang;
     cfg.automatic = output;
     cfg.collect = collect;
+    if (changed)
+        layoutShelf();
     cfg.key = key;
     cfg.single = single;
     cfg.mark = mark;
@@ -199,6 +229,9 @@ void voco_sync_config(int enabled, const char* lang, int output, int collect, in
     cfg.soundStyle = clamp(style, 0, 4);
     cfg.volume = clamp(volume, 0, 2);
     cfg.cloud = backend == 2;
+    cfg.offlineModel = backend == 3;
+    if (!enabled || (!learn && !(cfg.writing.contains("edit") && cfg.writing["edit"] == true)))
+        recent = {};
     cfg.dictionary = parse(learned);
     cfg.proxy = proxy;
     if (!enabled && current.phase != Session::Idle)
@@ -209,7 +242,8 @@ void voco_writing_sync(const char* data) {
     writingHotkeys();
 }
 int voco_get_status_code() {
-    return voco_has_mic_permission() | 2 | (voco_sensevoice_ready() ? 4 : 0) |
+    lock_guard<mutex> guard(eventLock);
+    return (events.empty() ? 0 : 262144) | voco_has_mic_permission() | 2 | (voco_sensevoice_ready() ? 4 : 0) |
            (current.phase == Session::Recording ? 8 : 0) | (speaking ? 16 : 0) |
            (current.phase >= Session::Decoding && current.phase < Session::Ready ? 32 : 0) |
            (current.phase == Session::Ready ? 64 : 0) | (current.locked ? 128 : 0) | (level << 8) |
@@ -219,6 +253,7 @@ int voco_should_quit() {
     return quit;
 }
 void voco_request_quit() {
+    updates::explicitQuit = true;
     quit = true;
 }
 void voco_hud_toast(const char* msg) {
@@ -238,7 +273,7 @@ void voco_install_close_to_hide() {
     installTray();
 }
 void voco_init_runtime(uint64_t) {
-    comActive = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    comActive = SUCCEEDED(OleInitialize(nullptr));
     EnumThreadWindows(
         GetCurrentThreadId(),
         [](HWND w, LPARAM) -> BOOL {
@@ -257,10 +292,12 @@ void voco_init_runtime(uint64_t) {
     initDesktop();
 }
 void voco_shutdown_runtime() {
+    exiting = true;
     shutdownDesktop();
     voco_tts_stop();
     for (auto& task : pending)
         task.wait();
+    updates::shutdown();
     if (comActive)
-        CoUninitialize();
+        OleUninitialize();
 }

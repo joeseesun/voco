@@ -37,7 +37,7 @@ fn local_draft(cfg: voco.config.AppConfig, text: str, context: str) -> str {
     } else { scrubbed }
 }
 
-fn prepare_delivery(mut s: AppState, sid: i32, text: str, bid: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn prepare_delivery(mut s: AppState, sid: i32, text: str, bid: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     let ctx = voco.core.app_context_category(bid)
     let project = project_terms(s.writing,bid)
     let corrected = voco.core.apply_vocab_replacements(text,voco.core.parse_vocab_replacements(project))

@@ -1,16 +1,22 @@
 # [INPUT]: 读取锁定的 Blood 包和 Windows 构建脚本。
 # [OUTPUT]: 在 x64 SDK 下编译、测试和封装。
-# [POS]: 仅生成候选包，正式发布另行核对摘要。
+# [POS]: 默认只产出候选包。手动指定主干运行号后仅上传到同提交的草稿。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Windows x64
 on:
   workflow_dispatch:
+    inputs:
+      stage_run:
+        description: 成功的 main 构建编号。留空则重新构建。
+        type: string
+        required: false
   push:
     branches: [main, 'feat/windows-*']
 permissions:
   contents: read
 jobs:
   windows:
+    if: "!inputs.stage_run"
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -35,3 +41,37 @@ jobs:
           path: build/win/release/*
           if-no-files-found: error
           compression-level: 0
+  stage:
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_run != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.stage_run }}
+    steps:
+      - name: Verify main build and stage assets in matching draft
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg head "$GITHUB_SHA" '
+            .head_sha==$head and .head_branch=="main" and .event=="push" and
+            .path==".github/workflows/windows.yml" and .conclusion=="success"'
+          gh run download "$RUN_ID" --name windows-x64 --dir candidate
+          cd candidate
+          files=(Voco-*-windows-x64.exe)
+          [[ ${#files[@]} -eq 1 && "${files[0]}" =~ ^Voco-([0-9]+\.[0-9]+\.[0-9]+)-windows-x64\.exe$ ]]
+          tag="v${BASH_REMATCH[1]}"
+          file="${files[0]}"
+          [[ -f "$file" && -f "$file.sha256" && ! -L "$file" && ! -L "$file.sha256" ]]
+          [[ "$(sha256sum "$file")" == "$(cat "$file.sha256")" ]]
+          gh release view "$tag" --json isDraft,targetCommitish,assets | jq -e --arg head "$GITHUB_SHA" '
+            .isDraft and .targetCommitish==$head and (.assets|length)==0'
+          patch="${file%.exe}-patch.exe"
+          [[ -f "$patch" && -f "$patch.sha256" && ! -L "$patch" && ! -L "$patch.sha256" ]]
+          [[ "$(sha256sum "$patch")" == "$(cat "$patch.sha256")" ]]
+          gh release upload "$tag" "$file" "$file.sha256" "$patch" "$patch.sha256"
+          sha256sum "$file" "$file.sha256"

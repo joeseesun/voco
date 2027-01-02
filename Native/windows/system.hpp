@@ -1,5 +1,5 @@
 // [INPUT]: 读取 UTF-8 配置、PNG、凭据和用户选择的文件。
-// [OUTPUT]: 提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印与恢复目录接口。
+// [OUTPUT]: 提供系统资源、剪贴板、收纳、Markdown、系统 PDF 打印、打开导出结果与恢复目录接口。
 // [POS]: voco.cpp 的持久化边界。最近记录需显式开启。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static fs::path recovery;
@@ -61,7 +61,7 @@ void voco_set_launch_at_login(int enabled) {
         toast("无法更改登录启动");
         return;
     }
-    wstring command = L"\"" + executable().wstring() + L"\" --tray";
+    wstring command = L"\"" + executable().wstring() + L"\" --background";
     auto status = enabled ? RegSetValueExW(key, L"Voco", 0, REG_SZ, (BYTE*)command.c_str(),
                                            DWORD((command.size() + 1) * 2))
                           : RegDeleteValueW(key, L"Voco");
@@ -77,7 +77,7 @@ static wstring choose(bool save = false, bool pdf = false) {
     dialog.hwndOwner = mainWindow;
     dialog.lpstrFile = file;
     dialog.nMaxFile = MAX_PATH;
-    dialog.lpstrFilter = pdf ? L"PDF\\0*.pdf\\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
+    dialog.lpstrFilter = pdf ? L"PDF\0*.pdf\0" : save ? L"Markdown\0*.md\0" : L"应用程序\0*.exe\0";
     dialog.lpstrDefExt = pdf ? L"pdf" : save ? L"md" : L"exe";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
@@ -166,7 +166,7 @@ int voco_set_app_icon(const char* png) {
     appIcon = icon;
     return 1;
 }
-static bool setClip(const string& text) {
+static bool setClip(const string& text, const int* expected = nullptr) {
     auto s = wide(text);
     size_t bytes = (s.size() + 1) * sizeof(wchar_t);
     HGLOBAL buf = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -182,11 +182,18 @@ static bool setClip(const string& text) {
         GlobalFree(buf);
         return false;
     }
-    bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, buf);
+    bool ok = (!expected || int(GetClipboardSequenceNumber()) == *expected) && EmptyClipboard() &&
+              SetClipboardData(CF_UNICODETEXT, buf);
     if (!ok)
         GlobalFree(buf);
     CloseClipboard();
     return ok;
+}
+int voco_clipboard_revision() {
+    return int(GetClipboardSequenceNumber());
+}
+int voco_copy_result(const char* text, int expected) {
+    return text && *text && setClip(text, &expected);
 }
 void voco_clipboard_set(const char* text) {
     if (!setClip(text))
@@ -269,6 +276,7 @@ void voco_shelf_sync(const char* path, const char* data, int change) {
     for (auto& row : j["entries"])
         if (row.is_string())
             basket.push_back(row.get<string>());
+    refreshShelf();
     if (change && !saveFile(wide(path), data))
         toast("收纳篮仅本次有效，未能保存");
     else if (change == 1)
@@ -337,11 +345,26 @@ void voco_export_history(const char* rows, int pdf) {
         if (row.is_string())
             data += row.get<string>() + "\r\n\r\n";
     auto p = choose(true, pdf);
-    if (pdf) {
-        if (!p.empty())
-            toast(printPDF(p, wide(data)) ? "已导出 PDF" : "请检查 Microsoft Print to PDF 是否可用");
+    if (p.empty())
+        return;
+    if (_wcsicmp(fs::path(p).extension().c_str(), pdf ? L".pdf" : L".md")) {
+        toast(pdf ? "请使用 .pdf 扩展名" : "请使用 .md 扩展名");
         return;
     }
-    if (!p.empty())
-        toast(saveFile(p, data) ? "已导出 Markdown" : "保存失败");
+    if (!(pdf ? printPDF(p, wide(data)) : saveFile(p, data))) {
+        toast(pdf ? "请检查 Microsoft Print to PDF 是否可用" : "保存失败");
+        return;
+    }
+    auto menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_GRAYED, 0, L"导出成功");
+    AppendMenuW(menu, MF_STRING, 1, L"打开文件");
+    AppendMenuW(menu, MF_STRING, 2, L"打开所在文件夹");
+    POINT at;
+    GetCursorPos(&at);
+    int action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, mainWindow, nullptr);
+    DestroyMenu(menu);
+    if (action == 1)
+        ShellExecuteW(mainWindow, L"open", p.c_str(), nullptr, nullptr, SW_SHOW);
+    if (action == 2)
+        ShellExecuteW(mainWindow, L"open", fs::path(p).parent_path().c_str(), nullptr, nullptr, SW_SHOW);
 }

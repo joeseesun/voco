@@ -1,5 +1,5 @@
 // [INPUT]: 接收选区或最近终稿、引擎配置与语音输入浮窗。
-// [OUTPUT]: 在原面板播放、暂停、跳句、变速、停止，结束时恢复鼠标穿透。
+// [OUTPUT]: 播控与辅助功能同步状态。仅响应当前会话的按钮。在原面板播放、暂停、跳句、变速、停止，结束时恢复鼠标穿透。
 // [POS]: 主线程驱动播放。每次导航使旧任务失效。后台最多提前合成下一句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
@@ -56,8 +56,10 @@ static NSArray<NSString *> *voco_sentences(NSString *text) {
     self.buttons[2].enabled = self.index+1<self.lines.count;
     NSButton *toggle = self.buttons[1];
     toggle.toolTip = self.paused ? @"继续" : @"暂停";
+    toggle.accessibilityLabel = toggle.toolTip;
     toggle.image = [NSImage imageWithSystemSymbolName:self.paused ? @"play.fill" : @"pause.fill" accessibilityDescription:toggle.toolTip];
     self.buttons[3].title = [NSString stringWithFormat:@"%g×",self.rate];
+    self.buttons[3].accessibilityLabel = [@"切换本次语速，当前 " stringByAppendingString:self.buttons[3].title];
     self.label.stringValue = self.paused ? @"已暂停" : !self.player ? @"合成中…" :
         [NSString stringWithFormat:@"%@  %lu/%lu",self.source,self.index+1,self.lines.count];
     self.label.toolTip = self.lines[self.index];
@@ -126,7 +128,7 @@ static NSArray<NSString *> *voco_sentences(NSString *text) {
     });
 }
 - (void)press:(NSButton *)button {
-    if (!self.active) return;
+    if (!self.active || (NSUInteger)button.tag >= self.buttons.count || self.buttons[button.tag] != button) return;
     switch (button.tag) {
         case 0: case 2: {
             NSInteger next=(NSInteger)self.index+(button.tag==0 ? -1 : 1);

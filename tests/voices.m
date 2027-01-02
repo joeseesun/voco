@@ -6,6 +6,7 @@
 #import "../Native/voco_shelf.m"
 #import "../Native/voco_annotations.m"
 #include <assert.h>
+uint64_t blood_ui_set_visible(uint64_t host,uint64_t visible) { return 0; }
 uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) { return 0; }
 // ==== 主源返回损坏内容。备用源必须拿到干净路径 ====
 static BOOL mock_voice_source(NSString *url, NSString *dest, VocoVoiceProgress progress) {

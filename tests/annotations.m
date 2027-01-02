@@ -1,5 +1,5 @@
 // [INPUT]: 复用 shelf.m 的私有粘贴板与模拟事件环境。
-// [OUTPUT]: 隔离整理耗时。验证按键放行、选区改写、单按 Tab 收纳、置顶图片遮挡、标注编辑、菜单清屏及左 Option 连按。
+// [OUTPUT]: 单独提供离屏标注键测试。隔离整理耗时。验证按键放行、选区改写、单按 Tab 收纳、置顶图片遮挡、标注编辑、菜单清屏及左 Option 连按。
 // [POS]: 只调用原生事件处理函数，不向真实桌面发送点击。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static BOOL annotationMouse(VocoNative *native,CGEventType type,NSPoint point,double t) {
@@ -525,7 +525,6 @@ static void testAnnotationKey(void) {
     checkDelivery(VOCO_EV_NONE,nil);
     assert(!board.count && !native.capturing && testBoard.changeCount == before);
     g_annotation_hotkey = 1;
-    testDoubleOptionClear();
     puts("OK: voice annotation toggles, anchors on second press, ignores chords, isolates dictation and cancels");
 }
 

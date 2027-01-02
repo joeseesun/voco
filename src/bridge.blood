@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生 C 接口、事件队列、LocalEngine 和 AiHttpRequest。
-// [OUTPUT]: 提供目标架构。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
+// [OUTPUT]: 桥接 Windows 更新命令和进度。按编号提交异步界面请求。按剪贴板版本复制结果。提交勾选的终稿和文件格式。同步提示音并请求试听。区分工具探测与听写。同步输入规则和个人词典。提交整理稿，重试失败录音，打开恢复目录。录入朗读组合键，提交朗读会话。同步听写键、标注键和收纳篮显隐。识别和选区改写携带会话编号。
 // [POS]: 连接设置、标注、收纳与原生窗口。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.bridge
@@ -36,6 +36,9 @@ pub const EV_READ_KEY: i32 = 27
 pub const EV_CLI_PROBE: i32 = 29
 pub const EV_CLI_FAILED: i32 = 30
 pub const EV_CLI_REVIEW: i32 = 31
+pub const EV_UI_HTTP: i32 = 32
+pub const EV_CRISP_JSON: i32 = 33
+pub const EV_UPDATER: i32 = 34
 
 pub extern service VocoMac {
     fn shelf_open() = "voco_shelf_open"
@@ -107,7 +110,7 @@ pub extern service VocoMac {
         probe: i32,
     ) = "voco_ai_cli_async"
     fn complete_cloud_asr(session_id: i32, text: std.ffi.CStr, fallback_err: std.ffi.CStr) = "voco_complete_cloud_asr"
-    fn get_last_wav(@ptr out_buf: [u8], cap: i32, mut out_len: i32) = "voco_get_last_wav"
+
     fn has_last_wav() -> i32 = "voco_has_last_wav"
     fn retry_last_audio() = "voco_retry_last_audio"
     fn frontmost_bundle_id(@ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_frontmost_bundle_id"
@@ -124,17 +127,9 @@ pub extern service VocoMac {
     fn keychain_del(account: std.ffi.CStr) -> i32 = "voco_keychain_del"
     fn keychain_has(account: std.ffi.CStr) -> i32 = "voco_keychain_has"
 
-    fn http_request(
-        method: std.ffi.CStr,
-        url: std.ffi.CStr,
-        headers_nl: std.ffi.CStr,
-        @ptr body: [u8],
-        body_len: i32,
-        @ptr resp_buf: [u8],
-        resp_cap: i32,
-        mut out_status: i32,
-        timeout_sec: i32,
-    ) -> i32 = "voco_http_request"
+    fn ui_http_async(ticket: i32, url: std.ffi.CStr, headers: std.ffi.CStr, body: std.ffi.CStr) = "voco_ui_http_async"
+    fn clipboard_revision() -> i32 = "voco_clipboard_revision"
+    fn copy_result(text: std.ffi.CStr, revision: i32) -> i32 = "voco_copy_result"
 
     fn cloud_asr_async(
         session_id: i32,
@@ -153,6 +148,7 @@ pub extern service VocoMac {
     fn clipboard_set(text: std.ffi.CStr) = "voco_clipboard_set"
     fn clipboard_get(@ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_clipboard_get"
     fn list_dir_files(dir_path: std.ffi.CStr, @ptr out_buf: [u8], out_cap: i32) -> i32 = "voco_list_dir_files"
+    fn update_action(action: i32) = "voco_update_action"
     fn open_url(url: std.ffi.CStr) = "voco_open_url"
     fn reveal_app() = "voco_reveal_app"
     fn pick_executable(@ptr out_path: [u8], out_cap: i32) -> i32 = "voco_pick_executable"
@@ -233,42 +229,12 @@ pub fn resource_dir() -> str needs { VocoMac } {
     buf_to_str(buf.view_of(), len)
 }
 
-pub fn http_post_json(url: str, headers_nl: str, body: str, timeout_sec: i32) -> (i32, str) needs { VocoMac } {
-    let req_bytes = std.bytes.of_str(body)
-    let resp: Vec<u8> = Vec.filled(524_288, 0)
-    let status = 0i32
-    let n = 0i32
-    with_cstr("POST") { m =>
-        with_cstr(url) { u =>
-            with_cstr(headers_nl) { h =>
-                n = VocoMac.http_request(m, u, h, req_bytes.view_of(), req_bytes.len().to_i32(), resp.view_of(), 524_288, mut status, timeout_sec)
-            }
+pub fn ui_http(ticket: i32, url: str, headers: str, body: str) needs { VocoMac } {
+    with_cstr(url) { u =>
+        with_cstr(headers) { h =>
+            with_cstr(body) { b => VocoMac.ui_http_async(ticket, u, h, b) }
         }
     }
-    (status, buf_to_str(resp.view_of(), n))
-}
-
-pub fn http_post_json_bytes(url: str, headers_nl: str, body: str, timeout_sec: i32) -> (i32, Vec<u8>) needs { VocoMac } {
-    let req_bytes = std.bytes.of_str(body)
-    let max_cap = 2_097_152u64
-    let resp: Vec<u8> = Vec.filled(max_cap, 0)
-    let status = 0i32
-    let n = 0i32
-    with_cstr("POST") { m =>
-        with_cstr(url) { u =>
-            with_cstr(headers_nl) { h =>
-                n = VocoMac.http_request(m, u, h, req_bytes.view_of(), req_bytes.len().to_i32(), resp.view_of(), max_cap.to_i32(), mut status, timeout_sec)
-            }
-        }
-    }
-    let out: Vec<u8> = []
-    if n > 0 {
-        let take = n.to_u64()
-        let clamped = if take < max_cap { take } else { max_cap }
-        out = Vec.with_capacity<u8>(clamped)
-        for i in 0..clamped { out.push(resp[i]) }
-    }
-    (status, move out)
 }
 
 pub fn cloud_asr_async(session_id: i32, url: str, preset: voco.presets.AsrPreset, key: str, model: str) needs { VocoMac } {
@@ -279,21 +245,6 @@ pub fn cloud_asr_async(session_id: i32, url: str, preset: voco.presets.AsrPreset
             }
         }
     }
-}
-
-pub fn http_get(url: str, headers_nl: str, timeout_sec: i32) -> (i32, str) needs { VocoMac } {
-    let empty: Vec<u8> = []
-    let resp: Vec<u8> = Vec.filled(524_288, 0)
-    let status = 0i32
-    let n = 0i32
-    with_cstr("GET") { m =>
-        with_cstr(url) { u =>
-            with_cstr(headers_nl) { h =>
-                n = VocoMac.http_request(m, u, h, empty.view_of(), 0, resp.view_of(), 524_288, mut status, timeout_sec)
-            }
-        }
-    }
-    (status, buf_to_str(resp.view_of(), n))
 }
 
 pub fn clipboard_get() -> str needs { VocoMac } {

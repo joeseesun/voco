@@ -1,5 +1,5 @@
 // [INPUT]: 读取包内朗读库、已启用的朗读方案，或用户正在试听的草稿。
-// [OUTPUT]: Windows 按系统语速朗读，不解析云端凭据。区分朗读密钥来源，隔离更换草稿。保存朗读组合键。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
+// [OUTPUT]: Windows 默认用系统朗读。区分朗读密钥来源，隔离更换草稿。保存朗读组合键。提交会话编号、备用终稿与合成参数。凭据单独传给原生层。
 // [POS]: 统一全局键、最近输入和试听入口。浏览与试听不改变正文去向。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -65,7 +65,7 @@ pub fn reset_tts_key(mut s: AppState, mode: TtsKeyMode) {
 }
 
 fn refresh_tts_key_source(mut s: AppState) needs { voco.bridge.VocoMac } {
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let p = engines[s.selected_tts_idx]
     s.tts_key_source = if p.protocol == "local" { .Missing }
         else if voco.bridge.kc_has("tts.${p.id}") { .Saved }
@@ -76,7 +76,7 @@ fn refresh_tts_key_source(mut s: AppState) needs { voco.bridge.VocoMac } {
 
 fn clear_tts_key(mut s: AppState) needs { voco.bridge.VocoMac } {
     if !(s.tts_key_mode is .ConfirmRemoval) || !(s.tts_key_source is .Saved) { return }
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let cur = engines[s.selected_tts_idx]
     if !voco.bridge.kc_del("tts.${cur.id}") {
         s.tts_status = "未能移除朗读密钥"
@@ -111,8 +111,8 @@ fn read_error(mut s: AppState, ticket: i32, reason: str) needs { voco.bridge.Voc
 }
 
 fn start_reading(mut s: AppState, ticket: i32, preview: bool) needs { voco.bridge.VocoMac } {
-    let engines = voco.presets.tts_presets()
-    if s.platform is .Windows {
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
+    if s.platform is .Windows && (if preview { s.selected_tts_idx == 1 } else { s.cfg.tts_engine == "windows" }) {
         let options = std.json.encode(VoiceRequest { engine: "windows", url: "", voice: "system", model: "", rate: s.cfg.tts_rate })
         submit_reading(ticket, if preview { "你好，这是 Voco 的系统朗读。" } else { s.last_text }, options, "", preview)
         s.speaking = true
@@ -154,7 +154,7 @@ fn start_reading(mut s: AppState, ticket: i32, preview: bool) needs { voco.bridg
 }
 
 fn preview_voice(mut s: AppState, j: u64) needs { voco.bridge.VocoMac } {
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let cur = engines[s.selected_tts_idx]
     if j >= cur.voices.len() { return }
     let voice = cur.voices[j].id.clone()
@@ -167,7 +167,7 @@ fn preview_voice(mut s: AppState, j: u64) needs { voco.bridge.VocoMac } {
 }
 
 fn save_reading(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Fs, std.sys.Env } {
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let p = engines[s.selected_tts_idx]
     let base = s.edit_tts_base.trim().clone()
     if p.id == "custom" && voco.services.validate_base_url(base) is .Err(_) {

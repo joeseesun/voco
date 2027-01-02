@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
+// [OUTPUT]: 接收 Windows 更新进度。Windows 单独标记离线识别请求。仅在事件队列非空时分配接收缓冲。按编号分发异步回执。新增听写时保留勾选，清空时重置选择。手动操作和后台请求共用 HTTP 参数。仅自动精校回退到本地稿。隐藏窗口时暂停教程。同步听写音色和音量。同步 SenseVoice 就绪状态，不覆盖识别选择。按请求编号回填工具结果。按会话翻译和排版，接收朗读键录入结果，切换服务时刷新密钥来源。同步词对、快捷键、收纳篮显隐和输出去向，按会话提交整理稿并配对保存原文。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -53,6 +53,9 @@ fn sync_native(s: AppState) needs { voco.bridge.VocoMac } {
         1i32
     } else if s.cfg.local_asr_id == "sensevoice-builtin" || s.cfg.local_asr_path.is_empty() {
         0i32
+    } else if s.platform is .Windows {
+        // 录音时选了本机模型，等待期间切换服务也不能上传这段音频。
+        3i32
     } else {
         2i32
     }
@@ -80,18 +83,23 @@ fn sync_native(s: AppState) needs { voco.bridge.VocoMac } {
     }
 }
 
-fn clear_history(mut s: AppState) needs { voco.bridge.VocoMac } {
-    s.confirming_clear = false
-    s.selection = HistorySelection {}
-    s.edit_history_search = ""
+fn reset_copy(mut s: AppState) {
     s.copied = false
     s.copied_history_idx = 999
+    s.copied_original = 999
+}
+
+fn clear_history(mut s: AppState) needs { voco.bridge.VocoMac } {
     if s.phase is .Listening || s.phase is .Finishing {
         voco.bridge.VocoMac.hud_toast(c"请等听写结束后再清空记录")
         return
     }
     voco.bridge.VocoMac.clear_audio()
-    s.copied_original = 999
+    s.confirming_clear = false
+    s.selection = HistorySelection {}
+    s.edit_history_search = ""
+    s.manual = UiRequest {}
+    reset_copy(mut s)
     s.history.clear()
     s.last_text = ""
     s.dictate_status = ""
@@ -150,18 +158,19 @@ fn is_llm_configured_cached(s: AppState, id: str) -> bool {
 fn load_llm_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
     let provs = voco.presets.llm_presets()
     let safe_idx = if idx < provs.len() { idx } else { 0u64 }
+    invalidate_provider(mut s)
     s.selected_llm_idx = safe_idx
     let p = provs[safe_idx]
     s.edit_llm_base = voco.config.effective_provider_base_url(s.cfg, p.id)
     s.edit_llm_model = voco.config.effective_provider_model(s.cfg, p.id)
     s.edit_llm_protocol = voco.config.effective_provider_protocol(s.cfg, p.id)
-    s.edit_llm_key = ""
+    reset_llm_key(mut s)
     s.llm_has_key = voco.bridge.kc_has("llm.${p.id}") || (p.id == "deepseek" && voco.bridge.kc_has("asr.deepseek"))
     s.llm_status = ""
 }
 
 fn load_tts_draft(mut s: AppState, idx: u64) needs { voco.bridge.VocoMac } {
-    let engines = voco.presets.tts_presets()
+    let engines = voco.presets.tts_presets(s.platform is .Windows)
     let safe_idx = if idx < engines.len() { idx } else { 0u64 }
     s.selected_tts_idx = safe_idx
     let p = engines[safe_idx]
@@ -208,67 +217,37 @@ fn prepare_ai_http(cfg: voco.config.AppConfig, action: voco.services.AiAction, t
         return .Err("请先到「AI 模型」填写服务商提供的密钥")
     }
     let body = voco.services.build_llm_body_ctx(proto, model, action, transcript, selection, app_ctx)
-    let headers = if proto == "anthropic" {
-        "Content-Type: application/json\nx-api-key: ${key}\nanthropic-version: 2023-06-01"
-    } else if !key.is_empty() {
-        "Content-Type: application/json\nAuthorization: Bearer ${key}"
-    } else {
-        "Content-Type: application/json"
-    }
+    if !key.is_empty() && !valid_asr_key(key) { return .Err("请检查密钥中的空格和换行") }
+    let headers = request_headers(key, proto, false)
     .Ok(voco.bridge.AiHttpRequest { url, headers, body, proto })
 }
 
-fn run_llm_call(mut s: AppState, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) -> Result<str, str> needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn active_agent_path(mut s: AppState) -> str needs { std.sys.Env, std.sys.Fs } {
     let pid = s.cfg.default_provider
-    if pid.starts_with("cli-") {
-        let ag_path = ""
-        for i in 0..s.agents.len() {
-            if s.agents[i].id == pid { ag_path = s.agents[i].path.clone(); break }
-        }
-        if ag_path.is_empty() {
-            s.agents = voco.agents.scan_agents(s.cfg)
-            for i in 0..s.agents.len() {
-                if s.agents[i].id == pid { ag_path = s.agents[i].path.clone(); break }
-            }
-        }
-        let sys = voco.services.system_prompt_with_context(action, app_ctx)
-        let usr = voco.services.user_prompt_for(action, transcript, selection)
-        let prompt = "${sys}\n\n${usr}"
-        return voco.agents.run_agent_prompt(ag_path, agent_options(s.cfg, pid), prompt)
-    }
-    let req = prepare_ai_http(s.cfg, action, transcript, selection, app_ctx)?
-    let (status, resp) = voco.bridge.http_post_json(req.url, req.headers, req.body, 15)
-    if req.proto == "anthropic" {
-        voco.services.parse_anthropic_reply(status, resp)
-    } else {
-        voco.services.parse_openai_reply(status, resp)
-    }
+    for ag in s.agents { if ag.id == pid { return ag.path.clone() } }
+    s.agents = voco.agents.scan_agents(s.cfg)
+    for ag in s.agents { if ag.id == pid { return ag.path.clone() } }
+    ""
 }
 
-fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn prompt_args(cfg: voco.config.AppConfig, action: voco.services.AiAction, text: str, selection: str, ctx: str) -> str {
+    let sys = voco.services.system_prompt_with_context(action, ctx)
+    let usr = voco.services.user_prompt_for(action, text, selection)
+    let args = voco.agents.build_prompt_args(agent_options(cfg, cfg.default_provider), "${sys}\n\n${usr}")
+    voco.services.encode_json_str_array(args)
+}
+
+fn dispatch_llm_async(mut s: AppState, session_id: i32, action: voco.services.AiAction, transcript: str, selection: str, app_ctx: str) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     // 只有自动精校失败时交付本地稿。翻译和改写保留原输入框。
     let fallback_text = if action is .Proofread { transcript.clone() } else { "" }
     let pid = s.cfg.default_provider
     if pid.starts_with("cli-") {
-        let ag_path = ""
-        for i in 0..s.agents.len() {
-            if s.agents[i].id == pid { ag_path = s.agents[i].path.clone(); break }
-        }
-        if ag_path.is_empty() {
-            s.agents = voco.agents.scan_agents(s.cfg)
-            for i in 0..s.agents.len() {
-                if s.agents[i].id == pid { ag_path = s.agents[i].path.clone(); break }
-            }
-        }
+        let ag_path = active_agent_path(mut s)
         if ag_path.is_empty() {
             voco.bridge.complete_ai_for_session(session_id, fallback_text, "找不到这个 AI 工具，请检查安装位置")
             return
         }
-        let sys = voco.services.system_prompt_with_context(action, app_ctx)
-        let usr = voco.services.user_prompt_for(action, transcript, selection)
-        let prompt = "${sys}\n\n${usr}"
-        let args = voco.agents.build_prompt_args(agent_options(s.cfg, pid), prompt)
-        let args_json = voco.services.encode_json_str_array(args)
+        let args_json = prompt_args(s.cfg, action, transcript, selection, app_ctx)
         voco.bridge.ai_cli_async(session_id, ag_path, args_json, fallback_text, 25)
         return
     }
@@ -285,7 +264,7 @@ fn event_text(buf: Vec<u8>) -> str {
     ""
 }
 
-fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     let a_buf: Vec<u8> = Vec.filled(16_384, 0)
     let b_buf: Vec<u8> = Vec.filled(16_384, 0)
     for _ in 0..8u64 {
@@ -298,11 +277,25 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             b_buf = Vec.filled((-kind).to_u64(), 0)
             continue
         }
+        if kind == voco.bridge.EV_UPDATER {
+            s.update_phase = int_v & 15
+            s.update_auto = (int_v & 16) != 0
+            s.update_status = event_text(a_buf)
+            continue
+        }
+        if kind == voco.bridge.EV_UI_HTTP || (kind == voco.bridge.EV_CLI_PROBE && int_v == s.manual.ticket) {
+            let body = event_text(a_buf)
+            let info = event_text(b_buf)
+            if int_v == s.manual.ticket { finish_manual(mut s, int_v, body, info, kind == voco.bridge.EV_CLI_PROBE) }
+            else { finish_probe(mut s, int_v, body, info) }
+            continue
+        }
         if kind == voco.bridge.EV_CLI_PROBE || kind == voco.bridge.EV_CLI_FAILED || kind == voco.bridge.EV_CLI_REVIEW {
             let a = event_text(a_buf)
             let b = event_text(b_buf)
             if kind == voco.bridge.EV_CLI_PROBE {
                 finish_agent_probe(mut s, int_v, a, b)
+                probe_versions(mut s)
             } else if kind == voco.bridge.EV_CLI_REVIEW && !voco.agents.warning(a) {
                 voco.bridge.complete_ai_for_session(int_v, a, "")
             } else {
@@ -413,9 +406,8 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             s.last_latency_ms = int_v
             s.dictate_status = ""
             if !text.is_empty() {
-                s.copied_original = 999
-                s.copied = false
-                s.copied_history_idx = 999
+                s.manual = UiRequest {}
+                reset_copy(mut s)
                 s.confirming_clear = false
                 s.last_text = text.clone()
                 record_history(mut s, text, extra)
@@ -492,6 +484,15 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
             } else {
                 s.local_asr_status = if detail.is_empty() { "下载失败" } else { detail }
             }
+        } else if kind == voco.bridge.EV_CRISP_JSON {
+            match voco.local_asr.parse_crispasr_json(event_text(a_buf)) {
+                .Ok(txt) => voco.bridge.with_cstr(txt) { tc => voco.bridge.VocoMac.complete_cloud_asr(int_v, tc, c"") }
+                .Err(err) => {
+                    voco.bridge.with_cstr(event_text(b_buf)) { fc =>
+                        voco.bridge.with_cstr(err) { ec => voco.bridge.VocoMac.complete_cloud_asr(int_v, fc, ec) }
+                    }
+                }
+            }
         } else if kind == voco.bridge.EV_CLOUD_ASR_REQ {
             let alen = 0i32
             for i in 0..a_buf.len() { if a_buf[i] == 0 { alen = i.to_i32(); break } }
@@ -510,28 +511,8 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
                         break
                     }
                 }
-                if eng == "tinyasr" || eng == "cohere" {
-                    let local = voco.bridge.LocalEngine { engine: eng, model_path: mpath, runtime_dir: runner }
-                    voco.bridge.local_asr_transcribe_async(int_v, local, s.cfg.dictation_lang, s.cfg.asr_terms, fallback_txt)
-                    continue
-                }
-                let wav_buf: Vec<u8> = Vec.filled(20_000_000, 0)
-                let wav_len = 0i32
-                voco.bridge.VocoMac.get_last_wav(wav_buf.view_of(), 20_000_000, mut wav_len)
-                if wav_len > 44 {
-                    let wav_slice: Vec<u8> = Vec.with_capacity<u8>(wav_len.to_u64())
-                    for i in 0..wav_len.to_u64() { wav_slice.push(wav_buf[i]) }
-                    match voco.local_asr.transcribe_local_external(eng, mpath, runner, wav_slice.view_of(), s.cfg.dictation_lang, s.cfg.asr_terms) {
-                        .Ok(txt) => voco.bridge.with_cstr(txt) { tc => voco.bridge.VocoMac.complete_cloud_asr(int_v, tc, c"") }
-                        .Err(err) => {
-                            voco.bridge.with_cstr(fallback_txt) { fc =>
-                                voco.bridge.with_cstr(err) { ec => voco.bridge.VocoMac.complete_cloud_asr(int_v, fc, ec) }
-                            }
-                        }
-                    }
-                } else {
-                    voco.bridge.with_cstr(fallback_txt) { fc => voco.bridge.VocoMac.complete_cloud_asr(int_v, fc, c"录音过短") }
-                }
+                let local = voco.bridge.LocalEngine { engine: eng, model_path: mpath, runtime_dir: runner }
+                voco.bridge.local_asr_transcribe_async(int_v, local, s.cfg.dictation_lang, s.cfg.asr_terms, fallback_txt)
             } else {
                 start_cloud_asr(s, int_v)
             }
@@ -539,7 +520,7 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
     }
 }
 
-fn refresh_runtime(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn refresh_runtime(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
     let bits = voco.bridge.VocoMac.get_status_code()
     s.phase = if (bits & 32) != 0 { voco.core.DictationPhase.Finishing }
         else if (bits & 8) != 0 { voco.core.DictationPhase.Listening }
@@ -556,7 +537,7 @@ fn refresh_runtime(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.Env, st
         s.copied_install_ticks -= 1
         if s.copied_install_ticks == 0 { s.copied_install_idx = 999 }
     }
-    handle_native_events(mut s)
+    if (bits & 262144) != 0 { handle_native_events(mut s) }
     s.has_last_audio = voco.bridge.VocoMac.has_last_wav() != 0
     if voco.bridge.VocoMac.recovery_error() != 0 { s.recovery_error = true }
     s.failed_count = if s.phase is .Finishing { 0 } else { voco.bridge.VocoMac.recovery_count() }

@@ -1,6 +1,6 @@
 // [INPUT]: 接收本机文件路径与已编码的数据。
 // [OUTPUT]: 用权限 0600 的同目录临时文件原子更新快照。
-// [POS]: 收纳篮、个人词典和终稿导出复用写入流程，数据文件各自独立。
+// [POS]: 录音、历史、收纳篮、个人词典和终稿导出复用写入流程，数据文件各自独立。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #pragma once
 #import <Foundation/Foundation.h>

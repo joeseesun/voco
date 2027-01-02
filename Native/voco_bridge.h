@@ -1,5 +1,5 @@
 // [INPUT]: 引用系统整数和尺寸类型。
-// [OUTPUT]: 提供目标架构。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
+// [OUTPUT]: 事件 34 回传 Windows 更新状态。声明目标架构查询。用编号回传界面请求。状态位 18 表示事件待取。声明终稿导出入口。状态位包含设置窗口可见性。同步音色与音量，提供试听。声明带编号的工具测试与模型查询、输入规则、应用选择、个人词典、朗读、整理、录音恢复、恢复目录访问、朗读组合键录入、收纳篮显隐和 Blood 调用的原生接口。
 // [POS]: 识别请求与回调携带同一会话编号，避免串句。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #ifndef VOCO_BRIDGE_H
@@ -43,6 +43,9 @@ extern "C" {
 #define VOCO_EV_CLI_PROBE       29
 #define VOCO_EV_CLI_FAILED      30
 #define VOCO_EV_CLI_REVIEW      31
+#define VOCO_EV_UI_HTTP         32
+#define VOCO_EV_CRISP_JSON      33
+#define VOCO_EV_UPDATER         34
 
 // 连续收纳单独传入，开启时优先于普通输出。
 enum { VOCO_OUTPUT_CLICK = 0, VOCO_OUTPUT_AUTO = 1 };
@@ -74,6 +77,7 @@ int32_t voco_apple_silicon(void);
 void voco_init_runtime(uint64_t ui_host);
 void voco_shutdown_runtime(void);
 void voco_request_quit(void);
+void voco_update_action(int32_t action);
 int32_t voco_should_quit(void);
 void voco_show_main_window(void);
 void voco_hide_main_window(void);
@@ -96,7 +100,7 @@ void voco_sync_config(
     int32_t sound_style,
     int32_t sound_level,
     int32_t mute_during_record,
-    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood
+    int32_t asr_backend_mode, // 0=sensevoice_builtin, 1=apple_only, 2=delegate_to_blood, 3=windows_local_only
     int32_t organize,
     int32_t learn,
     const char *learned_json,
@@ -137,7 +141,7 @@ void voco_ai_cli_async(
     int32_t probe
 );
 void voco_complete_cloud_asr(int32_t session_id, const char *text, const char *fallback_err);
-void voco_get_last_wav(uint8_t *out_buf, int32_t cap, int32_t *out_len);
+
 int32_t voco_has_last_wav(void);
 void voco_retry_last_audio(void);
 int32_t voco_frontmost_bundle_id(char *out_buf, int32_t out_cap);
@@ -156,18 +160,10 @@ int32_t voco_keychain_get(const char *account, char *out_buf, int32_t out_cap);
 int32_t voco_keychain_del(const char *account);
 int32_t voco_keychain_has(const char *account);
 
-// HTTP / HTTPS client (proxy-aware, no redirects)
-int32_t voco_http_request(
-    const char *method,
-    const char *url,
-    const char *headers_nl,  // "Key: Value\nKey2: Value2"
-    const uint8_t *body,
-    int32_t body_len,
-    uint8_t *resp_buf,
-    int32_t resp_cap,
-    int32_t *out_status,
-    int32_t timeout_sec
-);
+// 空正文请求模型列表。回执携带正文、状态码和请求编号。
+void voco_ui_http_async(int32_t ticket, const char *url, const char *headers, const char *body);
+int32_t voco_clipboard_revision(void);
+int32_t voco_copy_result(const char *text, int32_t revision);
 void voco_cloud_asr_async(int32_t session_id, const char *url, const char *protocol,
                           const char *api_key, const char *model);
 
@@ -189,7 +185,7 @@ void voco_set_launch_at_login(int32_t enabled);
 int32_t voco_set_app_icon(const char *png_path);
 int32_t voco_resource_dir(char *out_path, int32_t out_cap);
 int32_t voco_load_png_rgba(const char *png_path, uint8_t *out_rgba, int32_t max_bytes, int32_t *out_w, int32_t *out_h);
-int32_t voco_get_status_code(void); // bit0=mic, bit1=ax, bit2=sensevoice, bit3=listening, bit4=speaking, bit5=finishing, bit6=ready, bit7=locked, bits8..15=level (0..100), bit16=语音标注, bit17=设置窗口可见
+int32_t voco_get_status_code(void); // bit0=mic, bit1=ax, bit2=sensevoice, bit3=listening, bit4=speaking, bit5=finishing, bit6=ready, bit7=locked, bits8..15=level (0..100), bit16=语音标注, bit17=设置窗口可见, bit18=队列非空
 
 #ifdef __cplusplus
 }

@@ -216,7 +216,8 @@ fn update_writing(mut s: AppState, move action: WritingAction) needs { std.sys.E
         .Project(v) => next.project = move v
         .Toggle(i) => {
             if i == 0 { next.voice = !next.voice }
-            if (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") || (i == 3 && s.cfg.read_hotkey == "⌃ ⌥ E") {
+            let win = ["Ctrl + Alt + T", "Ctrl + Alt + Y", "Ctrl + Alt + V", "Ctrl + Alt + E"]
+            if (s.platform is .Windows && i < 4 && s.cfg.read_hotkey == win[i]) || (i == 1 && s.cfg.read_hotkey == "⌥ T") || (i == 2 && s.cfg.read_hotkey == "⌃ ⌥ V") || (i == 3 && s.cfg.read_hotkey == "⌃ ⌥ E") {
                 s.tools.status = "这个快捷键已用于朗读，请先到「朗读」更换快捷键"
                 return
             }
