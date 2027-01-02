@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: CI 隔离的 Xvfb、Weston 和虚拟声卡，以及离线模型自带的录音。
-# [OUTPUT]: 禁用联网检查并核对两种包的程序与启动器。验证安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
+# [OUTPUT]: 模拟 Herdr 区分文字粘贴和图片粘贴。禁用联网检查并核对两种包的程序与启动器。验证安装、两种语言、桌面快捷键、词典交付、焦点变化、取消和嵌套 Wayland 会话命令。
 # [POS]: 仅限一次性 GitHub Linux runner，不操作日用桌面。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -42,12 +42,23 @@ wait_for idle
 /usr/bin/python3 - <<'PY' &
 import gi
 gi.require_version("Gtk","3.0")
-from gi.repository import Gtk
+from gi.repository import Gtk, Gdk
 from pathlib import Path
 windows=[]
-for i in (1,2):
+def terminal_key(entry, event):
+    if event.keyval in (Gdk.KEY_v,Gdk.KEY_V) and event.state & Gdk.ModifierType.CONTROL_MASK:
+        if event.state & Gdk.ModifierType.SHIFT_MASK:
+            entry.paste_clipboard()
+        else:
+            Path("image-paste").touch()
+        return True
+    return False
+for i in (1,2,3):
     window=Gtk.Window(title=f"Fixture{i}")
     entry=Gtk.Entry()
+    if i==3:
+        window.set_wmclass("herdr-app","herdr-app")
+        entry.connect("key-press-event",terminal_key)
     entry.connect("changed",lambda e,idx=i: Path(f"input{idx}").write_text(e.get_text()))
     window.add(entry)
     window.show_all()
@@ -73,6 +84,15 @@ wait_for idle
 sleep .6
 grep -F 开放 input1
 cp input1 saved
+activate 3
+hotkey
+speak
+hotkey
+wait_for idle
+sleep .6
+grep -F 开放 input3
+test ! -e image-paste
+activate 1
 hotkey
 speak
 activate 2

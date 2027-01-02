@@ -1,5 +1,5 @@
 // [INPUT]: GTK 窗口、X11 快捷键、会话总线命令、系统默认麦克风。
-// [OUTPUT]: 启动和每六小时在独立进程检查新版。展示听写预览和最近输入。仅在原窗口仍聚焦时用 X11 粘贴。
+// [OUTPUT]: 识别 X11 终端，按单行粘贴。启动和每六小时在独立进程检查新版。展示听写预览和最近输入。仅在原窗口仍聚焦时用 X11 粘贴。
 // [POS]: 音频交给 audio.hpp。Blood 整理文本。更新目录独立于设置和词对。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "audio.hpp"
@@ -98,6 +98,23 @@ void copy(const string &text) {
     gtk_clipboard_set_can_store(board,nullptr,0);
     label(status,"已复制，可在目标输入框粘贴。");
 }
+// ==== X11 终端的 Ctrl+V 是字面输入，Herdr 用它粘贴图片。 ====
+static bool terminalWindow(Window id) {
+    XClassHint hint{};
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    bool found=XGetClassHint(display,id,&hint);
+    gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+    if (!found) return false;
+    bool terminal=false;
+    for (auto name : {"herdr","herdr-app","dev.herdr.app","gnome-terminal-server","gnome-terminal",
+                      "org.gnome.Console","org.gnome.Ptyxis","kitty","Alacritty","konsole","xfce4-terminal",
+                      "com.mitchellh.ghostty","ghostty","org.wezfurlong.wezterm","wezterm","Warp","Tilix"})
+        if ((hint.res_class && !g_ascii_strcasecmp(hint.res_class,name)) ||
+            (hint.res_name && !g_ascii_strcasecmp(hint.res_name,name))) terminal=true;
+    if (hint.res_class) XFree(hint.res_class);
+    if (hint.res_name) XFree(hint.res_name);
+    return terminal;
+}
 bool paste(const string &text) {
     if (!target || !pasteEnabled || focus()!=target) return false;
     Window root,child;
@@ -108,12 +125,22 @@ bool paste(const string &text) {
     int e,b,major,minor;
     if (!XTestQueryExtension(display,&e,&b,&major,&minor)) return false;
     auto ctrl=XKeysymToKeycode(display,XK_Control_L),v=XKeysymToKeycode(display,XK_v);
-    if (!ctrl || !v) return false;
+    bool terminal=terminalWindow(target);
+    auto shift=XKeysymToKeycode(display,XK_Shift_L);
+    if (!ctrl || !v || (terminal && !shift)) return false;
+    if (terminal) {
+        for (auto p=text.c_str(); *p; p=g_utf8_next_char(p)) {
+            auto c=g_utf8_get_char(p);
+            if (g_unichar_iscntrl(c) || c==0x2028 || c==0x2029) return false;
+        }
+    }
     copy(text);
     if (focus()!=target) return false;
     XTestFakeKeyEvent(display,ctrl,True,0);
+    if (terminal) XTestFakeKeyEvent(display,shift,True,0);
     XTestFakeKeyEvent(display,v,True,0);
     XTestFakeKeyEvent(display,v,False,0);
+    if (terminal) XTestFakeKeyEvent(display,shift,False,0);
     XTestFakeKeyEvent(display,ctrl,False,0);
     XFlush(display);
     label(status,"已发送粘贴，文字也保留在剪贴板。");

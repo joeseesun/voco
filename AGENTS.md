@@ -164,6 +164,7 @@ Windows 默认右 Ctrl 听写，左 Ctrl 标注。
 Mac 通过 ScreenCaptureKit 取底图，单独合成文字和箭头。
 缺少录屏权限时请求授权。未获授权则打开录屏设置。
 Mac 自绘终端按起录窗口和焦点投递单行终稿。
+Linux X11 按窗口类识别终端并发送 Ctrl + Shift + V。
 Windows 终端按宿主选择粘贴键。拒绝多行自动投递。
 Windows 使用 WM_INPUT 区分左右键，用 PrintWindow 和 GDI 合成标注截图。
 标注仅驻留内存。识别回调携带会话编号。
