@@ -1,5 +1,5 @@
 # [INPUT]: 校验 Blood、Sherpa ONNX 和 zlib。通过 Rust 构建 TinyASR。将更新公钥嵌入程序。
-# [OUTPUT]: 生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
+# [OUTPUT]: 仅为 Blood 测试添加原生 DLL 搜索路径。生成 Windows x64 安装包和摘要。测试程序只进模型样本目录。
 # [POS]: 在 Windows 主机上执行，与 Mac 打包流程隔离。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 $ErrorActionPreference = 'Stop'
@@ -49,7 +49,14 @@ lib.exe /nologo "/out:$build/voco-win.lib" "$build/voco.obj" "$z/adler32.obj" "$
 Copy-Item "$build/$lib/lib/*.dll" $build -Force
 & $blood build voco.main -o "$build/Voco.exe"
 dumpbin /dependents "$build/Voco.exe"
-& $blood test
+# ==== Blood 在独立目录启动测试。词对校验会加载原生桥和识别库。 ====
+$testPath = $env:PATH
+try {
+    $env:PATH = "$build;$testPath"
+    & $blood test
+} finally {
+    $env:PATH = $testPath
+}
 & $blood lint
 editbin /subsystem:windows "$build/Voco.exe"
 $pack = "$build/staging"
