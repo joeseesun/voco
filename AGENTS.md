@@ -39,7 +39,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 
 - [src](src/AGENTS.md) 定义设置、状态、配置和服务。
 - [Native](Native/AGENTS.md) 监听系统事件，执行录音、朗读、粘贴与屏幕标注。
-- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。它与原键盘共存。
+- [Native/Palette](Native/Palette/AGENTS.md) 是可选的 macOS 面板输入源。随主包签名。用户从菜单安装。它与原键盘共存。
 - [assets](assets/AGENTS.md) 保存图标、二维码、听写提示音和语音检测模型。
 - [docs](docs/AGENTS.md) 保存设计依据和产品文档。
 - [packaging](packaging/AGENTS.md) 生成签名 DMG 和 Windows 程序。
@@ -53,7 +53,7 @@ Voco 的集成主干是 `joeseesun/voco` 的 `main`。
 - package.lock 固定包依赖。
 - Info.plist 定义 macOS 包信息和权限说明。测试和签名前核验 Voco 身份。
 - test.sh 依次执行检查、测试和 lint。
-- build.sh 用 uv 提取 16 kHz 检测分支。组装后调用 local-sign.sh 签名。
+- build.sh 用 uv 提取 16 kHz 检测分支。嵌入对应架构的面板。local-sign.sh 从内到外签名。
 - README.md 说明使用和构建方式。
 - CONTRIBUTING.md 说明贡献流程。LICENSE 为 AGPL-3.0-only。原始组件保留各自许可。
 

@@ -2,7 +2,8 @@
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
 - ready_click.m 模拟微信窗口、选择范围与面板。验证误点、取消和剪贴板恢复。
-- palette.sh 在临时目录编译面板测试，不注册输入源。
+- palette.sh 接受签名面板路径时加测安装，不注册输入源。
+- palette_install.m 用临时目录核对安装和回滚。可传入较新面板验证升级。
 - palette.m 在离屏文本视图核对插入、焦点、组字和按键放行。
 - windows.cpp 验证更新验签和安装目录。在独立进程验证标注、工具参数、剪贴板版本、TinyASR、Whisper 下载校验和推理、SenseVoice 中英文识别、输入焦点、凭据、收纳与恢复。
 - install-windows.ps1 在隔离桌面验证旧版升级和完整安装逐文件一致。按进程验证安装、初始配置、后台启动、二次唤起和卸载。

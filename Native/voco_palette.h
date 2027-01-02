@@ -1,8 +1,9 @@
-// [INPUT]: Carbon 提供面板状态。终稿附带前台进程、录音起点或点击落点。
+// [INPUT]: install.h 校验面板包。Carbon 提供面板状态。终稿附带前台进程、录音起点或点击落点。
 // [OUTPUT]: 核验面板类别，提交一次，区分缺失、拒绝和回执丢失。
 // [POS]: 仅主应用选择面板。键盘和其他面板保持原状。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #import "Palette/transport.h"
+#import "Palette/install.h"
 static NSString *const paletteID=@"ai.qiaomu.voco.palette";
 static NSString *const paletteOff=@"VocoPaletteDisabled";
 static BOOL paletteSelected;

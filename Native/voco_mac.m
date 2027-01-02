@@ -1,4 +1,4 @@
-// [INPUT]: voco_hud.h 绘制字幕浮窗。通过 voco_palette.h 连接可选面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
+// [INPUT]: voco_hud.h 绘制字幕浮窗。通过菜单按需安装并连接可选输入面板。接入标准包更新器。通过 Blood 窗口宿主显示设置。使用独立录音缓冲和外部识别队列。依赖听写提示音、 SenseVoice 持久缓存、AppKit、标注面板、AVFoundation、识别协议、听写整理、改词对比与恢复队列。
 // [OUTPUT]: 本地字幕与终稿隔离。缓存权限快照。合并连续下载进度。后台请求独立于听写。接入最近输入导出面板。为 Qwen3-ASR 极速版下载模型与 CrispASR。报告设置窗口可见状态。分离工具探测与听写进程。实现 voco_bridge.h 的事件、录音、组合键录入、全局朗读、写作动作和窗口服务。绘制菜单栏 V 与状态标记。按设置窗口开关切换 Dock 入口。
 // [POS]: 优先向原生面板提交终稿。微信只接受面板或用户按键。连按左 Option 清屏，右 Option 复制标注截图。语音标注键二次定位，编辑时放行按键。普通听写按 Tab 收纳。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -1482,6 +1482,12 @@ static void voco_restore_output_mute(VocoNative *s) {
     autoItem.target = self;
     autoItem.state = !g_collect && (g_output_mode == VOCO_OUTPUT_AUTO) ? NSControlStateValueOn : NSControlStateValueOff;
     id palette=vocoPaletteSource();
+    NSInteger bundled=paletteVersion(paletteEmbedded());
+    NSURL *installed=[paletteFolder() URLByAppendingPathComponent:@"Voco Palette.app"];
+    if (bundled && (!palette || paletteVersion(installed)<bundled)) {
+        NSString *label=palette ? @"更新 Voco Palette…" : @"安装并启用 Voco Palette…";
+        [menu addItemWithTitle:label action:@selector(installPalette) keyEquivalent:@""].target=self;
+    }
     if (palette) {
         if (!paletteSelected && [paletteProperty(palette,kTISPropertyInputSourceIsEnabled) boolValue]) vocoPaletteRefresh();
         BOOL enabled=[paletteProperty(palette,kTISPropertyInputSourceIsEnabled) boolValue];
@@ -1546,6 +1552,17 @@ static void voco_restore_output_mute(VocoNative *s) {
 - (void)onReqAx { voco_request_ax_permission(); }
 - (void)openShelf { [VocoShelfPanel.shared open]; }
 - (void)toggleCollection { voco_push_event(VOCO_EV_SHELF_TOGGLE, NULL, NULL, 0); }
+
+- (void)installPalette {
+    BOOL existing=vocoPaletteSource()!=nil;
+    BOOL ok=paletteInstall(paletteEmbedded(),paletteFolder(),^BOOL(NSURL *url){
+        return TISRegisterInputSource((__bridge CFURLRef)url)==noErr;
+    });
+    if (!ok) { [self.hud toast:@"面板安装失败，请检查输入法目录和应用签名"]; return; }
+    if (existing) { [self.hud toast:@"面板已更新，重新登录后生效"]; return; }
+    if (!vocoPaletteSource()) { [self.hud toast:@"请重新登录后从菜单启用 Voco Palette"]; return; }
+    if (!paletteSelected) [self togglePalette];
+}
 
 - (void)togglePalette {
     id source=vocoPaletteSource();
