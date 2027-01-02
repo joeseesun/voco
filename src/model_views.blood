@@ -1,5 +1,5 @@
-// [INPUT]: 读取模型预设、账号草稿和工具探测结果。
-// [OUTPUT]: Windows 与 Mac 共用本机工具页。缺少密钥时说明本机听写可用。按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
+// [INPUT]: 由当前请求编号决定忙碌状态。读取模型预设、账号草稿和工具探测结果。
+// [OUTPUT]: Windows 开放工具和服务。服务密钥只显示掩码。缺少密钥时说明本机听写可用。按工具显示测试结果和可用模型。绘制服务目录、模型编辑器和本机工具。显示思考深度和各平台的安装指引。
 // [POS]: AI 模型页发出配置和测试消息。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -180,11 +180,11 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                         v.row("ed_key_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
                             v.text("ed_key_l", "API 密钥", sec_st)
                             v.spacer("ed_key_sp", .Fill, .Fixed(1.0))
-                            v.text("ed_key_st", if s.llm_has_key { "✓ 已保存" } else { "未填写" }, if s.llm_has_key { ok_st } else { mut_st })
+                            v.text("ed_key_st", if !s.llm_key_input.value.is_empty() { "待保存" } else if s.llm_has_key { "✓ 已保存" } else { "未填写" }, if s.llm_has_key && s.llm_key_input.value.is_empty() { ok_st } else { mut_st })
                         }
                         v.row("ed_key_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.field("llm_key", if s.llm_has_key { "留空继续使用原密钥" } else { "粘贴服务商提供的密钥（API Key）" }, s.edit_llm_key, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
-                                .EditField { field: .LlmKey, value: move val }
+                            v.text_field("llm_key", if s.llm_has_key { "留空继续使用原密钥" } else { "粘贴服务商提供的密钥（API Key）" }, voco.masked_asr_key(s.llm_key_input), ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move change =>
+                                .EditLlmKey(move change)
                             }
                             icon_ghost_lbl_btn(p, mut v, "btn_paste_lk", s.icons.paste.pick(is_dark), "粘贴", .PasteLlmKey)
                         }
@@ -205,7 +205,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
                         v.field("llm_model", "模型名称", s.edit_llm_model, ui.FieldSpec { style: fld_st, h: .Fixed(32.0) }) { move val =>
                             .EditField { field: .LlmModel, value: move val }
                         }
-                        icon_ghost_lbl_btn(p, mut v, "btn_fetch_mdl", s.icons.refresh.pick(is_dark), if s.busy_fetch_models { "正在获取…" } else { "获取模型列表" }, .FetchProviderModels)
+                        icon_ghost_lbl_btn(p, mut v, "btn_fetch_mdl", s.icons.refresh.pick(is_dark), if s.catalog.ticket != 0 { "正在获取…" } else { "获取模型列表" }, .FetchProviderModels)
                     }
 
                     // Show live fetched catalog (searchable) when fetched for this provider
@@ -250,7 +250,7 @@ fn draw_api_models_section(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg
 
                 divider(p, mut v, "ed_div")
                 v.row("ed_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    ghost_btn(p, mut v, "btn_test_llm", if s.busy_test_llm { "测试中…" } else { "测试连接" }, .TestLlm)
+                    ghost_btn(p, mut v, "btn_test_llm", if s.connection.ticket != 0 { "测试中…" } else { "测试连接" }, .TestLlm)
                     if !s.llm_status.is_empty() {
                         let lst = st_status(p, mut v, s.llm_status)
                         v.text("llm_stat", s.llm_status, lst)

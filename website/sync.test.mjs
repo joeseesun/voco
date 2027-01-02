@@ -1,5 +1,5 @@
 // [INPUT]: 合成发布列表、下载字节和隔离的临时站点。
-// [OUTPUT]: 校验 Windows 首版、快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
+// [OUTPUT]: 校验 Windows 升级和降级、快捷键与撤包提示。验证多平台选择、附件校验、缓存及撤包回退。
 // [POS]: 仅供 node --test 使用，不发布任何测试附件。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 import test from 'node:test'
@@ -120,6 +120,17 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
     assert.match(get(file),/Voco-1\.1\.1-windows-x64\.exe/)
   }
   assert.match(get('index.html'),/未签名/)
+  list.unshift(release('1.1.2','windows-x64.exe'))
+  const latest=await run()
+  assert.deepEqual(latest.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.2'])
+  for(const file of ['index.html','index.md','llms-full.txt']){
+    assert.match(get(file),/Ctrl \+ Alt \+ Y/)
+    assert.match(get(file),/Whisper tiny/)
+  }
+  assert.match(get('index.html'),/未签名/)
+  list.shift()
+  await run()
+  assert.doesNotMatch(get('index.html'),/Ctrl \+ Alt \+ Y/)
   list.shift()
   await run()
   assert.doesNotMatch(get('index.html'),/未签名|右 Ctrl/)

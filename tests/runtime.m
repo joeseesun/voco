@@ -1,0 +1,147 @@
+// [INPUT]: 测试进程接收合成音频、私有剪贴板和固定的网络响应。
+// [OUTPUT]: 验证音频隔离、外部引擎失败与清理、事件顺序、剪贴板版本及异步回执。
+// [POS]: shelf.m 在独立进程内调用。拦截窗口展示，不启动麦克风或发送全局按键。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+static void skipFront(id window, SEL cmd) {}
+
+static void testCapture(void) {
+    for (NSNumber *rate in @[@16000,@44100,@48000]) {
+        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate.doubleValue channels:1];
+        VocoCaptureBuffer *capture = [[VocoCaptureBuffer alloc] initWithInput:format speech:nil];
+        AVAudioPCMBuffer *chunk = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:2048];
+        NSUInteger frames = 0;
+        for (int j=0; j<100; j++) {
+            chunk.frameLength = j%2 ? 2048 : 512;
+            for (int i=0;i<chunk.frameLength;i++) chunk.floatChannelData[0][i] = 0.25*sin(2*M_PI*440*(frames+i)/rate.doubleValue);
+            frames += chunk.frameLength;
+            double level = [capture consume:chunk];
+            assert(level>0.12 && level<0.22);
+        }
+        NSData *pcm = [capture close];
+        assert(fabs(pcm.length/2.0 - frames*16000.0/rate.doubleValue)<100);
+        assert([capture consume:chunk]<0 && ![capture close]);
+    }
+    puts("OK: PCM 16/44.1/48 kHz, 300 variable batches, late input ignored");
+}
+
+static void testExternal(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    assert([fm createDirectoryAtPath:root withIntermediateDirectories:NO attributes:nil error:nil]);
+    NSString *exe = [root stringByAppendingPathComponent:@"fake"];
+    NSString *script = @"#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do\n"
+        "case $1 in -m) model=$2;; -f) input=$2;; -of) output=$2;; esac\nshift\ndone\n"
+        "[ -s \"$input\" ] && [ \"$(stat -f %Lp \"$input\")\" = 600 ] || exit 10\n"
+        "echo \"$input\" >> \"$0.paths\"\n"
+        "case $model in whisper) echo 文本;; cancel) exec /bin/sleep 8;; stale) exit 0;; "
+        "bad) echo partial > \"$output.json\"; exit 2;; good) echo sample > \"$output.json\";; esac\n";
+    assert([script writeToFile:exe atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    assert(!chmod(exe.fileSystemRepresentation,0700));
+    NSData *wav = voco_make_wav([NSMutableData dataWithLength:6400]);
+    for (NSString *model in @[@"good",@"stale",@"bad",@"whisper",@"cancel"]) {
+        NSProgress *job = [NSProgress discreteProgressWithTotalUnitCount:1];
+        NSString *engine = [model isEqual:@"whisper"] ? @"whisper" : @"qwen3";
+        if ([model isEqual:@"cancel"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),
+            dispatch_get_global_queue(QOS_CLASS_DEFAULT,0), ^{ [job cancel]; });
+        NSString *error = nil;
+        double t = CACurrentMediaTime();
+        NSString *result = voco_external_asr(engine,exe,model,@"zh",@"",wav,job,&error);
+        if ([model isEqual:@"good"]) assert([result isEqual:@"sample"]);
+        else if ([model isEqual:@"whisper"]) assert([result isEqual:@"文本"]);
+        else assert(!result && error.length);
+        assert(CACurrentMediaTime()-t<3);
+    }
+    NSString *log = [NSString stringWithContentsOfFile:[exe stringByAppendingString:@".paths"] encoding:NSUTF8StringEncoding error:nil];
+    NSArray *paths = [[log stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@"\n"];
+    assert(paths.count==5 && [NSSet setWithArray:paths].count==5);
+    for (NSString *file in paths) assert(![fm fileExistsAtPath:file.stringByDeletingLastPathComponent]);
+    assert([fm removeItemAtPath:root error:nil]);
+    puts("OK: separate private WAVs, success, missing output, nonzero exit, cancel, cleanup");
+}
+
+@interface TestHttp : NSURLProtocol
+@end
+@implementation TestHttp
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    assert([self.request.URL.host isEqual:@"voco.invalid"]);
+    assert([[self.request valueForHTTPHeaderField:@"Accept"] isEqual:@"application/json"]);
+    [NSThread sleepForTimeInterval:0.15];
+    NSHTTPURLResponse *res = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:nil headerFields:nil];
+    [self.client URLProtocol:self didReceiveResponse:res cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [self.client URLProtocol:self didLoadData:[self.request.HTTPMethod dataUsingEncoding:NSUTF8StringEncoding]];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
+@end
+static IMP originalConfig;
+static NSURLSessionConfiguration *fakeConfig(id cls, SEL cmd) {
+    NSURLSessionConfiguration *cfg = ((id(*)(id,SEL))originalConfig)(cls,cmd);
+    cfg.protocolClasses = @[TestHttp.class];
+    return cfg;
+}
+
+static void testRuntimeQueue(void) {
+    char a[128],b[128];
+    int32_t ticket;
+    assert(!(voco_get_status_code() & (1<<18)));
+    NSData *limited = voco_cli_read([NSFileHandle fileHandleForReadingAtPath:@"/dev/null"],4);
+    assert(limited && !limited.length);
+    NSPipe *pipe = [NSPipe pipe];
+    [pipe.fileHandleForWriting writeData:[NSMutableData dataWithLength:300]];
+    [pipe.fileHandleForWriting closeFile];
+    assert(voco_cli_read(pipe.fileHandleForReading,4).length == 5);
+    for (int i=0;i<10000;i++) voco_push_event(VOCO_EV_DL_PROGRESS,"a","downloading",i);
+    voco_push_event(VOCO_EV_DL_PROGRESS,"b",NULL,9);
+    voco_push_event(VOCO_EV_DL_DONE,"b",NULL,1);
+    voco_push_event(VOCO_EV_TRANSCRIPT,"hello","raw",7);
+    voco_push_event(VOCO_EV_DL_PROGRESS,"a","later",1);
+    assert(voco_get_status_code() & (1<<18));
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_DL_PROGRESS && ticket==9999 && !strcmp(a,"a"));
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_DL_PROGRESS && ticket==9 && !strcmp(a,"b"));
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_DL_DONE);
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_TRANSCRIPT && ticket==7);
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_DL_PROGRESS && ticket==1);
+    assert(!(voco_get_status_code() & (1<<18)));
+    assert(!voco_valid_endpoint([NSURL URLWithString:@"http://localhost.example.org/"]));
+    assert(voco_valid_endpoint([NSURL URLWithString:@"http://localhost:1234/"]));
+    Method m = class_getClassMethod(NSURLSessionConfiguration.class,@selector(ephemeralSessionConfiguration));
+    originalConfig = method_setImplementation(m,(IMP)fakeConfig);
+    g_ai_active_sid = 321;
+    voco_ui_http_async(123,"https://voco.invalid","Accept: application/json","");
+    voco_ui_http_async(124,"https://voco.invalid","Accept: application/json","{}");
+    assert(!voco_events_pending());
+    method_setImplementation(m,originalConfig);
+    BOOL get=NO,post=NO;
+    for (int i=0;i<250 && !(get && post);i++) {
+        int kind=voco_poll_event(a,128,b,128,&ticket);
+        if (!kind) { pump(0.01); continue; }
+        assert(kind==VOCO_EV_UI_HTTP && !strcmp(b,"200"));
+        if (ticket==123) get=!strcmp(a,"GET");
+        if (ticket==124) post=!strcmp(a,"POST");
+    }
+    assert(get && post && g_ai_active_sid==321);
+    g_ai_active_sid=0;
+    voco_ui_reply(11,[NSMutableData dataWithLength:524289],200,nil);
+    assert(voco_poll_event(a,128,b,128,&ticket)==VOCO_EV_UI_HTTP && ticket==11 && !strcmp(b,"-2") && !*a);
+    int32_t before = voco_clipboard_revision();
+    assert(voco_copy_result("first",before) && !voco_copy_result("late",before));
+    assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:@"first"]);
+    [testBoard clearContents];
+    [testBoard setString:@"1" forType:@"com.microsoft.VSCode.CopiedFromEmptySelection"];
+    assert(voco_line_copy(testBoard) && !voco_sensitive_clipboard(testBoard));
+    [testBoard clearContents];
+    [testBoard setString:@"1" forType:@"org.nspasteboard.ConcealedType"];
+    assert(voco_sensitive_clipboard(testBoard));
+    [testBoard clearContents];
+    puts("OK: 10000 progress events, ordered completion, concurrent HTTP, isolated dictation, clipboard revision");
+}
+
+static void testRuntime(void) {
+    method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderFrontRegardless)),(IMP)skipFront);
+    testCapture(); testExternal(); testRuntimeQueue(); testCliProbe();
+    testAsrProtocols(); testCleanup(); testDraftBridge(); testRecovery(); testQueueAndClipboard();
+    testHistoryExport(); testSounds(); testInputRouting(); testTabRoutes(); testAnnotationKey(); testWriting(); testReading();
+    for (NSWindow *w in NSApp.windows) assert(!w.visible);
+}

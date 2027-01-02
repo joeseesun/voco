@@ -1,5 +1,5 @@
 // [INPUT]: 使用发行候选的原生源文件、模型测试语音和独立编辑进程。
-// [OUTPUT]: 验证离线识别、焦点保护、过期回调、凭据、恢复和跨进程输入。
+// [OUTPUT]: 验证识别、凭据、恢复、朗读协议、拖放、标注和跨进程续改。核对剪贴板版本与事件票据。
 // [POS]: 只在隔离的 Windows 测试机运行。安装包不包含测试程序。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #include "../Native/windows/voco.cpp"
@@ -137,6 +137,22 @@ int wmain(int argc, wchar_t** argv) {
           "shelf display and chronological drag order");
     check(atRight({-1920, 0, 0, 1080}, {-35, 123}, 36) && !atRight({-1920, 0, 0, 1080}, {-37, 99}, 36),
           "negative monitor edge");
+    mainWindow = CreateWindowExW(0, L"STATIC", L"Voco 测试", WS_POPUP, 0, 0, 20, 20, nullptr, nullptr,
+                                 GetModuleHandleW(nullptr), nullptr);
+    check(setClip("first"), "clipboard owner");
+    int revision = voco_clipboard_revision();
+    check(setClip("newer") && !voco_copy_result("old", revision), "preserve newer clipboard");
+    check(voco_copy_result("result", voco_clipboard_revision()), "copy matching revision");
+    check(!(voco_get_status_code() & 262144), "idle event flag");
+    voco_ui_http_async(44, "http://example.invalid", "", "");
+    for (auto& task : pending)
+        task.wait();
+    check((voco_get_status_code() & 262144) &&
+              voco_poll_event(a, sizeof a, b, sizeof b, &value) == VOCO_EV_UI_HTTP && value == 44 &&
+              string(b) == "0",
+          "async request ticket and queue wake");
+    DestroyWindow(mainWindow);
+    mainWindow = nullptr;
     auto seq = GetClipboardSequenceNumber();
     auto obj = textObject(shelfText(-1));
     FORMATETC fmt{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -158,6 +174,30 @@ int wmain(int argc, wchar_t** argv) {
     learnPair(L"密码", L"Voco");
     learnPair(L"输入", L"输入追加");
     check(events.empty(), "reject sensitive and appended words");
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = panelProc;
+    wc.style = CS_DBLCLKS;
+    wc.lpszClassName = L"Voco.Float";
+    wc.hInstance = GetModuleHandleW(nullptr);
+    check(RegisterClassW(&wc) != 0, "annotation class");
+    uiFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    current.point = {80, 80};
+    annotate("Voko");
+    check(notes.size() == 1 && notes.begin()->second.arrow, "anchored annotation");
+    auto note = notes.begin()->first;
+    editNote(note, true, {});
+    check(editor != nullptr, "annotation editing");
+    SetWindowTextW(editor, L"Voco");
+    finishNote(false);
+    check(windowText(note) == L"Voko" && events.empty(), "annotation cancel");
+    editNote(note, true, {});
+    SetWindowTextW(editor, L"Voco");
+    finishNote(true);
+    check(windowText(note) == L"Voco" && events.size() == 1 && events.front().a == "Voko",
+          "annotation save and learn");
+    events.clear();
+    clearNotes();
+    check(notes.empty(), "clear annotations");
     DWORD pid = 0;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};

@@ -120,7 +120,7 @@ fn guide_lessons(s: voco.AppState, group: u64) -> Vec<Lesson> {
                 lesson("重贴","按键后点击输入框",.Change,"Ctrl + Alt + V","上一句","明天见。")
             ]
             7 => return [
-                lesson("朗读","没有选文时读最近一句",.Speak,s.cfg.read_hotkey.clone(),"选中一段文字","再按一次停止"),
+                lesson("朗读","没有选文时读最近一句",.Speak,s.cfg.read_hotkey,"选中一段文字","再按一次停止"),
                 lesson("语速","使用 Windows 默认音色",.Menu,"朗读","选择语速","试听"),
                 lesson("云端音色","主动启用后才发送正文",.Menu,"朗读","选择云端服务","试听并保存")
             ]

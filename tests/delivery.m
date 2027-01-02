@@ -1,5 +1,5 @@
 // [INPUT]: 接收合成音频、模拟识别结果与独立剪贴板。
-// [OUTPUT]: 验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
+// [OUTPUT]: 核对恢复目录权限变化后暂停写入。验证改口、原文、跨重启恢复、恢复目录入口、切换目标与超时回退。
 // [POS]: 由 shelf.m 启动。所有文件留在临时目录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -97,6 +97,11 @@ static void testRecovery(void) {
     assert(![NSFileManager.defaultManager fileExistsAtPath:dir]);
     voco_configure_recovery(dir.UTF8String,1);
     assert([voco_recovery_folder_url().path isEqual:dir]);
+    assert(!chmod(dir.fileSystemRepresentation,0755));
+    assert(!voco_recovery_folder_url() && !voco_private_write(@"unsafe",wav));
+    assert(voco_recovery_error());
+    voco_configure_recovery(dir.UTF8String,1);
+    assert(voco_recovery_folder_url() && !voco_recovery_error());
     NSString *second = voco_stage_recording(voco_make_wav([NSMutableData dataWithLength:64000]));
     assert(voco_recovery_count()==2 && !voco_recovery_error());
     g_recordings = nil;

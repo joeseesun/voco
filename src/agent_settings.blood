@@ -1,11 +1,27 @@
 // [INPUT]: 读取工具路径、保存的模型、原生进程回执。
-// [OUTPUT]: 为测试和听写读取同一份工具配置。请求模型列表和连接测试。按编号回填对应工具。
+// [OUTPUT]: 进入工具页后分批读取版本。为测试和听写读取同一份工具配置。请求模型列表和连接测试。按编号回填对应工具。
 // [POS]: 设置页的异步请求独立于听写。切换模型后丢弃旧测试。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
 
 fn agent_options(cfg: voco.config.AppConfig, id: str) -> voco.config.SavedProvider {
     voco.config.get_saved_provider(cfg, id) ?? voco.config.SavedProvider { id: id.clone() }
+}
+
+// 0 表示未查询，正数表示等待该编号，-1 表示本轮已结束。
+fn probe_versions(mut s: AppState) needs { voco.bridge.VocoMac } {
+    if !(s.tab is .Models) || !(s.model_tab is .Agents) { return }
+    let limit = voco.config.clamp_concurrency(s.cfg.cli_max_concurrency)
+    let active = 0u64
+    for ag in s.agents { if ag.version_ticket > 0 { active += 1 } }
+    for i in 0..s.agents.len() {
+        if active >= limit { break }
+        if s.agents[i].version_ticket != 0 { continue }
+        s.probe_serial += 1
+        s.agents[i].version_ticket = s.probe_serial
+        voco.bridge.ai_cli_async(s.probe_serial, s.agents[i].path, "[\"--version\"]", "", 2, true)
+        active += 1
+    }
 }
 
 fn probe_agent(mut s: AppState, i: u64, list: bool) needs { voco.bridge.VocoMac } {
@@ -41,6 +57,11 @@ fn probe_agent(mut s: AppState, i: u64, list: bool) needs { voco.bridge.VocoMac 
 fn finish_agent_probe(mut s: AppState, ticket: i32, output: str, error: str) {
     if ticket <= 0 { return }
     for i in 0..s.agents.len() {
+        if s.agents[i].version_ticket == ticket {
+            s.agents[i].version_ticket = -1
+            if error.is_empty() && output.len() <= 4096 { s.agents[i].version = voco.agents.clean_version(output) }
+            return
+        }
         if s.agents[i].list_ticket == ticket {
             s.agents[i].list_ticket = 0
             let groups = voco.agents.parse_models(output)

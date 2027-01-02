@@ -1,5 +1,5 @@
 // [INPUT]: 读取工具预设、程序路径、SavedProvider 和提示词。
-// [OUTPUT]: Windows 只在绝对路径查找 EXE。解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
+// [OUTPUT]: Windows 仅查找绝对路径 EXE。仅扫描路径。版本由模型页异步查询。解析 agy 模型和思考深度。构造调用参数，区分登录、额度和模型错误。
 // [POS]: 为 AI 模型页检测工具。由运行时调用已选工具。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.agents
@@ -12,6 +12,7 @@ pub struct DetectedAgent {
     pub version: str
     pub custom_path: bool
     pub status: str = ""
+    pub version_ticket: i32 = 0
     pub test_ticket: i32 = 0
     pub started_ns: u64 = 0
     pub list_ticket: i32 = 0
@@ -85,7 +86,7 @@ fn locate_exe(exe: str, custom: str, dirs: Vec<str>) -> (str, bool) needs { std.
     ("", false)
 }
 
-fn clean_version(raw: str) -> str {
+pub fn clean_version(raw: str) -> str {
     let first = raw.trim()
     let lines = first.lines()
     let line = if lines.len() > 0 { lines[0].trim() } else { first }
@@ -117,22 +118,7 @@ fn clean_version(raw: str) -> str {
     }
 }
 
-fn probe_version(path: str) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command(path)
-    std.sys.arg(mut cmd, "--version")
-    std.sys.timeout(mut cmd, 2_000_000_000u64)
-    let out = std.sys.run_bytes(cmd, 4096u64) catch { std.sys.IoError { .. } => return "" }
-    if out.timed_out || out.truncated || !(out.status is .Code { code: 0 }) { return "" }
-    let text = std.text.from_utf8_lossy(out.stdout.view_of())
-    if !text.trim().is_empty() {
-        clean_version(text)
-    } else {
-        let err = std.text.from_utf8_lossy(out.stderr.view_of())
-        clean_version(err)
-    }
-}
-
-pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std.sys.Env, std.sys.Fs } {
     let dirs = search_dirs()
     let catalog = voco.presets.agent_presets()
     let found: Vec<DetectedAgent> = []
@@ -157,13 +143,12 @@ pub fn scan_agents(cfg: voco.config.AppConfig) -> Vec<DetectedAgent> needs { std
             path = alternate
         }
         if !path.is_empty() {
-            let ver = if windows { "" } else { probe_version(path) }
             found.push(DetectedAgent {
                 id: a.id.clone()
                 name: a.name.clone()
                 exe: a.exe.clone()
                 path: move path
-                version: move ver
+                version: ""
                 custom_path: is_custom
                 login_cmd: a.login_cmd.clone()
                 install_cmd: a.install_cmd.clone()
@@ -239,29 +224,6 @@ pub fn build_prompt_args(agent: voco.config.SavedProvider, prompt: str) -> Vec<s
     move args
 }
 
-// ==== 最近输入的手动操作限时 25 秒。 ====
-pub fn run_agent_prompt(agent_path: str, agent: voco.config.SavedProvider, prompt: str) -> Result<str, str> needs { std.sys.Process } {
-    if agent_path.trim().is_empty() {
-        return .Err("找不到这个 AI 工具，请检查安装位置")
-    }
-    let cmd = std.sys.command(agent_path)
-    let args = build_prompt_args(agent, prompt)
-    for i in 0..args.len() {
-        std.sys.arg(mut cmd, args[i])
-    }
-    std.sys.timeout(mut cmd, 25_000_000_000u64)
-    let out = std.sys.run_bytes(cmd, 262_144u64) catch { _ => return .Err("无法启动这个 AI 工具，请检查安装位置") }
-    if out.timed_out { return .Err("请求超时，请重试") }
-    if out.truncated { return .Err("工具返回的文字过长") }
-    let text = (out.stdout.to_str() catch { std.Malformed { .. } => return .Err("无法读取工具返回的文字，请检查 UTF-8 编码") }).trim().clone()
-    if !(out.status is .Code { code: 0 }) || text.is_empty() {
-        let err = std.text.from_utf8_lossy(out.stderr.view_of())
-        return .Err(friendly_error("${err}\n${text}"))
-    }
-    if agent.id == "cli-antigravity" && warning(text) { return .Err(friendly_error(text)) }
-    .Ok(text)
-}
-
 // ==== 仅把已知的末行警告当作失败。正文提到错误时保留原文。 ====
 pub fn warning(text: str) -> bool {
     let lines = text.trim().lines()
@@ -293,6 +255,7 @@ pub fn friendly_error(detail: str) -> str {
     if m.contains("network") || m.contains("connection refused") { return "连接失败，请检查网络或代理" }
     if m.contains("flag provided") || m.contains("flags provided") { return "工具不支持当前参数，请检查版本" }
     if m.contains("launch failed") { return "无法启动工具，请检查程序位置" }
+    if m.contains("invalid or oversized output") { return "工具输出过长或格式无效" }
     if m.contains("empty output") || m.trim().is_empty() { return "工具没有返回文字，请重试" }
     "调用失败，请在终端检查工具或更换模型"
 }

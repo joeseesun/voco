@@ -6,7 +6,7 @@ Mac 按住右 Option，Windows 按住右 Ctrl，说完松开后，Voco 把整理
 
 ## Windows 10 / 11 x64
 
-1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。首次发布的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
+1. 从[官网](https://voco.qiaomu.ai/#download)下载 Windows 安装程序。1.1.2 的 EXE 未做 Authenticode 签名。可用 PowerShell 的 `Get-FileHash` 与发布页的 SHA-256 核对。
 2. 安装后允许桌面应用访问麦克风。打开记事本，按住 **右 Ctrl** 说话，松开后检查文字。也可以短按开始，再按一次结束。Esc 取消。
 3. 关闭设置窗口后，Voco 留在系统托盘。单击 V 图标回到设置，右键可以暂停、打开收纳篮或退出。
 
@@ -14,15 +14,23 @@ SenseVoice Small 和词表随包提供。普通听写可离线使用。支持鼠
 
 | 操作 | 按键与设置 |
 | --- | --- |
-| 标注 | 在「输入方式」里选择另一个 Ctrl。按一下说话，再按一次定位。右键标注可复制、删除或清屏。 |
-| 朗读 | Alt + R 朗读选区，再按停止。无法读取选区时读最近一句。使用 Windows 系统默认语音。 |
+| 标注 | 在「输入方式」里选择另一个 Ctrl。按一下说话，再按一次定位。双击改字，Enter 保存，Esc 取消。右键换色、切换箭头、复制或清屏。 |
+| 朗读 | Alt + R 朗读选区，再按停止。无法读取选区时读最近一句。默认使用系统音色。支持自定义按键、云端音色、单击浮窗暂停和右键切段。 |
 | 选中改写 | 在「输入方式 → 写作快捷键」开启 Ctrl + Alt + E。选中文字，按一下说出要求，再按一次结束。需要应用支持 Windows UI Automation 选区。 |
 | 翻译输入 | 开启 Ctrl + Alt + T 并选择目标语言。按一下说话，再按一次输入译文。 |
+| 翻译选文 | 开启 Ctrl + Alt + Y，先预览，再选择替换或复制。需要模型页的 AI 服务。 |
+| 续改 | 开启 Ctrl + Alt + E，在受支持的原生编辑框内，30 秒内对刚输入的单行文字说出修改要求。需保留原文与句尾光标。 |
 | 重贴 | 开启 Ctrl + Alt + V，按下组合键后点击输入框。 |
 
 写作快捷键默认关闭。改写与翻译需要先配置文本服务，选文或转写稿会发给该服务。只有主动选择云端识别时才向所选服务发送录音。密钥进入 Windows 凭据管理器。配置和收纳在 `%LOCALAPPDATA%\Voco`。最近输入和失败录音默认仅在内存中，启用本地保留后写入 Recovery。
 
-Windows 首版仅提供 SenseVoice 本地识别、系统离线朗读和 API 方式的 AI 服务。暂不支持 Mac 版的自动学词、云端朗读、CLI 工具、收纳篮拖放和标注编辑。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
+- **收纳篮**　在任一屏幕右边缘稍停即可唤出。单击展开，拖动小篮子或标题栏移位。右键可隐藏。支持置顶与滚轮翻页。拖动单条或「全部复制」到支持拖放的应用，原文与剪贴板保持不变。
+- **自动学词**　在支持的原生输入框或标注中改正短词，词对只存本机。在「语音识别」查看、移除或关闭。密码框不参与。汉字同音纠错需要系统 ICU。
+- **离线识别**　可另选 Whisper tiny 或 small。首次下载需要系统 curl.exe、tar.exe 与 GitHub 连接。归档经 SHA-256 校验后安装到 %LOCALAPPDATA%\Voco\Models。
+- **本机 AI 工具**　从「AI 模型」选择已安装并登录的 EXE。支持绝对路径与 PATH 中的可执行文件。不会通过命令解释器运行脚本。联网和数据发送取决于工具配置。翻译请选 API 服务。
+- **录音和朗读**　可开启录音时静音。系统音色取决于 Windows 语言包。云端试听会发送示例，启用后将朗读正文交给所选服务。云端播放需要 Windows 媒体组件。
+
+Windows 不含 Apple 听写、Mac 触控板振动、TinyASR、CrispASR、Cohere 或 Pokka。鼠标与 Tab 手势不会阻止其他应用收到原按键。请优先在普通权限窗口使用，游戏、管理员窗口及特殊编辑器需单独验证。
 
 **从源码构建**　在 Windows x64 安装 PowerShell 7、Git、LLVM、Visual Studio C++ 桌面工具、Windows SDK 和 Inno Setup 6。运行 `pwsh -File packaging/windows.ps1`。脚本校验 Blood 0.0.30、模型和识别库，执行 Blood 测试，输出到 `build/win/release`。跨进程输入与安装卸载测试只在隔离的 [Windows CI](https://github.com/joeseesun/voco/actions/workflows/windows.yml) 运行。
 
@@ -169,6 +177,12 @@ Windows 首版仅提供 SenseVoice 本地识别、系统离线朗读和 API 方�
 - **稍后再发**　最新一条排在最上面。单击正文复制，或直接拖进支持文本拖放的输入框。拖出不会移除条目，也不改系统剪贴板。「全部复制」从最早到最新，用空行分段。拖动这个按钮可按同一顺序拖出全部。
 - **存储范围**　普通最近输入默认随退出清除。收纳文本单独存为本机明文 `~/Library/Application Support/Voco/shelf.json`，文件权限为 0600。可单条移除或二次确认清空。收纳与最近输入各自独立。复制会把文字写入系统剪贴板。
 
+## 等待识别或 AI 结果时
+
+- 「最近输入」的润色和翻译在后台运行。结果保留原转写。等待期间如果复制了其他内容，Voco 会保留剪贴板。新听写到达或清空记录后，旧结果失效。
+- 「AI 模型」的测试连接和获取模型列表只使用当前草稿。点击保存后才会启用新设置。更改服务地址后需重新输入密钥。
+- Mac 外部 Whisper 和 CrispASR 每次使用独立的临时目录。非正常退出时忽略残缺结果。识别结束或取消后清理临时文件。
+
 ## 核心特性
 
 - **菜单栏常驻**：关闭窗口自动收起到菜单栏，不退出进程；支持全局热键（右 ⌥ / 右 ⌘ / Fn，默认按一下开始听写，可改为连按两下）、左键长按（0.25s / 0.35s / 0.5s / 0.8s）、鼠标侧键或中键。录音时可自由移动鼠标，按 Esc 取消。
@@ -190,6 +204,9 @@ bash build.sh     # 构建并签名 build/Voco.app
 # 交叉构建 Intel 版时，先安装 Rust 对应的目标
 rustup target add x86_64-apple-darwin
 VOCO_ARCH=x86_64 bash build.sh build/intel
+
+VOCO_RUNTIME_OFFSCREEN=1 bash tests/shelf.sh  # 离屏测试运行时、输入、标注键、朗读和恢复
+VOCO_SHELF_OFFSCREEN=1 bash tests/shelf.sh    # 离屏测试双屏边缘和长列表
 bash tests/shelf.sh  # 测试朗读、标注、收纳与听写
 bash tests/sensevoice.sh # 首次下载完成后，离线验证缓存、换源和重试
 bash tests/voices.sh # 构建后测试包内朗读引擎，缺少权重时下载

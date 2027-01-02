@@ -1,9 +1,8 @@
 // [INPUT]: 读取 Win32 前台焦点、已配置的 Ctrl 和写作组合键、托盘和计时器。
-// [OUTPUT]: 提供不抢焦点的浮窗、语音标注、选区朗读和文字输入。
+// [OUTPUT]: 连接收纳篮、标注和播放控制。核验续改，预览选文翻译。
 // [POS]: 只在用户启动操作后读取选区。焦点改变时保留终稿。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 static UINT trayMessage = WM_APP + 300, taskbarCreated;
-static vector<HWND> marks;
 static HFONT uiFont;
 static HANDLE instanceLock;
 static bool down(int key) {
@@ -92,6 +91,7 @@ static bool paste(const string& text) {
         return false;
     return SendInput(UINT(actions.size()), actions.data(), sizeof(INPUT)) == actions.size();
 }
+#include "annotations.hpp"
 static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (w == hud && speaking) {
         if (msg == WM_LBUTTONUP) {
@@ -126,36 +126,24 @@ static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         ShowWindow(w, SW_HIDE);
         return 0;
     }
-    if (msg == WM_NCRBUTTONUP && w != hud) {
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, 1, L"复制标注");
-        AppendMenuW(menu, MF_STRING, 2, L"删除标注");
-        AppendMenuW(menu, MF_STRING, 3, L"清空所有标注");
-        int action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, GET_X_LPARAM(lp), GET_Y_LPARAM(lp),
-                                    0, w, nullptr);
-        DestroyMenu(menu);
-        if (action == 1) {
-            wstring s(GetWindowTextLengthW(w) + 1, 0);
-            GetWindowTextW(w, s.data(), int(s.size()));
-            setClip(utf(s.c_str()));
+    if (notes.count(w)) {
+        if (msg == WM_NCRBUTTONUP) {
+            noteMenu(w, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            return 0;
         }
-        if (action == 2) {
-            marks.erase(remove(marks.begin(), marks.end(), w), marks.end());
-            DestroyWindow(w);
+        if (msg == WM_NCLBUTTONDBLCLK) {
+            editNote(w, false, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            return 0;
         }
-        if (action == 3) {
-            for (HWND h : marks)
-                DestroyWindow(h);
-            marks.clear();
-        }
-        return 0;
+        if (msg == WM_WINDOWPOSCHANGED)
+            updateArrow(w);
     }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         auto dc = BeginPaint(w, &ps);
         RECT r;
         GetClientRect(w, &r);
-        auto brush = CreateSolidBrush(w == hud ? RGB(26, 27, 30) : RGB(255, 242, 177));
+        auto brush = CreateSolidBrush(notes.count(w) ? notes.at(w).color : RGB(26, 27, 30));
         FillRect(dc, &r, brush);
         DeleteObject(brush);
         SetBkMode(dc, TRANSPARENT);
@@ -214,8 +202,9 @@ static void annotate(const string& text) {
     HWND w = panel();
     if (!w)
         return;
-    marks.push_back(w);
-    displayPanel(w, text, current.point);
+    notes.emplace(w, Note{current.point});
+    displayPanel(w, text, {current.point.x + 32, current.point.y + 26});
+    updateArrow(w);
 }
 static int menuChoice(HMENU menu) {
     POINT pt;
@@ -382,7 +371,7 @@ static void tick() {
         } else
             fail("请求超时，请重试");
     }
-    if (capturingKey) {
+    if (capturingKey || editor) {
         gesture = {};
         return;
     }
@@ -396,7 +385,8 @@ static void tick() {
     POINT pos{};
     GetCursorPos(&pos);
     shelfTick(pos, now, left, shelf.open && down(VK_ESCAPE));
-    if (shelf.hit >= 0 || shelf.busy || WindowFromPoint(pos) == shelf.window) {
+    if (shelf.hit >= 0 || shelf.busy || WindowFromPoint(pos) == shelf.window ||
+        notes.count(WindowFromPoint(pos)) || WindowFromPoint(pos) == hud) {
         left = false;
         g.leftAt = now;
     }
@@ -513,6 +503,8 @@ static LRESULT CALLBACK handleWindow(HWND w, UINT msg, WPARAM wp, LPARAM lp, UIN
         voco_hide_main_window();
         return 0;
     }
+    if (msg == WM_HOTKEY && editor)
+        return 0;
     if (msg == WM_TIMER && wp == 8652) {
         tick();
         return 0;
@@ -569,6 +561,7 @@ static void initDesktop() {
         return;
     }
     WNDCLASSW wc{};
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = panelProc;
     wc.lpszClassName = L"Voco.Float";
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -597,8 +590,7 @@ static void shutdownDesktop() {
         Shell_NotifyIconW(NIM_DELETE, &tray);
     if (appIcon)
         DestroyIcon(appIcon);
-    for (auto w : marks)
-        DestroyWindow(w);
+    clearNotes();
     if (shelf.window)
         DestroyWindow(shelf.window);
     if (hud)

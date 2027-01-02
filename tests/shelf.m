@@ -1,5 +1,5 @@
 // [INPUT]: 在独立进程中注入识别结果，不启动全局监听和麦克风。
-// [OUTPUT]: 分发收纳篮离屏验证。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
+// [OUTPUT]: VOCO_RUNTIME_OFFSCREEN 分发运行时测试。分发收纳篮离屏验证。按原始索引核对表格复用。验证终稿导出、文件入口、点击开合与整篮拖出。检查提示音资源和静音。验证工具探测隔离、设置窗口的应用模式、写作工具、改词学习、听写整理、重试、识别协议、Tab 收纳、显隐、复制、拖出、标注编辑和磁盘权限。
 // [POS]: 只供本地测试。与签名应用分开编译。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 // 此处以头文件方式引入实现，避免将实现文件当成对外的空值约束。
@@ -11,6 +11,7 @@
 #import "../Native/voco_annotations.m"
 #include <assert.h>
 
+uint64_t blood_ui_set_visible(uint64_t host,uint64_t visible) { return 0; }
 uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) { return 0; }
 
 static NSPasteboard *testBoard;
@@ -283,6 +284,7 @@ static void testSounds(void) {
     assert(!g_playing_cue);
 }
 
+#import "runtime.m"
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -293,6 +295,7 @@ int main(void) {
         method_setImplementation(class_getClassMethod(NSPasteboard.class,@selector(generalPasteboard)),(IMP)privateBoard);
         g_haptics_enabled = NO;
         g_sound_enabled = NO;
+        if (getenv("VOCO_RUNTIME_OFFSCREEN")) { testRuntime(); [testBoard releaseGlobally]; return 0; }
         if (offscreen) { testShelfOffscreen(); testShelfList(); [testBoard releaseGlobally]; return 0; }
         if (getenv("VOCO_WRITING_ONLY")) { testWriting(); [testBoard releaseGlobally]; return 0; }
         // 命令行测试独享 shelf 偏好域。重复执行时从默认入口开始。
@@ -356,6 +359,7 @@ int main(void) {
         testTabRoutes();
         testInputRouting();
         testAnnotationKey();
+        testDoubleOptionClear();
         testAnnotations();
         testMarkEditing();
         testReading();

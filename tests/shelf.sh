@@ -1,6 +1,6 @@
 #!/bin/bash
 # [INPUT]: 依赖 macOS SDK、PDFKit 和 AppKit 图形会话。
-# [OUTPUT]: VOCO_SHELF_OFFSCREEN=1 时仅测离屏入口与列表。默认分别执行终稿导出、设置窗口、写作工具和收纳篮集成测试。
+# [OUTPUT]: VOCO_RUNTIME_OFFSCREEN=1 时仅测离屏运行时。VOCO_SHELF_OFFSCREEN=1 时仅测离屏入口与列表。默认分别执行终稿导出、设置窗口、写作工具和收纳篮集成测试。
 # [POS]: 不调用语音引擎。未引用的识别符号延迟绑定。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -eu
@@ -11,6 +11,12 @@ xcrun clang -std=c23 -fobjc-arc -framework AppKit -framework UniformTypeIdentifi
   -framework ApplicationServices -framework CoreAudio -framework Security -framework QuartzCore \
   -framework PDFKit -framework CoreText -framework ImageIO -framework ServiceManagement -lz -Wl,-undefined,dynamic_lookup \
   tests/shelf.m -o "$dir/shelf"
+if [[ "${VOCO_RUNTIME_OFFSCREEN:-0}" == 1 ]]; then
+  unset VOCO_SNAPSHOTS VOCO_WRITE_SHOTS VOCO_READ_SNAPSHOTS
+  CFFIXED_USER_HOME="$dir" "$dir/shelf"
+  exit 0
+fi
+unset VOCO_RUNTIME_OFFSCREEN
 if [[ "${VOCO_SHELF_OFFSCREEN:-0}" == 1 ]]; then
   "$dir/shelf"
   exit 0

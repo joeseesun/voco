@@ -6,6 +6,7 @@
 #import "../Native/voco_shelf.m"
 #import "../Native/voco_annotations.m"
 #include <assert.h>
+uint64_t blood_ui_set_visible(uint64_t host,uint64_t visible) { return 0; }
 uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t a,int64_t b) { return 0; }
 
 int main(int argc, const char **argv) {

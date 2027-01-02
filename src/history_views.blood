@@ -1,4 +1,4 @@
-// [INPUT]: 使用最近输入、重试状态、搜索词和临时选择。
+// [INPUT]: 由当前请求编号决定忙碌状态。使用最近输入、重试状态、搜索词和临时选择。
 // [OUTPUT]: 绘制固定工具栏、最新一条和可勾选的记录列表。
 // [POS]: 浏览时单列最新一条。搜索与导出时按同一结果绘制全部记录。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -66,8 +66,8 @@ fn draw_history(p: Palette, s: voco.AppState, mut v: ui.View<voco.Msg>) {
                     let cp_ic = if s.copied { s.icons.check_ok.pick(is_dark) } else { s.icons.copy.pick(is_dark) }
                     icon_quiet_btn(p, mut v, "btn_copy_last", cp_ic, if s.copied { "已复制" } else { "复制" }, .CopyLast)
                     icon_quiet_btn(p, mut v, "pin_last", s.icons.inbox.muted(is_dark), "存入收纳篮", .PinHistory(0))
-                    let pol_lbl = if s.busy_dictate_ai && s.dictate_status == "正在润色…" { "润色中…" } else { "润色" }
-                    let tr_lbl = if s.busy_dictate_ai && s.dictate_status == "正在翻译…" { "翻译中…" } else { "翻译" }
+                    let pol_lbl = if s.manual.ticket != 0 && !s.manual.translate { "润色中…" } else { "润色" }
+                    let tr_lbl = if s.manual.ticket != 0 && s.manual.translate { "翻译中…" } else { "翻译" }
                     icon_quiet_btn(p, mut v, "btn_pol_last", s.icons.feather.pick(is_dark), pol_lbl, .PolishLastText)
                     icon_quiet_btn(p, mut v, "btn_tr_last", s.icons.languages.pick(is_dark), tr_lbl, .TranslateLastText)
                     let sp_playing = s.speaking && s.speaking_voice == "__last__"

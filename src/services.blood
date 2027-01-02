@@ -1,5 +1,5 @@
 // [INPUT]: 读取服务商地址、协议参数与响应正文。
-// [OUTPUT]: 指定翻译目标和文体。限定精校只调整断句。构造服务请求并解析错误与文本。校验模型列表的完整性。
+// [OUTPUT]: 明文 HTTP 仅允许本机地址。指定翻译目标和文体。限定精校只调整断句。构造服务请求并解析错误与文本。校验模型列表的完整性。
 // [POS]: 服务协议与实际网络传输分离。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.services
@@ -32,7 +32,10 @@ pub fn validate_base_url(raw: str) -> Result<str, str> {
         return .Err("接口地址不能为空")
     }
     let is_https = t.starts_with("https://")
-    let is_local_http = t.starts_with("http://127.0.0.1") || t.starts_with("http://localhost")
+    let is_local_http = for host in ["http://127.0.0.1", "http://localhost"] {
+        if t == host || t.starts_with("${host}/") || t.starts_with("${host}:") { break true }
+    } else { false }
+    if t.contains("@") || t.contains("\r") || t.contains("\n") { return .Err("请检查接口地址") }
     if !is_https && !is_local_http {
         return .Err("请使用 https:// 开头的地址，或填写本机地址")
     }
@@ -293,6 +296,9 @@ test "endpoint normalization and security checks" {
     assert(chat_endpoint("https://api.deepseek.com/v1/", "openai") is .Ok("https://api.deepseek.com/v1/chat/completions"))
     assert(chat_endpoint("https://api.anthropic.com", "anthropic") is .Ok("https://api.anthropic.com/v1/messages"))
     assert(chat_endpoint("http://127.0.0.1:11434/v1", "openai") is .Ok("http://127.0.0.1:11434/v1/chat/completions"))
+    assert(chat_endpoint("http://localhost.example.com/v1", "openai") is .Err(_))
+    assert(chat_endpoint("http://127.0.0.1:80@example.com/v1", "openai") is .Err(_))
+    assert(chat_endpoint("http://localhost:8080/v1", "openai") is .Ok("http://localhost:8080/v1/chat/completions"))
     assert(chat_endpoint("http://evil.example.com/v1", "openai") is .Err(_))
     assert(asr_endpoint("https://openspeech.bytedance.com/api/v3", "doubao") is .Ok("https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash"))
     assert(asr_endpoint("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-asr") is .Ok("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"))

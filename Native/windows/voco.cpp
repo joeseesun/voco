@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 配置、Win32 消息和系统设备。
-// [OUTPUT]: 实现 voco_bridge.h 的 Windows 入口和有序事件队列。
+// [OUTPUT]: 用状态位 18 报告队列。实现 voco_bridge.h 的 Windows 入口和有序事件队列。
 // [POS]: 主线程拥有界面与听写会话。后台任务只交回带编号的结果。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 #define UNICODE
@@ -28,6 +28,8 @@
 #include <fstream>
 #include <sstream>
 #include <mutex>
+#include <map>
+#include <cmath>
 #include <deque>
 #include <future>
 #include <atomic>
@@ -235,7 +237,8 @@ void voco_writing_sync(const char* data) {
     writingHotkeys();
 }
 int voco_get_status_code() {
-    return voco_has_mic_permission() | 2 | (voco_sensevoice_ready() ? 4 : 0) |
+    lock_guard<mutex> guard(eventLock);
+    return (events.empty() ? 0 : 262144) | voco_has_mic_permission() | 2 | (voco_sensevoice_ready() ? 4 : 0) |
            (current.phase == Session::Recording ? 8 : 0) | (speaking ? 16 : 0) |
            (current.phase >= Session::Decoding && current.phase < Session::Ready ? 32 : 0) |
            (current.phase == Session::Ready ? 64 : 0) | (current.locked ? 128 : 0) | (level << 8) |

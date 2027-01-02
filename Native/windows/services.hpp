@@ -1,5 +1,5 @@
 // [INPUT]: 读取 Blood 组装的服务地址、密钥、请求和会话号。
-// [OUTPUT]: 用 WinHTTP 发送文本或 WAV，通过事件交还识别和改写结果。
+// [OUTPUT]: 用 WinHTTP 异步查询模型、发送文本或 WAV，通过事件交还识别和改写结果。
 // [POS]: 仅允许 HTTPS 和本机 HTTP。禁止凭据随重定向传递。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 struct Internet {
@@ -82,14 +82,15 @@ static Response request(string method, string url, string headers, const string&
     }
     return {int(status), move(result)};
 }
-int voco_http_request(const char* method, const char* url, const char* headers, const uint8_t* body, int len,
-                      uint8_t* out, int cap, int* status, int timeout) {
-    auto r = request(method, url, headers, len > 0 ? string((char*)body, len) : "", timeout, cfg.proxy);
-    *status = r.status;
-    if (!r.status || r.body.size() > size_t(cap))
-        return -1;
-    memcpy(out, r.body.data(), r.body.size());
-    return int(r.body.size());
+void voco_ui_http_async(int ticket, const char* url, const char* headers, const char* body) {
+    background([ticket, u = string(url), h = string(headers), b = string(body), proxy = cfg.proxy] {
+        auto r = request(b.empty() ? "GET" : "POST", u, h, b, 15, proxy);
+        if (r.body.size() > 524288)
+            r.status = -2;
+        else if (r.body.find('\0') != string::npos || (!r.body.empty() && wide(r.body).empty()))
+            r.status = -3;
+        emit(VOCO_EV_UI_HTTP, r.status > 0 ? move(r.body) : "", to_string(r.status), ticket);
+    });
 }
 static string reply(const Response& r, const string& proto) {
     if (r.status < 200 || r.status >= 300)

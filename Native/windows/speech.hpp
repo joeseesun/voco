@@ -135,14 +135,6 @@ static string wav() {
         bytes.append((char*)audio.data(), len);
     return bytes;
 }
-void voco_get_last_wav(uint8_t* out, int cap, int* len) {
-    auto data = wav();
-    *len = 0;
-    if (!audio.empty() && data.size() <= size_t(cap)) {
-        memcpy(out, data.data(), data.size());
-        *len = int(data.size());
-    }
-}
 int voco_has_last_wav() {
     return !audio.empty() && !mic;
 }

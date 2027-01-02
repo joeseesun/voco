@@ -1,5 +1,5 @@
-// [INPUT]: 读取包内朗读库、配置、窗口资源和平台服务。
-// [OUTPUT]: 已有配置支持 --background。按 Windows 能力初始化快捷键和系统朗读。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
+// [INPUT]: 读取配置、窗口资源和平台服务。
+// [OUTPUT]: Windows 初始化右 Ctrl 与系统音色。启动时只查工具路径，工具页异步查版本。已有配置时按 --background 创建隐藏窗口。装载更多应用的原色图标。新用户自动播放快速上手。清除旧包内模型路径。启动设置窗口，装载字标、Antigravity 等灰阶图标、输入规则、词典、最近输入与收纳快照。
 // [POS]: 将运行时、消息循环与界面连接。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -255,6 +255,14 @@ test "Windows 首次默认右 Ctrl，保留自选按键和关闭朗读" {
     assert(cfg.hotkey_trigger == "off" && cfg.annotation_hotkey == "left_control" && cfg.read_hotkey == "off")
 }
 
+pub fn start_hidden(existing: bool, args: Vec<str>) -> bool {
+    if !existing { return false }
+    for arg in args {
+        if arg == "--background" { return true }
+    }
+    false
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, voco.bridge.VocoMac, std.sys.Host } {
         let cfg = voco.config.load()
@@ -264,7 +272,10 @@ pub fn main() -> u8 {
         cfg.theme = eff_theme.clone()
         cfg.asr_mode = initial_asr_mode_from_args(cfg.asr_mode)
         let init_dark = eff_theme == "dark"
-        let mode = ui.SurfaceMode.Standard { min_w_pt: 704.0, min_h_pt: 520.0 }
+        // 标准窗口首次显示就会激活应用。后台启动必须在开窗前决定。
+        let mode = ui.SurfaceMode.Standard {
+            min_w_pt: 704.0, min_h_pt: 520.0, start_hidden: start_hidden(existing, std.os.args())
+        }
         let sh = if init_dark {
             ui.Window.open(760.0, 660.0, "Voco", .Dark, mode)
         } else {
@@ -369,11 +380,6 @@ pub fn main() -> u8 {
         }
 
         voco.bridge.VocoMac.init_runtime(sh.host_handle())
-        if existing {
-            for arg in std.os.args() {
-                if arg == "--background" { voco.bridge.VocoMac.hide_main_window() }
-            }
-        }
         voco.bridge.VocoMac.set_window_theme(if init_dark { 1 } else { 0 })
         load_writing(mut state)
         match read_dictionary() {
@@ -394,6 +400,7 @@ pub fn main() -> u8 {
 
         if (state.tab is .Models && state.model_tab is .Agents) || state.cfg.default_provider.starts_with("cli-") {
             state.agents = voco.agents.scan_agents(state.cfg)
+            probe_versions(mut state)
         }
 
         let scene = ui.Scene.new<Msg>(760.0, 660.0)

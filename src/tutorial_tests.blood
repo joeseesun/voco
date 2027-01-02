@@ -1,5 +1,5 @@
 // [INPUT]: 使用真实教程视图、FakeShell 和 Tape，模拟首启、选片和回看。
-// [OUTPUT]: 验证两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
+// [OUTPUT]: 验证后台启动、两套连播、改写与海报关键帧、键位、分组对齐和窗口边界。
 // [POS]: 只执行播放状态更新，不向系统发送按键、权限或录音请求。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco.ui_views
@@ -13,6 +13,13 @@ fn guide_click(r: ui.Rect) -> ui.Tape {
     let x = r.x + r.w*0.5
     let y = r.y + r.h*0.5
     ui.Tape { steps: [ui.Input.Move { x,y },ui.Input.Down { x,y },ui.Input.Up { x,y }] }
+}
+
+test "后台启动只隐藏已有配置的设置窗口" {
+    assert(voco.start_hidden(true, ["Voco","--background"]))
+    assert(!voco.start_hidden(false, ["Voco","--background"]))
+    assert(!voco.start_hidden(true, ["Voco"]))
+    assert(!voco.start_hidden(true, ["Voco","--background=false"]))
 }
 
 test "新配置连播三段，末帧停留，已有配置不打扰" {

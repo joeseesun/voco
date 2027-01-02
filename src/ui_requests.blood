@@ -1,0 +1,280 @@
+// [INPUT]: 读取服务商草稿、最近输入和原生 HTTP 或工具回执。
+// [OUTPUT]: 测试和模型列表只更新当前草稿。润色与翻译只交付给发起请求的记录。
+// [POS]: 共用工具探测编号。与听写分开取消，互不覆盖结果。
+// [PROTOCOL]: Update this header on change, then check AGENTS.md
+namespace voco
+
+@derive(Copy)
+pub struct UiRequest {
+    pub ticket: i32 = 0
+    pub started: u64 = 0
+    pub anthropic: bool = false
+    pub translate: bool = false
+    pub agy: bool = false
+    pub revision: i32 = 0
+}
+
+fn new_request(mut s: AppState) -> UiRequest {
+    s.probe_serial += 1
+    UiRequest { ticket: s.probe_serial, started: std.perf.now_ns() }
+}
+
+fn invalidate_provider(mut s: AppState, model_only: bool = false) {
+    s.connection = UiRequest {}
+    s.llm_status = ""
+    if model_only { return }
+    s.catalog = UiRequest {}
+    s.fetch_models_status = ""
+    s.fetched_models.clear()
+    s.fetched_provider_id = ""
+    s.edit_model_search = ""
+}
+
+fn reset_llm_key(mut s: AppState) {
+    s.llm_key_input = ui.TextField { rev: s.llm_key_input.rev + 1 }
+}
+
+fn paste_llm_key(mut s: AppState, raw: str) {
+    let key = raw.trim().clone()
+    if !valid_asr_key(key) { s.llm_status = "请粘贴完整的单行密钥"; return }
+    invalidate_provider(mut s)
+    reset_llm_key(mut s)
+    s.llm_key_input.value = move key
+    let n = s.llm_key_input.value.len()
+    s.llm_key_input.select(n, n)
+}
+
+fn edit_llm_key(mut s: AppState, change: ui.FieldChange) {
+    let old = s.llm_key_input.value.clone()
+    let _ = s.llm_key_input.apply_change(change)
+    if s.llm_key_input.value == old { return }
+    invalidate_provider(mut s)
+    if !s.llm_key_input.value.is_empty() && !valid_asr_key(s.llm_key_input.value) {
+        let trimmed = s.llm_key_input.value.trim().clone()
+        reset_llm_key(mut s)
+        paste_llm_key(mut s, trimmed)
+    }
+}
+
+fn request_headers(key: str, proto: str, list: bool) -> str {
+    let base = if list { "Accept: application/json" } else { "Content-Type: application/json" }
+    if proto == "anthropic" {
+        if key.is_empty() { "${base}\nanthropic-version: 2023-06-01" }
+        else { "${base}\nx-api-key: ${key}\nanthropic-version: 2023-06-01" }
+    } else if key.is_empty() { base }
+    else { "${base}\nAuthorization: Bearer ${key}" }
+}
+
+fn draft_address_changed(s: AppState, id: str) -> bool {
+    let saved = voco.config.effective_provider_base_url(s.cfg, id)
+    let base = match voco.services.validate_base_url(saved) { .Ok(url) => url, .Err(_) => return true }
+    let draft = match voco.services.validate_base_url(s.edit_llm_base) { .Ok(url) => url, .Err(_) => return true }
+    base != draft
+}
+
+fn prepare_probe(s: AppState, list: bool) -> Result<voco.bridge.AiHttpRequest, str> needs { voco.bridge.VocoMac } {
+    let presets = voco.presets.llm_presets()
+    let cur = presets[s.selected_llm_idx]
+    let proto = s.edit_llm_protocol
+    let url = if list { voco.services.models_endpoint(s.edit_llm_base, proto)? }
+        else { voco.services.chat_endpoint(s.edit_llm_base, proto)? }
+    let key = s.llm_key_input.value.trim().clone()
+    if key.is_empty() && s.llm_has_key {
+        if draft_address_changed(s, cur.id) { return .Err("地址已更改，请重新填写密钥") }
+        key = resolve_llm_key(cur.id)
+    }
+    if !key.is_empty() && !valid_asr_key(key) { return .Err("请检查密钥中的空格和换行") }
+    if !list && cur.needs_key && key.is_empty() { return .Err("请填写服务商提供的密钥") }
+    let headers = request_headers(key, proto, list)
+    let body = if list { "" } else { voco.services.build_llm_body(proto, s.edit_llm_model.trim(), .Ping, "OK", "") }
+    .Ok(voco.bridge.AiHttpRequest { url, headers, body, proto: proto.clone() })
+}
+
+fn start_probe(mut s: AppState, list: bool) needs { voco.bridge.VocoMac } {
+    if (list && s.catalog.ticket != 0) || (!list && s.connection.ticket != 0) { return }
+    match prepare_probe(s, list) {
+        .Err(e) => {
+            if list { s.fetch_models_status = e } else { s.llm_status = e }
+        }
+        .Ok(req) => {
+            let job = new_request(mut s)
+            job.anthropic = req.proto == "anthropic"
+            voco.bridge.ui_http(job.ticket, req.url, req.headers, req.body)
+            if list {
+                s.catalog = move job
+                s.fetch_models_status = "正在获取模型列表…"
+            } else {
+                s.connection = move job
+                s.llm_status = "正在测试…"
+            }
+        }
+    }
+}
+
+fn start_history_request(mut s: AppState, translate: bool) needs { voco.bridge.VocoMac, std.sys.Env, std.sys.Fs } {
+    if s.last_text.is_empty() || s.manual.ticket != 0 { return }
+    let action = if translate { voco.services.AiAction.Translate } else { voco.services.AiAction.Polish }
+    let ctx = if !translate && s.cfg.app_aware { s.last_app_ctx.clone() } else { "" }
+    let job = new_request(mut s)
+    job.translate = translate
+    job.revision = voco.bridge.VocoMac.clipboard_revision()
+    if s.cfg.default_provider.starts_with("cli-") {
+        let path = active_agent_path(mut s)
+        if path.is_empty() { s.dictate_status = "找不到这个 AI 工具，请检查安装位置"; return }
+        job.agy = s.cfg.default_provider == "cli-antigravity"
+        let args = prompt_args(s.cfg, action, s.last_text, "", ctx)
+        voco.bridge.ai_cli_async(job.ticket, path, args, "", 25, true)
+    } else {
+        match prepare_ai_http(s.cfg, action, s.last_text, "", ctx) {
+            .Err(err) => { s.dictate_status = err; return }
+            .Ok(req) => {
+                job.anthropic = req.proto == "anthropic"
+                voco.bridge.ui_http(job.ticket, req.url, req.headers, req.body)
+            }
+        }
+    }
+    s.manual = move job
+    s.dictate_status = if translate { "正在翻译…" } else { "正在润色…" }
+}
+
+fn ui_status(raw: str) -> Result<i32, str> {
+    let status = std.json.decode<i32>(raw) catch { _ => return .Err("无法读取服务状态") }
+    if status == -1 { return .Err("请求超时，请重试") }
+    if status == -2 { return .Err("服务返回的数据过大") }
+    if status == -3 { return .Err("服务返回的文字编码无效") }
+    if status == -4 { return .Err("接口地址无效") }
+    if status <= 0 { return .Err("连接失败，请检查网络和接口地址") }
+    .Ok(status)
+}
+
+fn parse_ui_reply(job: UiRequest, body: str, info: str, cli: bool) -> Result<str, str> {
+    if cli {
+        if !info.is_empty() { return .Err(voco.agents.friendly_error(info)) }
+        if body.len() > 262_144 { return .Err("工具返回的文字过长") }
+        if body.trim().is_empty() || (job.agy && voco.agents.warning(body)) { return .Err(voco.agents.friendly_error(body)) }
+        return .Ok(body.trim().clone())
+    }
+    let status = ui_status(info)?
+    if job.anthropic { voco.services.parse_anthropic_reply(status, body) }
+    else { voco.services.parse_openai_reply(status, body) }
+}
+
+fn finish_probe(mut s: AppState, ticket: i32, body: str, info: str) {
+    if ticket <= 0 { return }
+    if ticket == s.connection.ticket {
+        let el = format_elapsed(s.connection.started)
+        match parse_ui_reply(s.connection, body, info, false) {
+            .Ok(_) => s.llm_status = "✓ 连接成功 · ${el}"
+            .Err(e) => s.llm_status = e
+        }
+        s.connection = UiRequest {}
+    } else if ticket == s.catalog.ticket {
+        let el = format_elapsed(s.catalog.started)
+        s.catalog = UiRequest {}
+        let presets = voco.presets.llm_presets()
+        let cur = presets[s.selected_llm_idx]
+        let gem = cur.id == "google-gemini" || s.edit_llm_base.contains("generativelanguage.googleapis.com")
+        let status = match ui_status(info) { .Ok(code) => code, .Err(e) => { s.fetch_models_status = e; return } }
+        match voco.services.parse_models_catalog(status, body, gem) {
+            .Ok(list) => {
+                let cnt = list.len()
+                s.fetched_models = move list
+                s.fetched_provider_id = cur.id.clone()
+                s.edit_model_search = ""
+                s.fetch_models_status = if cnt > 0 { "✓ 找到 ${cnt} 个模型 · ${el}" } else { "已连接，服务商没有提供模型列表" }
+            }
+            .Err(e) => s.fetch_models_status = e
+        }
+    }
+}
+
+fn finish_manual(mut s: AppState, ticket: i32, body: str, info: str, cli: bool) needs { voco.bridge.VocoMac } {
+    if ticket <= 0 || ticket != s.manual.ticket { return }
+    let el = format_elapsed(s.manual.started)
+    let label = if s.manual.translate { "已翻译" } else { "已润色" }
+    let revision = s.manual.revision
+    let result = parse_ui_reply(s.manual, body, info, cli)
+    s.manual = UiRequest {}
+    match result {
+        .Err(err) => s.dictate_status = err
+        .Ok(out) => {
+            let raw = if s.history.originals.is_empty() { s.last_text.clone() } else { s.history.originals[0].clone() }
+            s.last_text = out.clone()
+            s.last_latency_ms = 0
+            reset_copy(mut s)
+            record_history(mut s, out, raw)
+            sync_history(s)
+            let copied = false
+            voco.bridge.with_cstr(out) { cs => copied = voco.bridge.VocoMac.copy_result(cs, revision) != 0 }
+            s.dictate_status = if copied { "✓ ${label}并复制 · ${el}" } else { "✓ ${label}，未覆盖剪贴板" }
+        }
+    }
+}
+
+test "测试连接与模型查询按编号独立完成，不恢复过期草稿" {
+    let s = AppState {}
+    s.llm_key_input.value = "draft"
+    s.edit_llm_model = "test"
+    s.connection = new_request(mut s)
+    s.catalog = new_request(mut s)
+    let reply = "{\"choices\":[{\"message\":{\"content\":\"OK\"}}]}"
+    finish_probe(mut s, 1, reply, "200")
+    assert(s.llm_status.contains("连接成功") && s.connection.ticket == 0 && s.catalog.ticket == 2)
+    assert(s.llm_key_input.value == "draft" && s.edit_llm_model == "test" && s.cfg.providers.is_empty())
+    finish_probe(mut s, 2, "{\"data\":[{\"id\":\"abc\"}]}", "200")
+    assert(s.fetched_models.len() == 1 && s.fetched_models[0] == "abc")
+    s.connection = new_request(mut s)
+    invalidate_provider(mut s, true)
+    finish_probe(mut s, 3, reply, "200")
+    assert(s.llm_status.is_empty() && s.fetched_models.len() == 1)
+    s.catalog = new_request(mut s)
+    invalidate_provider(mut s)
+    s.catalog = new_request(mut s)
+    finish_probe(mut s, 4, "{\"data\":[{\"id\":\"stale\"}]}", "200")
+    assert(s.fetched_models.is_empty() && s.catalog.ticket == 5)
+    finish_probe(mut s, 5, "", "-1")
+    assert(s.catalog.ticket == 0 && s.fetch_models_status.contains("超时"))
+}
+
+test "手动操作拒绝超时、残缺输出和错误页，区分协议" {
+    let job = UiRequest { anthropic: true }
+    assert(parse_ui_reply(job, "{\"content\":[{\"text\":\"OK\"}]}", "200", false) is .Ok("OK"))
+    assert(parse_ui_reply(job, "bad", "200", false) is .Err(_))
+    assert(parse_ui_reply(job, "partial", "timeout", true) is .Err(_))
+    assert(parse_ui_reply(job, "完整回复", "", true) is .Ok("完整回复"))
+    assert(parse_ui_reply(job, "", "-2", false) is .Err(_))
+    assert(parse_ui_reply(job, "", "-3", false) is .Err(_))
+    assert(parse_ui_reply(job, "", "401", false) is .Err(_))
+    assert(parse_ui_reply(job, "", "bad", false) is .Err(_))
+}
+
+test "改地址后草稿不能沿用原密钥，尾部斜杠除外" {
+    let s = AppState {}
+    voco.config.upsert_provider(mut s.cfg, voco.config.SavedProvider { id: "custom", base_url: "https://example.com/v1/" })
+    s.edit_llm_base = "https://example.com/v1"
+    assert(!draft_address_changed(s, "custom"))
+    s.edit_llm_base = "https://other.example.com/v1"
+    assert(draft_address_changed(s, "custom"))
+}
+
+test "AI 密钥连续编辑只显示掩码，切换草稿清空输入" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<Msg>(760.0, 660.0)
+    let s = AppState { tab: .Models, model_tab: .Api, provider_view_mode: 2 }
+    let _ = scene.step_with(s, mut shell, text, voco.ui_views.draw)
+    let id = ui.key("root").child("pane").child("AI 模型").child("body_inner").child("models").child("api_ed_sec").child("ed_card").child("ed_key_c").child("ed_key_row").child("llm_key")
+    let tape = ui.Tape { steps: [
+        ui.Input.Focus { id }, ui.Input.Commit { text: "demo-" }, ui.Input.Commit { text: "xy" },
+        ui.Input.Key { key: .Backspace }, ui.Input.Commit { text: "z" }
+    ] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, text, voco.ui_views.draw, |mut state, move m, move cmds| {
+        if m is .EditLlmKey(change) { edit_llm_key(mut state, change) }
+        move cmds
+    })
+    assert(s.llm_key_input.value == "demo-xz" && masked_asr_key(s.llm_key_input).value == "*******")
+    paste_llm_key(mut s, "  demo2\n")
+    assert(s.llm_key_input.value == "demo2")
+    reset_llm_key(mut s)
+    assert(s.llm_key_input.value.is_empty())
+}

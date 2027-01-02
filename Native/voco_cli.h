@@ -1,7 +1,28 @@
 // [INPUT]: 接收 Blood 生成的程序路径、参数、超时和编号。
-// [OUTPUT]: 探测结果、运行失败和待核实的警告进入事件队列。
+// [OUTPUT]: 限制输出缓存。启动前后核对听写任务身份。探测结果、运行失败和待核实的警告进入事件队列。
 // [POS]: 在 voco_mac.m 内复用两个管道。仅听写任务占用取消槽。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
+// ==== 持续排空管道。超限后丢弃余量，禁止交付截断的正文 ====
+static NSData *voco_cli_read(NSFileHandle *pipe, NSUInteger limit) {
+    NSMutableData *data = [NSMutableData data];
+    for (;;) {
+        @autoreleasepool {
+            NSError *error = nil;
+            NSData *part = [pipe readDataUpToLength:16384 error:&error];
+            if (error) return nil;
+            if (!part.length) return data;
+            if (data.length <= limit) [data appendBytes:part.bytes length:MIN(part.length,limit+1-data.length)];
+        }
+    }
+}
+
+static BOOL voco_cli_active(NSTask *task) {
+    [g_ai_lock lock];
+    BOOL current = g_ai_cli_task == task;
+    [g_ai_lock unlock];
+    return current;
+}
+
 void voco_ai_cli_async(
     int32_t session_id,
     const char *exe_path,
@@ -40,7 +61,15 @@ void voco_ai_cli_async(
         if ([item isKindOfClass:[NSString class]]) [args addObject:item];
     }
 
-    if (!probe) voco_cancel_active_ai();
+    NSTask *task = [NSTask new];
+    if (!probe) {
+        if (!g_native.finishing || (int32_t)g_native.sessionId != session_id) return;
+        voco_cancel_active_ai();
+        [g_ai_lock lock];
+        g_ai_cli_task = task;
+        g_ai_active_sid = session_id;
+        [g_ai_lock unlock];
+    }
     static dispatch_queue_t g_ai_cli_queue = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -49,7 +78,7 @@ void voco_ai_cli_async(
     });
 
     dispatch_async(g_ai_cli_queue, ^{
-        NSTask *task = [[NSTask alloc] init];
+        if (!probe && !voco_cli_active(task)) return;
         task.executableURL = [NSURL fileURLWithPath:exe];
         task.arguments = args;
         NSMutableDictionary<NSString *, NSString *> *env = [[NSProcessInfo processInfo].environment mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -81,13 +110,7 @@ void voco_ai_cli_async(
             dispatch_semaphore_signal(doneSem);
         };
 
-        if (!probe) {
-            voco_ensure_ai_lock();
-            [g_ai_lock lock];
-            g_ai_cli_task = task;
-            g_ai_active_sid = session_id;
-            [g_ai_lock unlock];
-        }
+        if (!probe && !voco_cli_active(task)) return;
         if (![task launchAndReturnError:nil]) {
             if (!probe) {
                 [g_ai_lock lock];
@@ -100,16 +123,21 @@ void voco_ai_cli_async(
             finish(nil, @"launch failed");
             return;
         }
+        if (!probe && !voco_cli_active(task)) {
+            if (task.running) [task terminate];
+            return;
+        }
         voco_diag([NSString stringWithFormat:@"AI_CLI_START sid=%d exe=%@", session_id, exe.lastPathComponent]);
 
+        NSUInteger limit = [args.firstObject isEqual:@"--version"] ? 4096 : 1024*1024;
         __block NSData *outData = nil;
         __block NSData *errData = nil;
         dispatch_group_t grp = dispatch_group_create();
         dispatch_group_async(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            outData = [outPipe.fileHandleForReading readDataToEndOfFile];
+            outData = voco_cli_read(outPipe.fileHandleForReading,limit);
         });
         dispatch_group_async(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            errData = [errPipe.fileHandleForReading readDataToEndOfFile];
+            errData = voco_cli_read(errPipe.fileHandleForReading,65536);
         });
 
         long waitRc = dispatch_semaphore_wait(doneSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)tsec * NSEC_PER_SEC));
@@ -133,6 +161,10 @@ void voco_ai_cli_async(
         if (timedOut || readRc != 0) {
             voco_diag([NSString stringWithFormat:@"AI_CLI_TIMEOUT sid=%d", session_id]);
             finish(nil, @"timeout");
+            return;
+        }
+        if (!outData || outData.length > limit || (outData.length && memchr(outData.bytes,0,outData.length))) {
+            finish(nil, @"invalid or oversized output");
             return;
         }
         NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;

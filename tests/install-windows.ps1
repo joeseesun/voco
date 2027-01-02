@@ -12,8 +12,8 @@ $p = Start-Process $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORE
 if ($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-foreach ($page in @('first','apps','tts','dictate')) {
-    $app = if ($page -eq 'first') { Start-Process "$dir\Voco.exe" -PassThru } else { Start-Process "$dir\Voco.exe" -ArgumentList "--tab=$page" -PassThru }
+foreach ($page in @('first','apps','tts','dictate','voice','models')) {
+    $app = if ($page -eq 'first') { Start-Process "$dir\Voco.exe" -PassThru } else { Start-Process "$dir\Voco.exe" -ArgumentList "--tab=$page --model-tab=agents" -PassThru }
     try {
         for ($i=0; $i -lt 30; $i++) {
             Start-Sleep -Milliseconds 500
@@ -25,6 +25,7 @@ foreach ($page in @('first','apps','tts','dictate')) {
         $app.Refresh()
         if (!$app.MainWindowHandle -or !$app.Responding) { throw 'No responsive Voco settings window' }
         $cfg = Get-Content "$profile/config.json" -Raw | ConvertFrom-Json
+        if ($cfg.tts_engine -ne 'windows' -or $cfg.read_hotkey -ne 'Alt + R') { throw 'Unexpected voice defaults' }
         if ($cfg.hotkey_trigger -ne 'right_control' -or $cfg.asr_mode -ne 'local') { throw 'Bad first run defaults' }
         $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
         $bitmap = New-Object System.Drawing.Bitmap($r.Width,$r.Height)

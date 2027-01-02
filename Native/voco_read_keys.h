@@ -1,4 +1,4 @@
-// [INPUT]: 使用全局键盘事件、前台 AX 焦点与临时剪贴板快照。
+// [INPUT]: 与听写共用敏感内容和整行复制判断。使用全局键盘事件、前台 AX 焦点与临时剪贴板快照。
 // [OUTPUT]: 录入和匹配朗读键。翻译与朗读共用选区校验。空选区交给 Blood 取终稿。
 // [POS]: 由 VocoNative 引入。翻译不回退到历史。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -54,8 +54,7 @@
             if ((selected && !unavailable) || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) { deliver(selected); return; }
             // 应用未提供选区接口时才探测复制。避免编辑器空选区复制整行。
             NSPasteboard *pb=NSPasteboard.generalPasteboard;
-            NSArray *sensitive=@[@"org.nspasteboard.ConcealedType",@"org.nspasteboard.TransientType"];
-            if ([pb availableTypeFromArray:sensitive] || voco_is_protected_focused(pid)) {
+            if (voco_sensitive_clipboard(pb) || voco_is_protected_focused(pid)) {
                 [r finish:@"无法安全读取选区"]; return;
             }
             NSInteger before=pb.changeCount;
@@ -63,13 +62,15 @@
             if (pid!=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier ||
                 !saved || pb.changeCount!=before || !voco_post_clean_cmd_c()) { [r finish:@"无法读取选区"]; return; }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                if (stamp!=r.epoch) return;
                 NSInteger after=pb.changeCount;
                 NSString *value=nil;
                 if (before!=after) {
                     if (pid!=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) { deliver(nil); return; }
-                    BOOL private=[pb availableTypeFromArray:sensitive]!=nil;
-                    BOOL line=[pb availableTypeFromArray:@[@"org.nspasteboard.PasteboardTypeLineMode",@"com.microsoft.VSCode.CopiedFromEmptySelection"]]!=nil;
+                    BOOL private=voco_sensitive_clipboard(pb);
+                    BOOL line=voco_line_copy(pb);
                     if (!private && !line) value=[pb stringForType:NSPasteboardTypeString];
+                    if (pb.changeCount!=after) { [r finish:@"剪贴板已改变，请重新选择"]; return; }
                     voco_pb_restore(saved,pb,after);
                     if (private) { if (stamp==r.epoch) [r finish:@"无法读取受保护的内容"]; return; }
                 }
