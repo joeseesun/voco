@@ -121,13 +121,21 @@ test('Windows 首发保留两套 Mac 下载并提供独立安装指引',async t=
     assert.match(get(file),/Voco-1\.1\.1-windows-x64\.exe/)
   }
   assert.match(get('index.html'),/未签名/)
-  list.unshift(release('1.1.2','windows-x64.exe'))
+  list.unshift(release('1.1.2','windows-x64.exe','windows-x64-patch.exe'))
+  list[0].assets[0].size=20
   const latest=await run()
   assert.deepEqual(latest.platforms.map(p=>p.version),['1.1.0','1.1.0','1.1.2'])
   for(const file of ['index.html','index.md','llms-full.txt']){
     assert.match(get(file),/Ctrl \+ Alt \+ Y/)
     assert.match(get(file),/Whisper tiny/)
+    assert.match(get(file),/每 6 小时/)
+    assert.match(get(file),/从 1\.1\.1 增量升级/)
+    assert.match(get(file),/1\.1\.2-windows-x64-patch\.exe/)
   }
+  list[0].assets.pop()
+  await run()
+  assert.doesNotMatch(get('index.html'),/增量包 SHA-256|patch\.exe/)
+  assert.match(get('index.html'),/1\.1\.2-windows-x64\.exe/)
   assert.match(get('index.html'),/未签名/)
   list.unshift(release('1.1.3',arm,intel,'windows-x64.exe'))
   const unified=await run()

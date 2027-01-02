@@ -1,12 +1,12 @@
 # website/
 > L2 | Parent: [../AGENTS.md](../AGENTS.md)
 
-- index.html 定义单页布局、顶栏和放大窗口。构建时填入正文。
+- index.html 预留增量升级入口。定义单页布局、顶栏和放大窗口。构建时填入正文。
 - site.css 定义宋体标题、单栏和双栏布局及减弱动态效果。
 - site.js 切换示例和实机图。只读查询版本。不请求麦克风。
 - sw.js 缓存离线页面和截图。版本清单走网络。
 - release.json 只定义平台初值和发现入口。正式清单由同步服务生成。
-- github.mjs 按架构查找正式附件。复用已验摘要，校验新下载。
+- github.mjs 单独校验 Windows 增量包并展示入口和摘要。按架构查找正式附件。复用已验摘要，校验新下载。
 - sync.mjs 对比已发布清单。变更时生成静态站并原子切换。
 - sync.test.mjs 隔离测试三端同版、错包、补传、撤回及部分失败。
 - voco-release-sync.service 以独立账户运行单次同步。
