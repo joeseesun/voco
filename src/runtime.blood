@@ -1,5 +1,5 @@
 // [INPUT]: 读取原生事件、配置、语音和 AI 服务。
-// [OUTPUT]: 记录逐句处理来源。遵守仅本机处理偏好。保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
+// [OUTPUT]: 实时预览只发送原文。记录逐句处理来源。遵守仅本机处理偏好。保留应用场景和快捷键录入。按需领取原生事件。检查字段容量和 UTF-8。同步各平台设置、听写状态与历史。图标解锁后延迟保存计数。
 // [POS]: 为消息循环提供平台操作和周期轮询。
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 namespace voco
@@ -205,7 +205,8 @@ fn handle_native_events(mut s: AppState) needs { voco.bridge.VocoMac, std.sys.En
         if kind == voco.bridge.EV_LIVE_POLISH {
             let ctx = app_scene(s.writing,event_text(b_buf),s.cfg.app_aware)
             if preview_mode(s) == 2 && ctx != "code" {
-                let draft = local_draft(s.cfg, event_text(a_buf), ctx)
+                // 原生层按这份原文核对返回值。预览不套用终稿的词表与聊天规则。
+                let draft = event_text(a_buf)
                 if !draft.is_empty() {
                     if prepare_ai_http(s.cfg, .Polish, draft, "", "live") is .Ok(req) {
                         voco.bridge.preview_http(int_v, req)
